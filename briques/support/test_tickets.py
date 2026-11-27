@@ -1,3 +1,4 @@
+import contextlib
 import sqlite3
 
 import pytest
@@ -72,13 +73,132 @@ def test_historique_trace_creation_et_mise_a_jour(t):
 
 def test_historique_est_append_only(t, tmp_path):
     tk, _ = _enr(t)
-    con = sqlite3.connect(str(tmp_path / "support.db"))
-    with pytest.raises(sqlite3.DatabaseError):
-        con.execute("UPDATE historique SET action='x'")
-    with pytest.raises(sqlite3.DatabaseError):
-        con.execute("DELETE FROM historique")
+    with contextlib.closing(sqlite3.connect(str(tmp_path / "support.db"))) as con:
+        with pytest.raises(sqlite3.DatabaseError):
+            con.execute("UPDATE historique SET action='x'")
+        with pytest.raises(sqlite3.DatabaseError):
+            con.execute("DELETE FROM historique")
 
 
 def test_titre_et_culprit_sont_bornes(t):
     tk, _ = _enr(t, titre="x" * 5000, culprit="y" * 5000)
     assert len(tk["titre"]) <= 300 and len(tk["culprit"]) <= 300
+
+
+# --- correctifs revue Task 2 ---
+import threading
+import contextlib
+
+import tickets as mod
+
+
+def test_course_multi_instances_meme_empreinte(tmp_path, monkeypatch):
+    """Deux instances Tickets, rendez-vous juste après le SELECT : aucune exception, un seul ticket."""
+    chemin = str(tmp_path / "c.db")
+    a, b = Tickets(chemin), Tickets(chemin)
+    barriere = threading.Barrier(2, timeout=1.5)
+
+    class Con(sqlite3.Connection):
+        def execute(self, sql, *args):
+            res = super().execute(sql, *args)
+            if sql.lstrip().startswith("SELECT * FROM tickets WHERE app"):
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    barriere.wait()
+            return res
+
+    vrai = sqlite3.connect
+    monkeypatch.setattr(mod.sqlite3, "connect", lambda *x, **k: vrai(*x, factory=Con, **k))
+    erreurs, res = [], []
+
+    def go(inst, sid):
+        try:
+            res.append(_enr(inst, source_id=sid, occurrences=5))
+        except Exception as e:  # noqa: BLE001
+            erreurs.append(e)
+
+    th = [threading.Thread(target=go, args=(a, "1")), threading.Thread(target=go, args=(b, "2"))]
+    [x.start() for x in th]
+    [x.join() for x in th]
+    assert not erreurs
+    assert len(a.lister()) == 1
+    tid = a.lister()[0]["id"]
+    assert sorted(h["action"] for h in a.historique(tid)) == ["cree", "mis_a_jour"]
+    assert sorted(c for _, c in res) == [False, True]
+
+
+def _trois(t):
+    r = []
+    for sid, s, occ, usr in (("7", 30, 10, 4), ("8", 31, 10, 9), ("9", 32, 10, 2)):
+        r.append(_enr(t, source_id=sid, titre=f"Timeout après {s}s", occurrences=occ, utilisateurs=usr)[0])
+    return r
+
+
+def test_trois_issues_somment_les_occurrences(t):
+    _trois(t)
+    lst = t.lister()
+    assert len(lst) == 1 and lst[0]["occurrences"] == 30 and lst[0]["utilisateurs"] == 9
+    assert lst[0]["source_id"] == "7"
+
+
+def test_mise_a_jour_d_une_issue_ne_double_pas(t):
+    _trois(t)
+    tk, _ = _enr(t, source_id="8", titre="Timeout après 31s", occurrences=10, utilisateurs=9)
+    assert tk["occurrences"] == 30
+    tk, _ = _enr(t, source_id="8", titre="Timeout après 31s", occurrences=15, utilisateurs=9)
+    assert tk["occurrences"] == 35
+
+
+def test_baisse_sur_une_issue_ne_diminue_pas_la_somme(t):
+    _trois(t)
+    tk, _ = _enr(t, source_id="9", titre="Timeout après 32s", occurrences=1, utilisateurs=1)
+    assert tk["occurrences"] == 30 and tk["utilisateurs"] == 9
+
+
+def test_empreinte_uuid_et_mots_hexa_sans_chiffre():
+    u1, u2 = "3f2a9c1d-0e4b-4a5c-8d7e-1234567890ab", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assert empreinte_erreur("a", f"job {u1} failed") == empreinte_erreur("a", f"job {u2} failed")
+    assert empreinte_erreur("a", "x defacedbeef y") != empreinte_erreur("a", "x 12345678 y")
+    assert empreinte_erreur("a", "x defacedbeef y") != empreinte_erreur("a", "x cafebabefeed y")
+
+
+def test_horodatages_normalises(t):
+    tk, _ = _enr(t, premier_vu="2026-11-27T20:50:34.709Z", dernier_vu="2026-11-27T20:50:34Z")
+    assert tk["premier_vu"] == "2026-11-27T20:50:34Z" and tk["dernier_vu"] == "2026-11-27T20:50:34Z"
+    tk, _ = _enr(t, premier_vu="2026-11-27T20:50:34.999Z", dernier_vu="2026-11-27T20:50:35.100+00:00")
+    assert tk["premier_vu"] == "2026-11-27T20:50:34Z" and tk["dernier_vu"] == "2026-11-27T20:50:35Z"
+    tk, _ = _enr(t, premier_vu="n'importe quoi" * 10, dernier_vu="2026-11-27T20:50:36Z")
+    assert tk["premier_vu"] == "2026-11-27T20:50:34Z"  # texte illisible > date : MIN lexical
+    # illisible seul : conservé, borné à 40
+    tk2, _ = _enr(t, app="b", premier_vu="z" * 100, dernier_vu="z" * 100)
+    assert tk2["premier_vu"] == "z" * 40
+
+
+def test_journaliser_direct(t):
+    tk, _ = _enr(t)
+    t.journaliser(tk["id"], "humain", "commente", "x" * 900)
+    h = t.historique(tk["id"])
+    assert h[-1]["acteur"] == "humain" and h[-1]["action"] == "commente" and len(h[-1]["detail"]) == 500
+
+
+def test_limite_et_tri(t):
+    for i in range(3):
+        _enr(t, app=f"a{i}", dernier_vu=f"2026-11-27T1{i}:00:00Z", premier_vu="2026-11-27T00:00:00Z")
+    assert len(t.lister(limite=1)) == 1
+    assert [x["app"] for x in t.lister()] == ["a2", "a1", "a0"]
+    assert len(t.lister(limite=10_000)) == 3
+    for i in range(205):
+        _enr(t, app=f"m{i}", source_id=str(i))
+    assert len(t.lister(limite=10_000)) == 200
+
+
+def test_trigger_message(t, tmp_path):
+    _enr(t)
+    con = sqlite3.connect(str(tmp_path / "support.db"))
+    with contextlib.closing(con):
+        with pytest.raises(sqlite3.DatabaseError, match="historique append-only"):
+            con.execute("DELETE FROM historique")
+
+
+def test_cree_le_repertoire_parent(tmp_path):
+    Tickets(str(tmp_path / "a" / "b" / "s.db"))
+    assert (tmp_path / "a" / "b" / "s.db").exists()
