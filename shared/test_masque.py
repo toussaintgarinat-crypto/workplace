@@ -184,12 +184,31 @@ def test_cle_non_quotee_valeur_quotee_a_espaces():
     assert masquer("Authorization: Token abcd1234") == "Authorization: ***"
 
 
-def test_entrees_pathologiques_restent_lineaires():
+ENTREES_HOSTILES = [
+    "a" * 20000, "a-" * 10000, "pass-" * 4000, "key-" * 4000, "monkey-" * 2800,
+    '"' * 20000, '"\\' * 10000, "'\"" + "pass" * 5000, '"' + "pass" * 5000,
+    '"' + "key-" * 4000, "a:" * 10000, "a@" * 10000, "x://" * 5000, "1." * 10000,
+    "1:" * 10000, "a" * 10000 + "@", "Bearer " * 2500, "Basic " * 3000, "\n" * 20000,
+    " " * 20000,
+]
+
+
+def _chrono(fonction, entree):
     import time
-    for entree in ("a" * 20000, "a:" * 10000, '"' * 20000, "a@" * 10000, "x://" * 5000):
-        t0 = time.perf_counter()
-        masquer(entree)
-        assert time.perf_counter() - t0 < 1.0, entree[:6]
+    t0 = time.perf_counter()
+    fonction(entree)
+    return time.perf_counter() - t0
+
+
+@pytest.mark.parametrize("entree", ENTREES_HOSTILES, ids=lambda e: f"{e[:8]!r}x{len(e)}")
+@pytest.mark.parametrize("nom,regle", REGLES, ids=[n for n, _ in REGLES])
+def test_regle_seule_reste_lineaire_sur_entree_hostile(nom, regle, entree):
+    assert _chrono(regle, entree) < 1.0, (nom, entree[:8])
+
+
+@pytest.mark.parametrize("entree", ENTREES_HOSTILES, ids=lambda e: f"{e[:8]!r}x{len(e)}")
+def test_masquer_complet_reste_lineaire_sur_entree_hostile(entree):
+    assert _chrono(masquer, entree) < 1.0, entree[:8]
 
 
 def test_ipv6_publique_collee_a_un_mot_deux_points():
@@ -209,6 +228,9 @@ def test_valeurs_json_non_chaines_restent_lisibles():
     assert "12345" not in masquer("password: 12345")
     assert "12345" not in masquer('{"password": 12345}')
     assert "4242" not in masquer('{"pin_secret": 4242}')
+    assert "1234" not in masquer('{"pin_code": 1234}')
+    assert masquer('{"pin": 1234}') == '{"pin": ***}'
+    assert masquer("opinion 12") == "opinion 12"
     assert "12345" not in masquer("{'password': 12345}")
     assert "12345" not in masquer('"password" = 12345')
     for ligne in ('{"max_tokens": 100}', '{"key_count": 3}', '{"auth_retries": 3}',

@@ -30,16 +30,16 @@ _RE_BASIC = re.compile(r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}")
 # texte sont couvertes par `masquer_json` (chemin structuré) ; un retour à la ligne littéral dans
 # une valeur n'est pas couvert (choix assumé).
 _RE_JSON_SECRET = re.compile(
-    r"""((["'])(?:\\.|(?!\2)[^\\\n])*""" + _MOTS + r"""(?:\\.|(?!\2)[^\\\n])*\2\s*:\s*(["']))"""
+    r"""((["'])(?:\\.|(?!\2)[^\\\n]){0,128}""" + _MOTS + r"""(?:\\.|(?!\2)[^\\\n]){0,128}\2\s*:\s*(["']))"""
     r"""(?:\\.|(?!\3)[^\\\n])*(\3)""", re.IGNORECASE)
 # Secret numérique nu sous clé entre guillemets (vocabulaire restreint : sans token|key|auth,
 # `{"max_tokens": 100}` reste lisible). `true`/`null` ne sont pas touchés.
 _RE_JSON_SCALAIRE = re.compile(
-    r"""((["'])[^"'\n]*(?:pass|pwd|secret|pin\b|credential|private)[^"'\n]*\2\s*[:=]\s*)"""
+    r"""((["'])[^"'\n]{0,128}(?:pass|pwd|secret|pin(?![a-z])|credential|private)[^"'\n]{0,128}\2\s*[:=]\s*)"""
     r"""(-?\d[\d.eE+-]*)""", re.IGNORECASE)
 # Clé entre guillemets : une valeur nue (nombre, `{`, `[`) n'est pas un secret chaîne.
 _RE_CLE_VALEUR = re.compile(
-    r"(\b[\w-]*" + _MOTS + r"""[\w-]*(?:["']\s*[=:]\s*(?![\d{\[]|(?:true|false|null)\b)|\s*[=:]\s*))(?!["']?\*\*\*)"""
+    r"((?<![\w-])[\w-]*?" + _MOTS + r"""[\w-]{0,64}+(?:["']\s*[=:]\s*(?![\d{\[]|(?:true|false|null)\b)|\s*[=:]\s*))(?!["']?\*\*\*)"""
     r"""(?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|\S+)""",
     re.IGNORECASE)
 _RE_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+")
