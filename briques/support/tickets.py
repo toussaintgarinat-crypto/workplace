@@ -63,14 +63,17 @@ def _maintenant() -> str:
 
 
 def _horodatage(v) -> str:
-    """ISO 8601 -> UTC `YYYY-MM-DDTHH:MM:SSZ` (secondes tronquées) ; illisible : conservé, borné à 40."""
-    brut = str(v)
+    """ISO 8601 -> UTC `YYYY-MM-DDTHH:MM:SSZ` (secondes tronquées). Toute valeur absente, vide,
+    non-chaîne, illisible ou hors plage devient l'heure courante : jamais de texte libre stocké ni de
+    valeur qui fausse MIN/MAX."""
+    if not isinstance(v, str):
+        return _maintenant()
     try:
-        d = datetime.fromisoformat(brut.strip())
-    except ValueError:
-        return brut[:40]
-    d = d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
-    return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+        d = datetime.fromisoformat(v.strip())
+        d = d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
+        return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return _maintenant()
 
 
 class Tickets:
@@ -82,6 +85,11 @@ class Tickets:
             os.makedirs(dossier, exist_ok=True)
         with self._lecture() as con:
             con.executescript(_SCHEMA)
+            # Migration : tickets d'une ancienne base sans contribution -> une contribution initiale
+            con.execute(
+                "INSERT OR IGNORE INTO contributions (ticket_id, source, source_id, occurrences, utilisateurs)"
+                " SELECT id, source, source_id, occurrences, utilisateurs FROM tickets"
+                " WHERE id NOT IN (SELECT ticket_id FROM contributions)")
 
     def _con(self) -> sqlite3.Connection:
         con = sqlite3.connect(self._chemin, timeout=10, isolation_level=None)
