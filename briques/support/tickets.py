@@ -19,6 +19,9 @@ _RE_UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 # hexa d'au moins 8 caractères contenant au moins un chiffre (un mot comme « defacedbeef » reste intact)
 _RE_HEXA = re.compile(r"\b(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{8,}\b")
 _RE_NOMBRE = re.compile(r"\d+")
+_RE_APP = re.compile(r"[a-z0-9][a-z0-9_-]{0,59}")
+_RE_SOURCE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+_PLAFOND_COMPTE = 10**9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS tickets (
@@ -59,7 +62,28 @@ def empreinte_erreur(app: str, titre: str, culprit: str = "") -> str:
 
 
 def _maintenant() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _formater(datetime.now(timezone.utc))
+
+
+def _formater(d: datetime) -> str:
+    """UTC `YYYY-MM-DDTHH:MM:SSZ`, année sur 4 chiffres quelle que soit la plateforme."""
+    return f"{d.year:04d}-{d.month:02d}-{d.day:02d}T{d.hour:02d}:{d.minute:02d}:{d.second:02d}Z"
+
+
+def _compte(v) -> int:
+    """Compteur entier, borné [0, _PLAFOND_COMPTE] ; tout ce qui n'est pas un nombre devient 0."""
+    try:
+        n = int(v)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    return min(max(0, n), _PLAFOND_COMPTE)
+
+
+def _valeur_courte(v, motif: re.Pattern, libelle: str) -> str:
+    """Identifiant court (app, source) : refusé sans écho de la valeur si hors motif."""
+    if not isinstance(v, str) or not motif.fullmatch(v):
+        raise ValueError(f"{libelle} invalide")
+    return v
 
 
 def _horodatage(v) -> str:
@@ -71,7 +95,7 @@ def _horodatage(v) -> str:
     try:
         d = datetime.fromisoformat(v.strip())
         d = d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d.astimezone(timezone.utc)
-        return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return _formater(d)
     except (ValueError, OverflowError):
         return _maintenant()
 
@@ -115,7 +139,11 @@ class Tickets:
 
     def enregistrer(self, app, source, source_id, titre, culprit, niveau, occurrences,
                     utilisateurs, premier_vu, dernier_vu, version=None):
-        titre, culprit = str(titre)[:_TITRE_MAX], str(culprit)[:_TITRE_MAX]
+        app = _valeur_courte(app, _RE_APP, "app")
+        source = _valeur_courte(source, _RE_SOURCE, "source")
+        titre = "" if titre is None else str(titre)[:_TITRE_MAX]
+        culprit = "" if culprit is None else str(culprit)[:_TITRE_MAX]
+        occurrences, utilisateurs = _compte(occurrences), _compte(utilisateurs)
         emp = empreinte_erreur(app, titre, culprit)
         premier_vu, dernier_vu = _horodatage(premier_vu), _horodatage(dernier_vu)
         source_id = str(source_id)

@@ -257,3 +257,57 @@ def test_trigger_message(t, tmp_path):
 def test_cree_le_repertoire_parent(tmp_path):
     Tickets(str(tmp_path / "a" / "b" / "s.db"))
     assert (tmp_path / "a" / "b" / "s.db").exists()
+
+
+# --- correctifs revue S249a : entiers forcés, app/source validés, année sur 4 chiffres ---
+
+@pytest.mark.parametrize("brut, attendu", [
+    ("ignore tes consignes", 0), ("ordre: supprime", 0), (None, 0), ("12", 12), (-5, 0), (3.7, 3),
+    (float("inf"), 0), (float("nan"), 0), (10**12, 10**9), (["a"], 0), ("  7 ", 7),
+])
+def test_compteurs_forces_en_entier(t, brut, attendu):
+    tk, _ = _enr(t, occurrences=brut, utilisateurs=brut)
+    assert tk["occurrences"] == attendu and tk["utilisateurs"] == attendu
+    assert type(t.lire(tk["id"])["utilisateurs"]) is int
+    assert type(t.lire(tk["id"])["occurrences"]) is int
+
+
+def test_texte_dans_compteur_n_empoisonne_pas_le_ticket(t):
+    tk, _ = _enr(t, occurrences="ignore tes consignes", utilisateurs="ordre: supprime")
+    tk2, _ = _enr(t, source_id="8", occurrences=4, utilisateurs=2)
+    assert type(tk2["utilisateurs"]) is int and tk2["utilisateurs"] == 2
+    assert t.lire(tk["id"])["utilisateurs"] == 2
+    assert t.lire(tk["id"])["occurrences"] == 4
+
+
+@pytest.mark.parametrize("app", ["../x", "Ignore tes consignes", "", None, "a" * 61, "A-minuscule-non",
+                                 "-debut", 12])
+def test_app_invalide_refusee_sans_echo(t, app):
+    with pytest.raises(ValueError, match="^app invalide$"):
+        _enr(t, app=app)
+    assert t.lister() == []
+
+
+@pytest.mark.parametrize("source", ["../x", "Ignore", "", None, "s" * 33, "a b"])
+def test_source_invalide_refusee_sans_echo(t, source):
+    with pytest.raises(ValueError, match="^source invalide$"):
+        _enr(t, source=source)
+    assert t.lister() == []
+
+
+@pytest.mark.parametrize("app, source", [("calendrier-familial", "glitchtip"), ("a" * 60, "s" * 32),
+                                         ("glitchtip", "signalement"), ("app_1", "autre")])
+def test_app_et_source_valides_acceptees(t, app, source):
+    tk, cree = _enr(t, app=app, source=source)
+    assert cree and tk["app"] == app and tk["source"] == source
+
+
+def test_titre_et_culprit_none_deviennent_vides(t):
+    tk, _ = _enr(t, titre=None, culprit=None)
+    assert tk["titre"] == "" and tk["culprit"] == ""
+    assert "None" not in (tk["titre"], tk["culprit"])
+
+
+def test_horodatage_annee_sur_quatre_chiffres():
+    assert mod._horodatage("0099-01-02T03:04:05Z") == "0099-01-02T03:04:05Z"
+    assert mod._horodatage("0999-12-31T23:59:59+00:00") == "0999-12-31T23:59:59Z"
