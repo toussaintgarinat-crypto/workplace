@@ -13,6 +13,7 @@ ECHANTILLONS = {
     "bearer": ("header was Bearer s3cr3t9 end", "s3cr3t9"),
     "basic": ("got Basic dXNlcjpw end", "dXNlcjpw"),
     "json_secret": ('{"secret code":"hunter2","u":"bob"}', "hunter2"),
+    "json_scalaire_secret": ('{"pin_secret": 4242}', "4242"),
     "cle_valeur": ("DB_PASSWORD=Sup3r", "Sup3r"),
     "email": ("contact a.b@x.fr ok", "a.b@x.fr"),
     "telephone_fr": ("appel 06 12 34 56 78 ok", "06 12 34 56 78"),
@@ -156,9 +157,39 @@ def test_secret_json_contenant_une_apostrophe_ou_un_guillemet_masque_en_entier()
 
 
 def test_json_secret_valeur_avec_espaces():
-    # seule la règle json_secret masque une valeur à espaces (cle_valeur s'arrête à l'espace)
+    # clé à espace (hors portée de cle_valeur) : seule json_secret masque la valeur à espaces
+    assert "b c" not in masquer('{"secret code": "a b c"}')
+    assert "b c" in _sans("json_secret", '{"secret code": "a b c"}')
     assert "b c" not in masquer('{"password": "a b c"}')
-    assert "b c" in _sans("json_secret", '{"password": "a b c"}')
+
+
+def test_ipv6_publique_suivie_de_deux_points():
+    assert masquer("client 2a01:e0a::1: refused") == "client ***: refused"
+
+
+def test_guillemet_echappe_dans_une_valeur_json():
+    assert "hunter2" not in masquer(r'{"password": "a\"b hunter2"}')
+    assert "hunter2" not in masquer(r'{"password": "abc\" hunter2 xyz"}')
+    assert masquer(r'{"password": "a\"b hunter2"}') == r'{"password": "***"}'
+    assert "hunter2" not in masquer(r"password = 'it\'s \"q\" hunter2'")
+
+
+def test_cle_non_quotee_valeur_quotee_a_espaces():
+    assert masquer('DB_PASSWORD="hunter two"') == "DB_PASSWORD=***"
+    assert masquer('password = "a b c"') == "password = ***"
+    assert masquer("TOKEN='abc def'") == "TOKEN=***"
+    assert masquer("DB_PASSWORD=Sup3r") == "DB_PASSWORD=***"
+    assert masquer("export GITHUB_TOKEN=ghp_abcdEFGH1234") == "export GITHUB_TOKEN=***"
+    assert masquer("x-api-key: dk_abc123def456") == "x-api-key: ***"
+    assert masquer("Authorization: Token abcd1234") == "Authorization: ***"
+
+
+def test_entrees_pathologiques_restent_lineaires():
+    import time
+    for entree in ("a" * 20000, "a:" * 10000, '"' * 20000, "a@" * 10000, "x://" * 5000):
+        t0 = time.perf_counter()
+        masquer(entree)
+        assert time.perf_counter() - t0 < 1.0, entree[:6]
 
 
 def test_ipv6_publique_collee_a_un_mot_deux_points():
@@ -166,7 +197,7 @@ def test_ipv6_publique_collee_a_un_mot_deux_points():
         sortie = masquer(entree)
         assert "2a01" not in sortie and sortie.endswith(":***"), sortie
     for lisible in ("::1", "fe80::1", "fd00::1", "2001:db8::1", "15:02:52",
-                    "aa:bb:cc:dd:ee:ff", "ip:fe80::1"):
+                    "aa:bb:cc:dd:ee:ff", "ip:fe80::1", "fe80::1:"):
         ligne = f"at {lisible} done"
         assert masquer(ligne) == ligne
 
@@ -176,3 +207,10 @@ def test_valeurs_json_non_chaines_restent_lisibles():
     assert masquer(ligne) == ligne
     assert "12345" not in masquer("DB_PASSWORD=12345")
     assert "12345" not in masquer("password: 12345")
+    assert "12345" not in masquer('{"password": 12345}')
+    assert "4242" not in masquer('{"pin_secret": 4242}')
+    assert "12345" not in masquer("{'password': 12345}")
+    assert "12345" not in masquer('"password" = 12345')
+    for ligne in ('{"max_tokens": 100}', '{"key_count": 3}', '{"auth_retries": 3}',
+                  '{"password": true}', '{"password": null}'):
+        assert masquer(ligne) == ligne, ligne

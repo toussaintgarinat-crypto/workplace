@@ -14,8 +14,8 @@ _MOTS = r"(?:pass|pwd|secret|token|key|auth|credential|dsn|jwt|private)"
 _CLES_JSON = ("pass", "pwd", "secret", "token", "key", "auth", "credential", "dsn", "jwt",
               "private", "cookie", "bearer", "email", "phone", "telephone", "ip_address", "ip")
 
-_RE_URL_IDENTIFIANTS = re.compile(r"(\w[\w+.\-]*://[^\s:/@]+:)[^\s@/]+(@)")
-_RE_DSN = re.compile(r"(\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
+_RE_URL_IDENTIFIANTS = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://[^\s:/@]+:)[^\s@/]+(@)")
+_RE_DSN = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
 _RE_QUERY_SECRET = re.compile(
     r"([?&](?:token|key|password|passwd|pwd|secret|sig|signature|auth|apikey|api_key|"
     r"access_token)=)[^&\s#'\"]+", re.IGNORECASE)
@@ -26,14 +26,23 @@ _RE_BEARER = re.compile(r"(\bBearer\s+)[^\s'\",;]+", re.IGNORECASE)
 _RE_BASIC = re.compile(r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}")
 # Guillemets appariés par rétro-référence : une apostrophe dans une valeur à guillemets doubles
 # (et inversement) ne referme pas la valeur. \2 = guillemet de la clé, \3 = celui de la valeur.
+# Échappements `\\.` admis dans clé et valeur. Les valeurs tableau/objet sous clé secrète en mode
+# texte sont couvertes par `masquer_json` (chemin structuré) ; un retour à la ligne littéral dans
+# une valeur n'est pas couvert (choix assumé).
 _RE_JSON_SECRET = re.compile(
-    r"""((["'])(?:(?!\2).)*""" + _MOTS + r"""(?:(?!\2).)*\2\s*:\s*(["']))(?:(?!\3).)*(\3)""",
-    re.IGNORECASE)
+    r"""((["'])(?:\\.|(?!\2)[^\\\n])*""" + _MOTS + r"""(?:\\.|(?!\2)[^\\\n])*\2\s*:\s*(["']))"""
+    r"""(?:\\.|(?!\3)[^\\\n])*(\3)""", re.IGNORECASE)
+# Secret numérique nu sous clé entre guillemets (vocabulaire restreint : sans token|key|auth,
+# `{"max_tokens": 100}` reste lisible). `true`/`null` ne sont pas touchés.
+_RE_JSON_SCALAIRE = re.compile(
+    r"""((["'])[^"'\n]*(?:pass|pwd|secret|pin\b|credential|private)[^"'\n]*\2\s*[:=]\s*)"""
+    r"""(-?\d[\d.eE+-]*)""", re.IGNORECASE)
 # Clé entre guillemets : une valeur nue (nombre, `{`, `[`) n'est pas un secret chaîne.
 _RE_CLE_VALEUR = re.compile(
-    r"(\b[\w-]*" + _MOTS + r"""[\w-]*(?:["']\s*[=:]\s*(?![\d{\[])|\s*[=:]\s*))(?!["']?\*\*\*)\S+""",
+    r"(\b[\w-]*" + _MOTS + r"""[\w-]*(?:["']\s*[=:]\s*(?![\d{\[]|(?:true|false|null)\b)|\s*[=:]\s*))(?!["']?\*\*\*)"""
+    r"""(?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|\S+)""",
     re.IGNORECASE)
-_RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_RE_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+")
 _RE_TEL_FR = re.compile(r"(?<![\w.])0\d(?:[ .-]?\d{2}){4}(?!\w)")
 _RE_TEL_INTL = re.compile(r"(?<![\w])\+\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
 _RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)")
@@ -81,15 +90,19 @@ def _ip6(m: re.Match) -> str:
     """IPv6 PUBLIQUE seulement (::1, fe80::, fd00:: restent lisibles) ; un horodatage
     `15:02:52` n'est pas une adresse valide : conservé."""
     brut = m.group(0)
+    # Un `:` final isolé (`2a01:e0a::1: refused`) est de la ponctuation : remis en sortie.
+    post = ":" if brut.endswith(":") and not brut.endswith("::") else ""
+    if post:
+        brut = brut[:-1]
     # `ip:2a01::1` : le `:` isolé collé au mot précède l'adresse, il reste en sortie.
     pre = ":" if brut.startswith(":") and not brut.startswith("::") else ""
     t = brut[len(pre):]
     if t.count(":") < 2:
-        return brut
+        return brut + post
     try:
-        return pre + "***" if ipaddress.ip_address(t).is_global else brut
+        return pre + "***" + post if ipaddress.ip_address(t).is_global else brut + post
     except ValueError:
-        return brut
+        return brut + post
 
 
 REGLES: list[tuple[str, Callable[[str], str]]] = [
@@ -101,6 +114,7 @@ REGLES: list[tuple[str, Callable[[str], str]]] = [
     ("bearer", lambda t: _RE_BEARER.sub(r"\1***", t)),
     ("basic", lambda t: _RE_BASIC.sub(r"\1***", t)),
     ("json_secret", lambda t: _RE_JSON_SECRET.sub(r"\1***\4", t)),
+    ("json_scalaire_secret", lambda t: _RE_JSON_SCALAIRE.sub(r"\1***", t)),
     ("cle_valeur", lambda t: _RE_CLE_VALEUR.sub(r"\1***", t)),
     ("email", lambda t: _RE_EMAIL.sub("***", t)),
     ("telephone_fr", lambda t: _RE_TEL_FR.sub("***", t)),
