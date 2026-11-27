@@ -19,16 +19,18 @@ _RE_DSN = re.compile(r"(\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
 _RE_QUERY_SECRET = re.compile(
     r"([?&](?:token|key|password|passwd|pwd|secret|sig|signature|auth|apikey|api_key|"
     r"access_token)=)[^&\s#'\"]+", re.IGNORECASE)
-_RE_AUTORISATION = re.compile(r"(\bAuthorization\s*[:=]\s*)[^\r\n]+", re.IGNORECASE)
+_RE_AUTORISATION = re.compile(r"""(\bAuthorization["']?\s*[:=]\s*)[^\r\n]+""", re.IGNORECASE)
 _RE_COOKIE = re.compile(r"(\b(?:Set-)?Cookie\s*:\s*)[^\r\n]+", re.IGNORECASE)
 _RE_BEARER = re.compile(r"(\bBearer\s+)[^\s'\",;]+", re.IGNORECASE)
-_RE_BASIC = re.compile(r"(\bBasic\s+)\S+")
-_RE_JSON_SECRET = re.compile(r'("[^"]*' + _MOTS + r'[^"]*"\s*:\s*")[^"]*(")', re.IGNORECASE)
-_RE_CLE_VALEUR = re.compile(r"(\b[\w-]*" + _MOTS + r"[\w-]*\s*[=:]\s*)\S+", re.IGNORECASE)
+_RE_BASIC = re.compile(r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}")
+_RE_JSON_SECRET = re.compile(
+    r"""(["'][^"']*""" + _MOTS + r"""[^"']*["']\s*:\s*["'])[^"']*(["'])""", re.IGNORECASE)
+_RE_CLE_VALEUR = re.compile(r"(\b[\w-]*" + _MOTS + r"""[\w-]*["']?\s*[=:]\s*)(?!["']?\*\*\*)\S+""", re.IGNORECASE)
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _RE_TEL_FR = re.compile(r"(?<![\w.])0\d(?:[ .-]?\d{2}){4}(?!\w)")
 _RE_TEL_INTL = re.compile(r"(?<![\w])\+\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
-_RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+_RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)")
+_RE_IPV6 = re.compile(r"(?<![\w:])[0-9a-fA-F:]{2,}(?![\w:])")
 _RE_JETON_OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
 _RE_SEGMENT_LONG = re.compile(r"[A-Za-z0-9_-]{20,}")
 
@@ -43,6 +45,8 @@ def _jeton(m: re.Match) -> str:
     """Un candidat qui a l'allure d'un CHEMIN reste lisible (`/usr/local/lib/python3`) :
     il contient `/`, ni `+` ni `=`, et chaque segment est court et non aléatoire."""
     t = m.group(0)
+    # Décision : une suite purement numérique (>= 20 chiffres) reste lisible : hashes et
+    # identifiants numériques ; les secrets à mot-clé restent couverts par les autres règles.
     if t.isdigit():  # suite de chiffres seule (empreinte, identifiant numérique) : pas un jeton
         return t
     if "/" in t and "+" not in t and "=" not in t:
@@ -61,6 +65,23 @@ def _ip(m: re.Match) -> str:
         return m.group(0)
 
 
+def _tel_intl(m: re.Match) -> str:
+    """Au moins 8 chiffres : écarte les décalages horaires (`+0000`) et `+1234 bytes`."""
+    return "***" if sum(c.isdigit() for c in m.group(0)) >= 8 else m.group(0)
+
+
+def _ip6(m: re.Match) -> str:
+    """IPv6 PUBLIQUE seulement (::1, fe80::, fd00:: restent lisibles) ; un horodatage
+    `15:02:52` n'est pas une adresse valide : conservé."""
+    t = m.group(0)
+    if t.count(":") < 2:
+        return t
+    try:
+        return "***" if ipaddress.ip_address(t).is_global else t
+    except ValueError:
+        return t
+
+
 REGLES: list[tuple[str, Callable[[str], str]]] = [
     ("url_identifiants", lambda t: _RE_URL_IDENTIFIANTS.sub(r"\1***\2", t)),
     ("dsn", lambda t: _RE_DSN.sub(r"\1***\2", t)),
@@ -73,8 +94,9 @@ REGLES: list[tuple[str, Callable[[str], str]]] = [
     ("cle_valeur", lambda t: _RE_CLE_VALEUR.sub(r"\1***", t)),
     ("email", lambda t: _RE_EMAIL.sub("***", t)),
     ("telephone_fr", lambda t: _RE_TEL_FR.sub("***", t)),
-    ("telephone_intl", lambda t: _RE_TEL_INTL.sub("***", t)),
+    ("telephone_intl", lambda t: _RE_TEL_INTL.sub(_tel_intl, t)),
     ("ip_publique", lambda t: _RE_IPV4.sub(_ip, t)),
+    ("ip6_publique", lambda t: _RE_IPV6.sub(_ip6, t)),
     ("jeton_opaque", lambda t: _RE_JETON_OPAQUE.sub(_jeton, t)),
 ]
 
