@@ -21,6 +21,8 @@ SOCLE_BRIQUES=(studio personnages restaurant)
 CSS_BRIQUES=(synopsis voix personnages studio transcription atelier-veille atelier-images-video)
 # Consommateurs de la bibliothèque du contrat de données (S248) — stdlib pure.
 CONTRAT_BRIQUES=(studio livraison)
+# Consommateurs du masquage des secrets (S249a) — stdlib pure.
+MASQUE_BRIQUES=(livraison)
 
 n=0
 for b in "${SOCLE_BRIQUES[@]}"; do
@@ -44,4 +46,8 @@ for b in "${CONTRAT_BRIQUES[@]}"; do
   echo "→ briques/$b/contrat_donnees.py"; n=$((n+1))
 done
 
+for b in "${MASQUE_BRIQUES[@]}"; do
+  cp "shared/masque.py" "briques/$b/masque.py"
+  echo "→ briques/$b/masque.py"; n=$((n+1))
+done
 echo "Assets front synchronisés dans $n cible(s)."

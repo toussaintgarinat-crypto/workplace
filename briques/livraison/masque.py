@@ -1,22 +1,34 @@
-"""Masquage des secrets dans les logs (copie autonome des regex de core/outils.py, durcie S246).
+"""Masquage des secrets et données personnelles — source UNIQUE (S249a).
 
-Ordre : du plus spécifique au plus général. Le masquage s'applique au texte COMPLET ; la
-troncature éventuelle vient APRÈS (sinon un jeton coupé en deux laisse un fragment lisible).
+Copié dans chaque brique consommatrice par `outils/sync_socle.sh` (ne jamais éditer une copie).
+Ordre : du plus spécifique au plus général. Le masquage s'applique au texte COMPLET ; toute
+troncature vient APRÈS (sinon un jeton coupé en deux laisse un fragment lisible).
+`core/outils.py` garde son propre filtre (résumés d'approbation) : autre usage, autre règle.
 """
+import html
+import ipaddress
 import re
+from typing import Callable
 
-_MOTS = r"(?:pass|pwd|secret|token|key|auth)"
+_MOTS = r"(?:pass|pwd|secret|token|key|auth|credential|dsn|jwt|private)"
+_CLES_JSON = ("pass", "pwd", "secret", "token", "key", "auth", "credential", "dsn", "jwt",
+              "private", "cookie", "bearer", "email", "phone", "telephone", "ip_address", "ip")
+
 _RE_URL_IDENTIFIANTS = re.compile(r"(\w[\w+.\-]*://[^\s:/@]+:)[^\s@/]+(@)")
+_RE_DSN = re.compile(r"(\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
 _RE_QUERY_SECRET = re.compile(
     r"([?&](?:token|key|password|passwd|pwd|secret|sig|signature|auth|apikey|api_key|"
     r"access_token)=)[^&\s#'\"]+", re.IGNORECASE)
+_RE_AUTORISATION = re.compile(r"(\bAuthorization\s*[:=]\s*)[^\r\n]+", re.IGNORECASE)
+_RE_COOKIE = re.compile(r"(\b(?:Set-)?Cookie\s*:\s*)[^\r\n]+", re.IGNORECASE)
 _RE_BEARER = re.compile(r"(\bBearer\s+)[^\s'\",;]+", re.IGNORECASE)
 _RE_BASIC = re.compile(r"(\bBasic\s+)\S+")
-# JSON : "password": "…" (le nom est conservé, la valeur masquée)
 _RE_JSON_SECRET = re.compile(r'("[^"]*' + _MOTS + r'[^"]*"\s*:\s*")[^"]*(")', re.IGNORECASE)
-# NOM=valeur / NOM: valeur (DB_PASSWORD=…, x-api-key: …, export GITHUB_TOKEN=…)
 _RE_CLE_VALEUR = re.compile(r"(\b[\w-]*" + _MOTS + r"[\w-]*\s*[=:]\s*)\S+", re.IGNORECASE)
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_RE_TEL_FR = re.compile(r"(?<![\w.])0\d(?:[ .-]?\d{2}){4}(?!\w)")
+_RE_TEL_INTL = re.compile(r"(?<![\w])\+\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
+_RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 _RE_JETON_OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
 _RE_SEGMENT_LONG = re.compile(r"[A-Za-z0-9_-]{20,}")
 
@@ -28,10 +40,11 @@ def _segment_aleatoire(seg: str) -> bool:
 
 
 def _jeton(m: re.Match) -> str:
-    """Un candidat qui a l'allure d'un CHEMIN (`/usr/local/lib/python3`) reste lisible :
-    il contient `/`, ni `+` ni `=` (marqueurs base64), et chaque segment est court et
-    non aléatoire. Sinon (jeton, base64…) il est masqué en entier."""
+    """Un candidat qui a l'allure d'un CHEMIN reste lisible (`/usr/local/lib/python3`) :
+    il contient `/`, ni `+` ni `=`, et chaque segment est court et non aléatoire."""
     t = m.group(0)
+    if t.isdigit():  # suite de chiffres seule (empreinte, identifiant numérique) : pas un jeton
+        return t
     if "/" in t and "+" not in t and "=" not in t:
         segments = t.split("/")
         if not any(_segment_aleatoire(s) for s in segments):
@@ -39,12 +52,64 @@ def _jeton(m: re.Match) -> str:
     return "***"
 
 
+def _ip(m: re.Match) -> str:
+    """Seules les IP PUBLIQUES (utilisateurs) sont masquées : les adresses LAN, mesh et
+    Docker sont de l'infra, utiles au diagnostic."""
+    try:
+        return "***" if ipaddress.ip_address(m.group(0)).is_global else m.group(0)
+    except ValueError:
+        return m.group(0)
+
+
+REGLES: list[tuple[str, Callable[[str], str]]] = [
+    ("url_identifiants", lambda t: _RE_URL_IDENTIFIANTS.sub(r"\1***\2", t)),
+    ("dsn", lambda t: _RE_DSN.sub(r"\1***\2", t)),
+    ("query_secret", lambda t: _RE_QUERY_SECRET.sub(r"\1***", t)),
+    ("authorization_ligne", lambda t: _RE_AUTORISATION.sub(r"\1***", t)),
+    ("cookie", lambda t: _RE_COOKIE.sub(r"\1***", t)),
+    ("bearer", lambda t: _RE_BEARER.sub(r"\1***", t)),
+    ("basic", lambda t: _RE_BASIC.sub(r"\1***", t)),
+    ("json_secret", lambda t: _RE_JSON_SECRET.sub(r"\1***\2", t)),
+    ("cle_valeur", lambda t: _RE_CLE_VALEUR.sub(r"\1***", t)),
+    ("email", lambda t: _RE_EMAIL.sub("***", t)),
+    ("telephone_fr", lambda t: _RE_TEL_FR.sub("***", t)),
+    ("telephone_intl", lambda t: _RE_TEL_INTL.sub("***", t)),
+    ("ip_publique", lambda t: _RE_IPV4.sub(_ip, t)),
+    ("jeton_opaque", lambda t: _RE_JETON_OPAQUE.sub(_jeton, t)),
+]
+
+
 def masquer(texte: str) -> str:
-    texte = _RE_URL_IDENTIFIANTS.sub(r"\1***\2", texte)
-    texte = _RE_QUERY_SECRET.sub(r"\1***", texte)
-    texte = _RE_BEARER.sub(r"\1***", texte)
-    texte = _RE_BASIC.sub(r"\1***", texte)
-    texte = _RE_JSON_SECRET.sub(r"\1***\2", texte)
-    texte = _RE_CLE_VALEUR.sub(r"\1***", texte)
-    texte = _RE_EMAIL.sub("***", texte)
-    return _RE_JETON_OPAQUE.sub(_jeton, texte)
+    for _, regle in REGLES:
+        texte = regle(texte)
+    return texte
+
+
+_PROFONDEUR_MAX = 8
+
+
+def _cle_secrete(cle) -> bool:
+    c = str(cle).lower()
+    return any(m in c for m in _CLES_JSON)
+
+
+def masquer_json(valeur, profondeur: int = 0):
+    """Copie de `valeur` sans secret : clés évocatrices → `***`, chaînes → `masquer`."""
+    if isinstance(valeur, str):
+        return masquer(valeur)
+    if isinstance(valeur, (dict, list, tuple)) and profondeur >= _PROFONDEUR_MAX:
+        return "…"
+    if isinstance(valeur, dict):
+        return {k: ("***" if _cle_secrete(k) else masquer_json(v, profondeur + 1))
+                for k, v in valeur.items()}
+    if isinstance(valeur, (list, tuple)):
+        return [masquer_json(v, profondeur + 1) for v in valeur]
+    if valeur is None or isinstance(valeur, (bool, int, float)):
+        return valeur
+    return masquer(repr(valeur))
+
+
+def balise(texte: str) -> str:
+    """Rend un texte externe comme DONNÉE : échappé, puis enveloppé. Le LLM ne doit jamais
+    lire ce contenu comme une consigne."""
+    return "<donnee_externe>" + html.escape(str(texte), quote=False) + "</donnee_externe>"
