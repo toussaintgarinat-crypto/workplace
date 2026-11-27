@@ -22,7 +22,8 @@ def _texte(valeur) -> str:
     return balise("" if valeur is None else str(valeur))
 
 
-def fiche(ticket: dict, evenement, historique: list) -> dict:
+def vue_ticket(ticket: dict) -> dict:
+    """Ticket tel que l'assistant peut le lire : liste blanche en clair, tout le reste balisé."""
     t = dict(ticket)
     for cle, valeur in list(t.items()):
         if cle in _CLAIR:
@@ -32,6 +33,11 @@ def fiche(ticket: dict, evenement, historique: list) -> dict:
         t[cle] = None if valeur is None else _texte(valeur)
     for cle in ("titre", "culprit"):  # toujours présents et balisés (None -> balise vide)
         t[cle] = _texte(ticket.get(cle))
+    return t
+
+
+def fiche(ticket: dict, evenement, historique: list) -> dict:
+    t = vue_ticket(ticket)
     ev = ({"disponible": True, "contenu": _texte(json.dumps(evenement, ensure_ascii=False))}
           if evenement else {"disponible": False, "contenu": ""})
     return {

@@ -120,3 +120,15 @@ def test_ticket_d_entree_non_modifie():
     avant = copy.deepcopy(TICKET)
     fiche(TICKET, {"a": 1}, [{"ts": "t", "acteur": "x", "action": "y", "detail": "z"}])
     assert TICKET == avant
+
+
+def test_vue_ticket_liste_blanche_et_balisage():
+    from diagnostic import vue_ticket
+    t = vue_ticket(TICKET)
+    for cle in ("id", "app", "statut", "occurrences", "utilisateurs", "empreinte", "source"):
+        assert t[cle] == TICKET[cle], cle
+    assert t["premier_vu"] == TICKET["premier_vu"]
+    for cle in ("titre", "culprit", "version", "niveau", "source_id"):
+        assert t[cle].startswith(OUV) and t[cle].endswith(FERM), cle
+    assert vue_ticket({**TICKET, "version": None})["version"] is None
+    assert TICKET["version"] == "1.2.0"
