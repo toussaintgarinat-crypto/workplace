@@ -140,3 +140,39 @@ def test_suite_numerique_longue_laissee_lisible():
     # les secrets à mot-clé sont couverts par les autres règles.
     assert masquer("id 12345678901234567890123 ok") == "id 12345678901234567890123 ok"
     assert "123456789012345678901" not in masquer("password=123456789012345678901")
+
+
+def test_secret_json_contenant_une_apostrophe_ou_un_guillemet_masque_en_entier():
+    cas = [
+        ('{"password": "l\'ete secret2024"}', ("ete", "secret2024")),
+        ("{'password': \"it's hunter2\"}", ("hunter2", "s hunter")),
+        ("{'password': 'a\"b secret'}", ("secret", "b secret")),
+    ]
+    for entree, fragments in cas:
+        sortie = masquer(entree)
+        for f in fragments:
+            assert f not in sortie, (entree, sortie)
+        assert "***" in sortie
+
+
+def test_json_secret_valeur_avec_espaces():
+    # seule la règle json_secret masque une valeur à espaces (cle_valeur s'arrête à l'espace)
+    assert "b c" not in masquer('{"password": "a b c"}')
+    assert "b c" in _sans("json_secret", '{"password": "a b c"}')
+
+
+def test_ipv6_publique_collee_a_un_mot_deux_points():
+    for entree in ("ip:2a01:e0a::1", "client:2a01:e0a:1f2:3::1", "ip:2a01:e0a:1f2:3::1"):
+        sortie = masquer(entree)
+        assert "2a01" not in sortie and sortie.endswith(":***"), sortie
+    for lisible in ("::1", "fe80::1", "fd00::1", "2001:db8::1", "15:02:52",
+                    "aa:bb:cc:dd:ee:ff", "ip:fe80::1"):
+        ligne = f"at {lisible} done"
+        assert masquer(ligne) == ligne
+
+
+def test_valeurs_json_non_chaines_restent_lisibles():
+    ligne = '{"max_tokens": 100, "auth": {"user": "bob"}}'
+    assert masquer(ligne) == ligne
+    assert "12345" not in masquer("DB_PASSWORD=12345")
+    assert "12345" not in masquer("password: 12345")

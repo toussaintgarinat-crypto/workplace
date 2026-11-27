@@ -22,15 +22,22 @@ _RE_QUERY_SECRET = re.compile(
 _RE_AUTORISATION = re.compile(r"""(\bAuthorization["']?\s*[:=]\s*)[^\r\n]+""", re.IGNORECASE)
 _RE_COOKIE = re.compile(r"(\b(?:Set-)?Cookie\s*:\s*)[^\r\n]+", re.IGNORECASE)
 _RE_BEARER = re.compile(r"(\bBearer\s+)[^\s'\",;]+", re.IGNORECASE)
+# Compromis délibéré : une valeur Basic de moins de 8 caractères base64 reste visible (évite le faux positif « Basic setup »).
 _RE_BASIC = re.compile(r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}")
+# Guillemets appariés par rétro-référence : une apostrophe dans une valeur à guillemets doubles
+# (et inversement) ne referme pas la valeur. \2 = guillemet de la clé, \3 = celui de la valeur.
 _RE_JSON_SECRET = re.compile(
-    r"""(["'][^"']*""" + _MOTS + r"""[^"']*["']\s*:\s*["'])[^"']*(["'])""", re.IGNORECASE)
-_RE_CLE_VALEUR = re.compile(r"(\b[\w-]*" + _MOTS + r"""[\w-]*["']?\s*[=:]\s*)(?!["']?\*\*\*)\S+""", re.IGNORECASE)
+    r"""((["'])(?:(?!\2).)*""" + _MOTS + r"""(?:(?!\2).)*\2\s*:\s*(["']))(?:(?!\3).)*(\3)""",
+    re.IGNORECASE)
+# Clé entre guillemets : une valeur nue (nombre, `{`, `[`) n'est pas un secret chaîne.
+_RE_CLE_VALEUR = re.compile(
+    r"(\b[\w-]*" + _MOTS + r"""[\w-]*(?:["']\s*[=:]\s*(?![\d{\[])|\s*[=:]\s*))(?!["']?\*\*\*)\S+""",
+    re.IGNORECASE)
 _RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _RE_TEL_FR = re.compile(r"(?<![\w.])0\d(?:[ .-]?\d{2}){4}(?!\w)")
 _RE_TEL_INTL = re.compile(r"(?<![\w])\+\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
 _RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)")
-_RE_IPV6 = re.compile(r"(?<![\w:])[0-9a-fA-F:]{2,}(?![\w:])")
+_RE_IPV6 = re.compile(r"(?<![0-9a-fA-F:])[0-9a-fA-F:]{2,}(?![\w:])")
 _RE_JETON_OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
 _RE_SEGMENT_LONG = re.compile(r"[A-Za-z0-9_-]{20,}")
 
@@ -73,13 +80,16 @@ def _tel_intl(m: re.Match) -> str:
 def _ip6(m: re.Match) -> str:
     """IPv6 PUBLIQUE seulement (::1, fe80::, fd00:: restent lisibles) ; un horodatage
     `15:02:52` n'est pas une adresse valide : conservé."""
-    t = m.group(0)
+    brut = m.group(0)
+    # `ip:2a01::1` : le `:` isolé collé au mot précède l'adresse, il reste en sortie.
+    pre = ":" if brut.startswith(":") and not brut.startswith("::") else ""
+    t = brut[len(pre):]
     if t.count(":") < 2:
-        return t
+        return brut
     try:
-        return "***" if ipaddress.ip_address(t).is_global else t
+        return pre + "***" if ipaddress.ip_address(t).is_global else brut
     except ValueError:
-        return t
+        return brut
 
 
 REGLES: list[tuple[str, Callable[[str], str]]] = [
@@ -90,7 +100,7 @@ REGLES: list[tuple[str, Callable[[str], str]]] = [
     ("cookie", lambda t: _RE_COOKIE.sub(r"\1***", t)),
     ("bearer", lambda t: _RE_BEARER.sub(r"\1***", t)),
     ("basic", lambda t: _RE_BASIC.sub(r"\1***", t)),
-    ("json_secret", lambda t: _RE_JSON_SECRET.sub(r"\1***\2", t)),
+    ("json_secret", lambda t: _RE_JSON_SECRET.sub(r"\1***\4", t)),
     ("cle_valeur", lambda t: _RE_CLE_VALEUR.sub(r"\1***", t)),
     ("email", lambda t: _RE_EMAIL.sub("***", t)),
     ("telephone_fr", lambda t: _RE_TEL_FR.sub("***", t)),
