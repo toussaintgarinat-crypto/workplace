@@ -12,7 +12,8 @@ from typing import Callable
 
 _MOTS = r"(?:pass|pwd|secret|token|key|auth|credential|dsn|jwt|private)"
 _CLES_JSON = ("pass", "pwd", "secret", "token", "key", "auth", "credential", "dsn", "jwt",
-              "private", "cookie", "bearer", "email", "phone", "telephone", "ip_address", "ip")
+              "private", "cookie", "bearer", "email", "phone", "telephone", "ip_address", "ip",
+              "session", "csrf", "username", "mdp")
 
 _RE_URL_IDENTIFIANTS = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://[^\s:/@]+:)[^\s@/]+(@)")
 _RE_DSN = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
@@ -131,7 +132,7 @@ def masquer(texte: str) -> str:
     return texte
 
 
-_PROFONDEUR_MAX = 8
+_PROFONDEUR_MAX = 14  # une pile d'appels Sentry (entries.data.values.stacktrace.frames) est à 8-9
 
 
 def _cle_secrete(cle) -> bool:
@@ -146,9 +147,17 @@ def masquer_json(valeur, profondeur: int = 0):
     if isinstance(valeur, (dict, list, tuple)) and profondeur >= _PROFONDEUR_MAX:
         return "…"
     if isinstance(valeur, dict):
+        if set(valeur) == {"key", "value"} and isinstance(valeur["key"], str):
+            # forme des `tags` : le libellé reste lisible, la valeur est masquée si le nom l'est
+            return {"key": masquer(valeur["key"]),
+                    "value": "***" if _cle_secrete(valeur["key"])
+                    else masquer_json(valeur["value"], profondeur + 1)}
         return {k: ("***" if _cle_secrete(k) else masquer_json(v, profondeur + 1))
                 for k, v in valeur.items()}
     if isinstance(valeur, (list, tuple)):
+        # paire [nom, valeur] (en-têtes Sentry/HAR/WSGI) : valeur masquée si le nom l'est
+        if len(valeur) == 2 and isinstance(valeur[0], str) and _cle_secrete(valeur[0]):
+            return [masquer(valeur[0]), "***"]
         return [masquer_json(v, profondeur + 1) for v in valeur]
     if valeur is None or isinstance(valeur, (bool, int, float)):
         return valeur

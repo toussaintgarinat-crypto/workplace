@@ -23,10 +23,12 @@ EVENT = {
     "entries": [
         {"type": "exception", "data": {"values": [{
             "type": "RuntimeError", "value": "Timeout pour jean@x.fr",
-            "stacktrace": {"frames": [{"filename": "agenda.py", "lineno": 42}]}}]}},
+            "stacktrace": {"frames": [{"filename": "agenda.py", "function": "charger", "lineno": 42,
+                                       "vars": {"password": "hunter2", "n": 3}}]}}]}},
         {"type": "request", "data": {
             "url": "http://app/agenda", "method": "GET",
-            "headers": [["Authorization", "Token zz"], ["Accept", "json"]],
+            "headers": [["Authorization", "Token zz"], ["Cookie", "sid=abc"], ["X-Api-Key", "k1"],
+                        ["Accept", "json"]],
             "cookies": [["sid", "abc"]], "data": {"password": "hunter2xx"},
             "env": {"REMOTE_ADDR": "8.8.8.8"}}},
     ],
@@ -49,10 +51,14 @@ def test_issues_normalisees_et_masquees():
 def test_evenement_masque():
     ev = _g().dernier_evenement("7")
     s = json.dumps(ev)
-    for secret in ("a@b.fr", "8.8.8.8", "Token zz", "abc", "jean@x.fr", "hunter2xx"):
+    for secret in ("a@b.fr", "8.8.8.8", "Token zz", "abc", "jean@x.fr", "hunter2xx", "k1", "hunter2"):
         assert secret not in s, secret
     assert "agenda.py" in s and "42" in s
     assert ev["contexts"] is None
+    fr = ev["entries"][0]["data"]["values"][0]["stacktrace"]["frames"][0]
+    assert fr["lineno"] == 42 and fr["filename"] == "agenda.py" and fr["function"] == "charger"
+    assert fr["vars"]["password"] == "***" and fr["vars"]["n"] == 3
+    assert ["Accept", "json"] in ev["entries"][1]["data"]["headers"]
 
 
 def test_evenement_inconnu_renvoie_none():
@@ -113,3 +119,44 @@ def test_requete_envoie_le_jeton_en_en_tete_jamais_en_url():
         return httpx.Response(200, json=[])
     GlitchTip("http://glitchtip.test", "jeton-de-test", transport=httpx.MockTransport(h)).issues("calendrier-familial")
     assert vus[0].headers["authorization"] == "Bearer jeton-de-test" and "jeton-de-test" not in str(vus[0].url)
+
+
+def test_evenement_trop_gros_riche_en_guillemets_reste_borne_apres_serialisation():
+    gros = {"eventID": "e", "extra": [{"k": "v"} for _ in range(5000)]}
+    g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=faux([ISSUE], {"7": gros}))
+    ev = g.dernier_evenement("7")
+    assert ev["tronque"] is True
+    assert len(json.dumps(ev)) <= 21000
+    assert len(json.dumps({"tronque": True, "extrait": ev["extrait"]})) <= 20000
+
+
+@pytest.mark.parametrize("corps", [[1, 2], "str", 5])
+def test_evenement_non_dict_illisible(corps):
+    g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=faux([ISSUE], {"7": corps}))
+    with pytest.raises(ErreurGlitchTip, match="illisible"):
+        g.dernier_evenement("7")
+
+
+def test_dates_nulles_chaine_vide():
+    i = dict(ISSUE, firstSeen=None, lastSeen=None)
+    g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=faux([i], {}))
+    [r] = g.issues("calendrier-familial")
+    assert r["premier_vu"] == "" and r["dernier_vu"] == ""
+
+
+def test_organisation_invalide():
+    with pytest.raises(ErreurGlitchTip, match="organisation invalide"):
+        GlitchTip("http://glitchtip.test", "j", organisation="../x")
+
+
+def test_issues_404_renvoie_liste_vide():
+    def h(req):
+        return httpx.Response(404)
+    g = GlitchTip("http://glitchtip.test", "j", transport=httpx.MockTransport(h))
+    assert g.issues("calendrier-familial") == []
+
+
+def test_fermeture_et_contexte():
+    with _g() as g:
+        assert g.issues("calendrier-familial")
+    assert g._client.is_closed

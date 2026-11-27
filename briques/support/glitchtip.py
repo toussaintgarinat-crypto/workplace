@@ -25,22 +25,6 @@ def _entier(v) -> int:
         return 0
 
 
-_NOM_SENSIBLE = re.compile(
-    r"pass|pwd|secret|token|key|auth|credential|dsn|jwt|private|cookie|session|csrf", re.IGNORECASE)
-
-
-def _paires(o):
-    """Les en-têtes/cookies d'une entrée `request` sont des paires [nom, valeur] : masquer_json
-    ne filtre que les clés d'objets, on neutralise donc ici la valeur des paires au nom sensible."""
-    if isinstance(o, dict):
-        return {k: _paires(v) for k, v in o.items()}
-    if isinstance(o, list):
-        if len(o) == 2 and all(isinstance(x, str) for x in o) and _NOM_SENSIBLE.search(o[0]):
-            return [o[0], "***"]
-        return [_paires(x) for x in o]
-    return o
-
-
 class ErreurGlitchTip(Exception):
     pass
 
@@ -50,8 +34,19 @@ class GlitchTip:
                  organisation: Optional[str] = None):
         self._url = url.rstrip("/")
         self._org = organisation or os.getenv("GLITCHTIP_ORG", _ORG_DEFAUT)
+        if not _SLUG.fullmatch(self._org):
+            raise ErreurGlitchTip("organisation invalide")
         self._client = httpx.Client(transport=transport, timeout=10.0,
                                     headers={"Authorization": f"Bearer {jeton}"})
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
     def _get(self, chemin: str):
         try:
@@ -85,8 +80,8 @@ class GlitchTip:
                 "niveau": niveau if niveau in _NIVEAUX else "error",
                 "occurrences": _entier(i.get("count")),
                 "utilisateurs": _entier(i.get("userCount")),
-                "premier_vu": str(i.get("firstSeen", "")),
-                "dernier_vu": str(i.get("lastSeen", "")),
+                "premier_vu": str(i.get("firstSeen") or ""),
+                "dernier_vu": str(i.get("lastSeen") or ""),
             })
         return [s for s in sortie if _ID.fullmatch(s["source_id"])]
 
@@ -96,8 +91,15 @@ class GlitchTip:
         ev = self._get(f"/api/0/issues/{source_id}/events/latest/")
         if ev is None:
             return None
-        propre = masquer_json(_paires(ev))
+        if not isinstance(ev, dict):
+            raise ErreurGlitchTip("réponse GlitchTip illisible")
+        propre = masquer_json(ev)
         texte = json.dumps(propre)
         if len(texte) > _EVENEMENT_MAX:
-            return {"tronque": True, "extrait": texte[:_EVENEMENT_MAX - 200]}
+            # la borne porte sur la réponse RE-sérialisée (chaque guillemet devient \\") :
+            # on réduit l'extrait du JSON déjà masqué jusqu'à tenir
+            n = _EVENEMENT_MAX - 200
+            while n > 0 and len(json.dumps({"tronque": True, "extrait": texte[:n]})) > _EVENEMENT_MAX:
+                n -= max(1, (len(json.dumps({"tronque": True, "extrait": texte[:n]})) - _EVENEMENT_MAX) // 2)
+            return {"tronque": True, "extrait": texte[:max(n, 0)]}
         return propre
