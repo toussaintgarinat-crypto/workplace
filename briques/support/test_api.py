@@ -1,3 +1,6 @@
+import sqlite3
+import threading
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -155,12 +158,13 @@ def test_issue_invalide_ne_donne_pas_500(client, monkeypatch):
             return [{"source_id": "1", "titre": "t", "culprit": "c", "niveau": "error", "occurrences": 1,
                      "utilisateurs": 0, "premier_vu": "2026-11-27T10:00:00Z", "dernier_vu": "2026-11-27T10:00:00Z"},
                     {"source_id": "2", "titre": "t2", "culprit": "c", "niveau": "error", "occurrences": 1,
-                     "utilisateurs": 0, "premier_vu": "n'importe quoi", "dernier_vu": "x"}]
+                     "utilisateurs": 0, "premier_vu": "n'importe quoi", "inconnu": "x"}]
     main.app.dependency_overrides[main.obtenir_glitchtip] = lambda: Faux()
     rep = client.post("/synchroniser", headers=H)
     assert rep.status_code == 200
     r = rep.json()
-    assert r["apps"]["calendrier-familial"]["creees"] >= 1
+    assert r["apps"]["calendrier-familial"]["creees"] == 1
+    assert r["erreurs"] == ["calendrier-familial : issue invalide ignorée"]
     assert "n'importe quoi" not in str(r)
 
 
@@ -168,3 +172,93 @@ def test_limite_et_filtres_valides(client):
     assert client.get("/tickets?limite=abc", headers=H).status_code == 422
     assert client.get("/tickets?statut=n_importe_quoi", headers=H).status_code == 422
     assert client.get("/tickets?app=../x", headers=H).status_code == 422
+
+
+def test_id_ticket_hors_plage_422(client):
+    assert client.get("/tickets/9223372036854775808/diagnostic", headers=H).status_code == 422
+    assert client.get("/tickets/0/diagnostic", headers=H).status_code == 422
+
+
+def test_422_sans_echo_de_la_valeur(client):
+    r = client.get("/tickets?statut=<b>secret@x.fr", headers=H)
+    assert r.status_code == 422
+    assert r.json() == {"detail": "Paramètre invalide."}
+    assert "secret" not in r.text and "<b>" not in r.text
+
+
+def test_bearer_strict(client):
+    assert client.get("/tickets", headers={"Authorization": "Bearer k1"}).status_code == 200
+    assert client.get("/tickets", headers={"Authorization": "bearer k1"}).status_code == 200
+    assert client.get("/tickets", headers={"Authorization": "k1"}).status_code == 401
+    assert client.get("/tickets", headers={"Authorization": "Basic k1"}).status_code == 401
+
+
+def test_documentation_fermee(client):
+    for chemin in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(chemin).status_code == 404
+
+
+def test_singleton_tickets_un_seul_exemplaire_sous_concurrence(tmp_path, monkeypatch):
+    monkeypatch.setenv("SUPPORT_DATA", str(tmp_path))
+    ancien = main._tickets
+    main._tickets = None
+    try:
+        vus, barriere = [], threading.Barrier(2)
+
+        def travail():
+            barriere.wait()
+            vus.append(main.obtenir_tickets())
+        ths = [threading.Thread(target=travail) for _ in range(2)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+        assert len(vus) == 2 and vus[0] is vus[1]
+    finally:
+        main._tickets = ancien
+
+
+def test_synchroniser_base_verrouillee_pas_de_500(client):
+    class Verrouillee:
+        def enregistrer(self, **kw):
+            raise sqlite3.OperationalError("database is locked /secret/chemin")
+    main.app.dependency_overrides[main.obtenir_tickets] = lambda: Verrouillee()
+    rep = client.post("/synchroniser", headers=H)
+    assert rep.status_code == 200
+    r = rep.json()
+    assert r["erreurs"] == ["calendrier-familial : base de tickets indisponible"]
+    assert "secret" not in str(r)
+
+
+def _ticket_gt(client):
+    client.post("/synchroniser", headers=H)
+    return client.get("/tickets", headers=H).json()["tickets"][0]["id"]
+
+
+def test_diagnostic_raison_absente_si_disponible(client):
+    d = client.get(f"/tickets/{_ticket_gt(client)}/diagnostic", headers=H).json()
+    assert d["evenement"]["disponible"] is True and d["evenement"].get("raison") is None
+
+
+def test_diagnostic_raison_non_configure(client):
+    tid = _ticket_gt(client)
+    main.app.dependency_overrides[main.obtenir_glitchtip] = lambda: None
+    ev = client.get(f"/tickets/{tid}/diagnostic", headers=H).json()["evenement"]
+    assert ev["disponible"] is False and ev["raison"] == "non_configure"
+
+
+def test_diagnostic_raison_indisponible(client):
+    tid = _ticket_gt(client)
+
+    def boum(req):
+        raise httpx.ConnectError("x")
+    main.app.dependency_overrides[main.obtenir_glitchtip] = \
+        lambda: GlitchTip("http://x", "jeton-de-test", transport=httpx.MockTransport(boum))
+    ev = client.get(f"/tickets/{tid}/diagnostic", headers=H).json()["evenement"]
+    assert ev["disponible"] is False and ev["raison"] == "indisponible"
+
+
+def test_diagnostic_raison_absent(client):
+    tid = _ticket_gt(client)
+    main.app.dependency_overrides[main.obtenir_glitchtip] = \
+        lambda: GlitchTip("http://x", "jeton-de-test", transport=faux([ISSUE], {}))
+    ev = client.get(f"/tickets/{tid}/diagnostic", headers=H).json()["evenement"]
+    assert ev["disponible"] is False and ev["raison"] == "absent"

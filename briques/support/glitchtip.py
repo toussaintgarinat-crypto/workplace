@@ -59,7 +59,7 @@ class GlitchTip:
             raise ErreurGlitchTip(f"GlitchTip a répondu {r.status_code}")
         try:
             return r.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             raise ErreurGlitchTip("réponse GlitchTip illisible") from None
 
     def issues(self, app: str) -> list[dict]:

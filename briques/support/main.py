@@ -3,9 +3,13 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
+import threading
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 import diagnostic
@@ -14,7 +18,14 @@ from tickets import Tickets
 
 log = logging.getLogger("support")
 
-app = FastAPI(title="Support — incidents", version="0.1.0")
+app = FastAPI(title="Support — incidents", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_sans_echo(_: Request, __: RequestValidationError):
+    """422 fixe : jamais d'écho de la valeur fautive ni du détail de validation."""
+    return JSONResponse({"detail": "Paramètre invalide."}, status_code=422)
+
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(CORSMiddleware, allow_origins=_cors, allow_methods=["GET", "POST"], allow_headers=["*"])
 
@@ -31,7 +42,9 @@ def cle_api_fermee(x_api_key: Optional[str] = Header(None), authorization: Optio
     cles = _cles()
     if not cles:
         raise HTTPException(403, "Route désactivée : configure SUPPORT_API_KEYS.")
-    presentee = x_api_key or (authorization or "").removeprefix("Bearer ").strip() or ""
+    schema, _, jeton = (authorization or "").partition(" ")
+    bearer = jeton.strip() if schema.lower() == "bearer" else ""
+    presentee = x_api_key or bearer or ""
     p = presentee.encode("utf-8")
     ok = False
     for k in cles:
@@ -48,14 +61,17 @@ def _apps() -> list[str]:
 
 _tickets: Optional[Tickets] = None
 _gt: Optional[GlitchTip] = None
+_verrou_init = threading.Lock()
 
 
 def obtenir_tickets() -> Tickets:
     global _tickets
     if _tickets is None:
-        dossier = os.getenv("SUPPORT_DATA", "/data")
-        os.makedirs(dossier, exist_ok=True)
-        _tickets = Tickets(os.path.join(dossier, "support.db"))
+        with _verrou_init:
+            if _tickets is None:
+                dossier = os.getenv("SUPPORT_DATA", "/data")
+                os.makedirs(dossier, exist_ok=True)
+                _tickets = Tickets(os.path.join(dossier, "support.db"))
     return _tickets
 
 
@@ -66,7 +82,9 @@ def obtenir_glitchtip() -> Optional[GlitchTip]:
         url, jeton = os.getenv("GLITCHTIP_URL", ""), os.getenv("GLITCHTIP_TOKEN", "")
         if not url or not jeton:
             return None
-        _gt = GlitchTip(url, jeton)
+        with _verrou_init:
+            if _gt is None:
+                _gt = GlitchTip(url, jeton)
     return _gt
 
 
@@ -88,19 +106,22 @@ def lister_tickets(statut: Optional[Literal["ouvert", "clos"]] = None,
 
 
 @app.get("/tickets/{ticket_id}/diagnostic")
-def diagnostic_ticket(ticket_id: int, _: str = Depends(cle_api_fermee),
+def diagnostic_ticket(ticket_id: int = Path(..., ge=1, le=2**63 - 1), _: str = Depends(cle_api_fermee),
                       tickets: Tickets = Depends(obtenir_tickets),
                       gt: Optional[GlitchTip] = Depends(obtenir_glitchtip)):
     t = tickets.lire(ticket_id)
     if t is None:
         raise HTTPException(404, "Ticket introuvable.")
-    evenement = None
-    if t["source"] == "glitchtip" and gt is not None:
-        try:
-            evenement = gt.dernier_evenement(t["source_id"])
-        except ErreurGlitchTip:
-            evenement = None
-    return diagnostic.fiche(t, evenement, tickets.historique(ticket_id))
+    evenement, raison = None, "absent"
+    if t["source"] == "glitchtip":
+        if gt is None:
+            raison = "non_configure"
+        else:
+            try:
+                evenement = gt.dernier_evenement(t["source_id"])
+            except ErreurGlitchTip:
+                raison = "indisponible"
+    return diagnostic.fiche(t, evenement, tickets.historique(ticket_id), raison)
 
 
 @app.post("/synchroniser")
@@ -123,6 +144,10 @@ def synchroniser(_: str = Depends(cle_api_fermee), tickets: Tickets = Depends(ob
             except (ValueError, TypeError):  # message fixe : jamais d'écho de donnée externe
                 log.warning("issue invalide ignorée pour %s", nom)
                 erreurs.append(f"{nom} : issue invalide ignorée")
+                continue
+            except sqlite3.OperationalError:  # base verrouillée : message fixe, pas de 500
+                log.warning("base de tickets indisponible pour %s", nom)
+                erreurs.append(f"{nom} : base de tickets indisponible")
                 continue
             creees += cree
             majs += not cree

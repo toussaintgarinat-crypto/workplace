@@ -36,10 +36,15 @@ def vue_ticket(ticket: dict) -> dict:
     return t
 
 
-def fiche(ticket: dict, evenement, historique: list) -> dict:
+_RAISONS = {"non_configure", "indisponible", "absent"}
+
+
+def fiche(ticket: dict, evenement, historique: list, raison: str | None = None) -> dict:
     t = vue_ticket(ticket)
     ev = ({"disponible": True, "contenu": _texte(json.dumps(evenement, ensure_ascii=False))}
           if evenement else {"disponible": False, "contenu": ""})
+    if not evenement and raison in _RAISONS:
+        ev["raison"] = raison
     return {
         "avertissement": _AVERTISSEMENT,
         "ticket": t,

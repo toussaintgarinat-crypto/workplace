@@ -132,3 +132,10 @@ def test_vue_ticket_liste_blanche_et_balisage():
         assert t[cle].startswith(OUV) and t[cle].endswith(FERM), cle
     assert vue_ticket({**TICKET, "version": None})["version"] is None
     assert TICKET["version"] == "1.2.0"
+
+
+def test_fiche_raison_liste_fermee():
+    assert fiche(TICKET, None, [], "absent")["evenement"]["raison"] == "absent"
+    assert fiche(TICKET, None, [], "<b>x")["evenement"].get("raison") is None
+    assert fiche(TICKET, None, [])["evenement"].get("raison") is None
+    assert fiche(TICKET, {"a": 1}, [], "absent")["evenement"].get("raison") is None

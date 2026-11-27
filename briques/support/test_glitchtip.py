@@ -160,3 +160,12 @@ def test_fermeture_et_contexte():
     with _g() as g:
         assert g.issues("calendrier-familial")
     assert g._client.is_closed
+
+
+def test_json_tres_imbrique_illisible():
+    def h(req):
+        return httpx.Response(200, content=("[" * 5000 + "]" * 5000).encode(),
+                              headers={"content-type": "application/json"})
+    g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=httpx.MockTransport(h))
+    with pytest.raises(ErreurGlitchTip, match="illisible"):
+        g.dernier_evenement("7")
