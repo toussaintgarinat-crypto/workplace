@@ -95,8 +95,7 @@ def obtenir_glitchtip() -> Optional[GlitchTip]:
 @app.get("/sante")
 def sante():
     return {"ok": True, "brique": "support",
-            "glitchtip_configure": bool(os.getenv("GLITCHTIP_URL") and os.getenv("GLITCHTIP_TOKEN")),
-            "apps": _apps()}
+            "glitchtip_configure": bool(os.getenv("GLITCHTIP_URL") and os.getenv("GLITCHTIP_TOKEN"))}
 
 
 @app.get("/tickets")

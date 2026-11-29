@@ -46,6 +46,15 @@ def test_sante_sans_cle(client):
     assert "glitchtip.test" not in r.text and "jeton-de-test" not in r.text
 
 
+def test_sante_anonyme_n_expose_pas_les_applications(client):
+    # /sante est ouvert (healthcheck Docker, Cœur) : ni liste d'apps ni nom d'app,
+    # ni URL ou jeton GlitchTip. La liste des apps n'est lisible qu'avec une clé.
+    r = client.get("/sante")
+    assert set(r.json()) == {"ok", "brique", "glitchtip_configure"}
+    assert "calendrier-familial" not in r.text
+    assert "apps" not in r.json()
+
+
 def test_routes_fermees_sans_cle_ni_configuration(client, monkeypatch):
     assert client.get("/tickets").status_code == 401
     assert client.get("/tickets", headers={"X-API-Key": "mauvaise"}).status_code == 401
