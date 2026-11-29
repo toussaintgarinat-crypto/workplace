@@ -97,6 +97,7 @@ BRIQUES=(
   "dev|$RACINE/briques/dev|http://localhost:5955/sante"
   "oria|$RACINE/oria-stack/oria|"
   "livraison|$RACINE/briques/livraison|http://localhost:6240/sante"
+  "support|$RACINE/briques/support|http://localhost:6250/sante"
   "core|$RACINE/core|http://localhost:5100/health"
   # Pont messageries : APRÈS le Cœur (il appelle :5100) + transcription/voix (vocal).
   "connexion|$RACINE/briques/connexion|http://localhost:5870/sante"

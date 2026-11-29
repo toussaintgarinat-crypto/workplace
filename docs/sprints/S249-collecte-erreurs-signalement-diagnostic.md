@@ -1,6 +1,6 @@
 # S249 — Collecte d'erreurs, signalement et diagnostic automatique
 
-Épopée : [livraison + support](EPOPEE-livraison-support-assistant.md). Statut : **spécifié, non codé**.
+Épopée : [livraison + support](EPOPEE-livraison-support-assistant.md). Statut : **S249a codé (2026-11-27/28)** ; S249b (signalement) et S249c (triage, réponse, preuve LIVE) à faire ; mobile détaché en **S250**. Plan : `docs/superpowers/plans/2026-11-27-s249a-spike-glitchtip-masquage-brique-support.md`.
 Dépend de : S246 (accès logs/état), S245 (approbations) ; S247/S248 pour les remèdes avec données.
 
 ## Objectif
@@ -64,8 +64,16 @@ masquage (aucun secret ne sort du filtre). LIVE groupé en SLIVE.
 Support humain multi-agents, SLA, facturation. Surveillance de disponibilité générale (existe côté
 supervision S235 ; à relier, pas à réécrire).
 
-## Questions à trancher
+## Décisions (tranchées 2026-11-27)
 
-1. `support` brique séparée ou module de `livraison` ?
-2. GlitchTip ou autre collecteur, selon la RAM disponible ?
-3. Mobile : S249 ou S250 ?
+1. **`support` = brique séparée** (`briques/support`, port 6250) : `livraison` détient la clé Dokploy et les clés de chiffrement ; elle ne doit pas recevoir de formulaire public.
+2. **GlitchTip** (6.2.6, tout-en-un, sans Valkey) : spike GO, **~272 Mo** pour GlitchTip + Postgres (seuil 700 Mo), voir `docs/s249/spike-glitchtip.md`.
+3. **Mobile détaché en S250.**
+4. **`support_repondre`** : niveau `reversible` avec le **texte exact** affiché dans la demande d'approbation (S249c).
+
+## Constats du spike qui orientent S249b/c
+
+- GlitchTip crée **une issue par message** (« Timeout après 30s/31s/32s » = 3 issues) : l'empreinte normalisée de `support` les regroupe en un ticket et **somme** les occurrences (preuve : 3 issues → 1 ticket, 3 occurrences).
+- `userCount` de GlitchTip reste à 0 même avec des `user.id` : le compteur « utilisateurs touchés » n'est pas fiable ; à calculer autrement en S249b/c.
+- Les événements stockent e-mail, IP, `Authorization` et `Cookie` **en clair** côté GlitchTip : le masquage serveur à la lecture (S249a) est indispensable ; le `before_send` des SDK reste à faire (S249b).
+- À trancher : `/sante` de `support` expose la liste des apps à un anonyme (plan d'origine) ; à fermer avant l'ouverture publique du formulaire.

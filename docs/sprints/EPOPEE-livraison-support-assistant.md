@@ -5,7 +5,7 @@
 > rédigés, au niveau conception). **Ne lire que le fichier du sprint en cours.** Au démarrage d'un
 > sprint : relire son fichier, lever ses « questions à trancher », puis `writing-plans`.
 
-Créé le 2026-11-25 (brainstorming). Statut global : **S245 codé + revu (preuve LIVE Telegram différée en SLIVE) ; S246+S247+S248 livrés et prouvés LIVE ; S249 spécifié**.
+Créé le 2026-11-25 (brainstorming). Statut global : **S245 codé + revu (preuve LIVE Telegram différée en SLIVE) ; S246+S247+S248 livrés et prouvés LIVE ; S249a (brique `support`, collecte GlitchTip, masquage unique) codé et prouvé en local, S249b/c à faire ; mobile détaché en S250**.
 
 ## Objectif
 
@@ -46,14 +46,14 @@ Workplace **orchestre** ces outils ; il ne les réimplémente pas.
 |---|---|---|---|---|
 | S245 | Socle d'approbation Telegram (demandes liées à l'action, niveaux, journal) | S75/S76 existants | [S245-socle-approbation-telegram.md](S245-socle-approbation-telegram.md) | codé + revu + S245b (liaison utilisateur, reprise, `CONNEXION_API_KEYS`) ; LIVE à prouver |
 | S246 | Forgejo + Dokploy, outils d'exploitation (logs, redémarrer, rollback) | S245 | [S246-forgejo-dokploy-exploitation.md](S246-forgejo-dokploy-exploitation.md) | LIVRÉ + LIVE (redémarrer/déployer/rollback approuvés sur Telegram) ; approbations ACTIVES sur le HP |
-| S247 | Sauvegarde vérifiée + reset app entière (bleu/vert) | S246 | [S247-sauvegarde-verifiee-reset-app-entiere.md](S247-sauvegarde-verifiee-reset-app-entiere.md) | en cours (partie 1 codée, spike à faire) |
+| S247 | Sauvegarde vérifiée + reset app entière (bleu/vert) | S246 | [S247-sauvegarde-verifiee-reset-app-entiere.md](S247-sauvegarde-verifiee-reset-app-entiere.md) | **CLOS 2026-11-27** (prouvé LIVE sur main) |
 | S248 | Contrat d'app + reset par utilisateur (app pilote) | S247 | [S248-contrat-app-reset-par-utilisateur.md](S248-contrat-app-reset-par-utilisateur.md) | **CLOS 2026-11-27** : contrat + Studio pilote + stockage chiffré + reset/restitution par utilisateur, LIVE HP prouvé |
-| S249 | Collecte d'erreurs (GlitchTip), bouton « signaler », diagnostic auto ; puis Android (runner), iOS (Mac) | S246 | [S249-collecte-erreurs-signalement-diagnostic.md](S249-collecte-erreurs-signalement-diagnostic.md) | spécifié |
+| S249 | Collecte d'erreurs (GlitchTip), bouton « signaler », diagnostic auto ; puis Android (runner), iOS (Mac) | S246 | [S249-collecte-erreurs-signalement-diagnostic.md](S249-collecte-erreurs-signalement-diagnostic.md) | **S249a codé** (branche `s249a`, preuve locale) ; S249b (signalement) et S249c (triage, réponse, LIVE) à faire ; mobile → S250 |
 
 ## Points ouverts
 
-- **VM Proxmox 100 « dokploy »** : existe, arrêtée, ISO Debian 13 encore branchée, aucune
-  trace de config Dokploy. État réel inconnu. À vérifier au démarrage de S246 (attention : ~5 Go
-  de RAM libres seulement sur le nœud, la VM en demande 5,8).
+- **VM Proxmox 100 « dokploy »** : installée le 2026-11-25 (Debian 13, Dokploy 0.31.4, Traefik, Forgejo 17.0.2 ; voir
+  `docs/s246/vm100-installation.md`). RAM : ~2,0 Go utilisés sur 5,6 Go (3,6 Go disponibles) avec GlitchTip en plus (spike S249a, 2026-11-27).
+  Le 2026-11-28 matin, l'hyperviseur (.222), le HP (.89) et la VM 100 (.165) étaient injoignables depuis le Mac.
 - Nom de la brique Forgejo à choisir (« Forge » est déjà pris dans Workplace).
 - App pilote du contrat d'app (S248) à choisir.

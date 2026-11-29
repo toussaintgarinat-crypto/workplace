@@ -1,0 +1,31 @@
+services:
+  support:
+    build: .
+    container_name: workplace_support
+    image: workplace/support:0.1.0            # tag épinglé (pas de :latest flottant)
+    env_file:
+      # SUPPORT_API_KEYS, SUPPORT_APPS : .env racine (jamais littéraux ici). Facultatif.
+      - path: ../../.env
+        required: false
+      # GLITCHTIP_URL, GLITCHTIP_TOKEN : fichier LOCAL à la brique (briques/support/.env, 0600),
+      # JAMAIS le .env racine (chargé par ~45 briques et exporté par la sauvegarde). Facultatif.
+      - path: ./.env
+        required: false
+    ports:
+      - "6250:6250"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - SUPPORT_DATA=/data
+    volumes:
+      - support_data:/data                # base SQLite des tickets
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6250/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  support_data:

@@ -403,6 +403,14 @@ s237_catalogue:
     - livraison
     dependencies:
     - relais
+  support:
+    directory: briques/support
+    files:
+    - docker-compose.yml
+    services:
+    - support
+    dependencies:
+    - relais
   core:
     directory: core
     files:
@@ -1020,6 +1028,16 @@ s237_private_projects:
     probes:
     - service: livraison
       port: 6240
+      path: /sante
+  support:
+    env_file: '{{ s237_inputs }}/env/support.env'
+    bind_mappings: {}
+    environment:
+      support:
+        TELEGRAM_BOT_TOKEN: ''
+    probes:
+    - service: support
+      port: 6250
       path: /sante
   core:
     env_file: '{{ s237_inputs }}/env/core.env'
