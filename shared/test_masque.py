@@ -227,7 +227,7 @@ ENTREES_HOSTILES = [
     '"' * 20000, '"\\' * 10000, "'\"" + "pass" * 5000, '"' + "pass" * 5000,
     '"' + "key-" * 4000, "a:" * 10000, "a@" * 10000, "x://" * 5000, "1." * 10000,
     "1:" * 10000, "a" * 10000 + "@", "Bearer " * 2500, "Basic " * 3000, "\n" * 20000,
-    " " * 20000,
+    " " * 20000, "%40" * 7000, "%2B1" * 5000, "Error:" * 4000, "aError" * 4000, "a@b" + ".1" * 7000, "a@b." + "1" * 20000,
 ]
 
 
@@ -274,3 +274,64 @@ def test_valeurs_json_non_chaines_restent_lisibles():
     for ligne in ('{"max_tokens": 100}', '{"key_count": 3}', '{"auth_retries": 3}',
                   '{"password": true}', '{"password": null}'):
         assert masquer(ligne) == ligne, ligne
+
+
+def test_cles_de_dict_masquees():
+    sortie = masquer_json({"vars": {"index": {"alice@example.fr": 3, "+33612345678": 1}}})
+    assert "alice" not in str(sortie) and "33612345678" not in str(sortie)
+    assert list(sortie["vars"]["index"].values()) == [3, 1]
+
+
+def test_cle_secrete_testee_sur_la_cle_d_origine():
+    assert masquer_json({"password": "x", "n": 1}) == {"password": "***", "n": 1}
+
+
+def test_cles_en_collision_suffixees_sans_perte():
+    sortie = masquer_json({"a@example.fr": 1, "b@example.fr": 2, "c@example.fr": 3})
+    assert sorted(sortie.values()) == [1, 2, 3]
+    assert set(sortie) == {"***", "***#2", "***#3"}
+
+
+def test_cle_non_str_conservee():
+    assert masquer_json({1: "a", None: "b", 2.5: "c"}) == {1: "a", None: "b", 2.5: "c"}
+
+
+def test_email_et_telephone_encodes_en_url():
+    assert "jean" not in masquer("GET /x?email=jean%40example.fr&y=1")
+    assert "jean" not in masquer("Erreur pour jean%40example.fr")
+    assert "33612345678" not in masquer("tel=%2B33612345678 ok")
+    assert "33612345678" not in masquer("tel=%2b33612345678 ok")
+    assert "33612345678" not in masquer("http://h/p?tel=%2B33612345678")
+
+
+def test_noms_d_erreurs_et_identifiants_longs_lisibles():
+    for lisible in ("ConnectionRefusedError", "ImproperlyConfigured",
+                    "synchroniser_evenements_recurrents", "calendrier_familial_sync",
+                    "useEffect in CalendrierFamilialProvider",
+                    "KeyError: 'calendar_id'", "TokenError: expired",
+                    "AuthenticationFailed: token expired", "ValueError: bad", "SomeWarning: x"):
+        assert masquer(lisible) == lisible, lisible
+    assert masquer("ConnectionRefusedError") != masquer("ConnectionResetError")
+
+
+def test_jetons_avec_chiffres_ou_symboles_restent_masques():
+    for secret in ("AbCdEfGhIj0123456789", "a" * 10 + "1" + "b" * 10, "abcdefghij+klmnopqrstu",
+                   "abcdefghijklmnopqrstu=", "0123456789abcdef0123456789abcdef01234567"):
+        assert secret not in masquer("x " + secret + " y"), secret
+
+
+def test_alphabetique_tres_long_masque_au_dela_de_64():
+    assert "a" * 65 not in masquer("x " + "a" * 65)
+
+
+def test_email_exige_tld_alphabetique():
+    for lisible in ("inflight@1.0.6", "@babel+core@7.24.0"):
+        assert masquer(f"dep {lisible} ok") == f"dep {lisible} ok"
+    for secret in ("jean@example.fr", "a.b@x.fr", "jean+tag@sub.example.co.uk"):
+        assert secret not in masquer(f"mail {secret} ok")
+
+
+def test_parametres_de_requete_sensibles_supplementaires():
+    for nom in ("code", "state", "otp", "reset", "session", "csrf"):
+        assert "zz9" not in masquer(f"GET /cb?{nom}=zz9&x=1"), nom
+        assert masquer(f"GET /cb?{nom}=zz9&x=1").endswith("&x=1")

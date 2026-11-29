@@ -16,7 +16,7 @@ Placer le venv et toutes les entrées privées hors de `/private/tmp`, effacé a
 
 ## Entrées
 
-- `profiles/hp.yml` (versionné, **sans secret**) : catalogue ordonné des 44 projets de l'exercice, exclusions justifiées, mappings de binds, volumes implicites rendus explicites, retraits déclarés (socket Docker, clé USB, IP fixes, `extra_hosts`, dépendances vers des tâches ponctuelles), neutralisations, sondes, supervision et séquestre d'images. Chaque adaptation porte sa raison.
+- `profiles/hp.yml` (versionné, **sans secret**) : catalogue ordonné des 46 projets de l'exercice, exclusions justifiées, mappings de binds, volumes implicites rendus explicites, retraits déclarés (socket Docker, clé USB, IP fixes, `extra_hosts`, dépendances vers des tâches ponctuelles), neutralisations, sondes, supervision et séquestre d'images. Chaque adaptation porte sa raison.
 - Inventaire privé : un seul hôte du groupe `rehearsal`, avec `s237_expected_machine_id` relevé côté hyperviseur (`exercise/create_vm.sh` le lit dans le `smbios1` de Proxmox).
 - `host.yml` privé : `s237_apt_packages`, versions exactes (`paquet=version`) relevées sur la cible. Docker est verrouillé sur les versions de la production.
 - `app.yml` privé : `s237_revision` (SHA complet), `s237_git_url` (dépôt nu sur la cible), `s237_probe_image` (Python épinglé par digest), `s237_inputs` (entrées extraites de la génération), `s237_escrow_dir`, `s237_migration_compatible`.

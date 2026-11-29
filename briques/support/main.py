@@ -84,7 +84,11 @@ def obtenir_glitchtip() -> Optional[GlitchTip]:
             return None
         with _verrou_init:
             if _gt is None:
-                _gt = GlitchTip(url, jeton)
+                try:
+                    _gt = GlitchTip(url, jeton)
+                except ErreurGlitchTip as exc:  # ex. GLITCHTIP_ORG invalide : comme « non configuré »
+                    log.error("GlitchTip inutilisable : %s", exc)
+                    return None
     return _gt
 
 

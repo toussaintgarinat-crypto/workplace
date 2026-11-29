@@ -262,3 +262,28 @@ def test_diagnostic_raison_absent(client):
         lambda: GlitchTip("http://x", "jeton-de-test", transport=faux([ISSUE], {}))
     ev = client.get(f"/tickets/{tid}/diagnostic", headers=H).json()["evenement"]
     assert ev["disponible"] is False and ev["raison"] == "absent"
+
+
+def test_synchroniser_projet_introuvable_signale_dans_erreurs(client):
+    main.app.dependency_overrides[main.obtenir_glitchtip] = lambda: GlitchTip(
+        "http://glitchtip.test", "jeton-de-test", transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    rep = client.post("/synchroniser", headers=H)
+    assert rep.status_code == 200
+    assert rep.json()["erreurs"] == ["calendrier-familial : projet GlitchTip introuvable"]
+
+
+def test_organisation_invalide_se_comporte_comme_non_configure(client, monkeypatch):
+    monkeypatch.setenv("GLITCHTIP_URL", "http://glitchtip.test")
+    monkeypatch.setenv("GLITCHTIP_TOKEN", "jeton-de-test")
+    monkeypatch.setenv("GLITCHTIP_ORG", "../x")
+    monkeypatch.setattr(main, "_gt", None)
+    main.app.dependency_overrides.pop(main.obtenir_glitchtip)
+    assert main.obtenir_glitchtip() is None
+    assert client.post("/synchroniser", headers=H).status_code == 503
+    client.get("/tickets", headers=H)
+    t = main.app.dependency_overrides[main.obtenir_tickets]()
+    t.enregistrer(app="calendrier-familial", source="glitchtip", source_id="7", titre="t", culprit="c",
+                  niveau="error", occurrences=1, utilisateurs=0,
+                  premier_vu="2026-11-27T10:00:00Z", dernier_vu="2026-11-27T10:00:00Z")
+    r = client.get("/tickets/1/diagnostic", headers=H)
+    assert r.status_code == 200 and "non_configure" in r.text

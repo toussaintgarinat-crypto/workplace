@@ -65,7 +65,9 @@ class GlitchTip:
     def issues(self, app: str) -> list[dict]:
         if not _SLUG.fullmatch(app):
             raise ErreurGlitchTip("nom d'application invalide")
-        brut = self._get(f"/api/0/projects/{self._org}/{app}/issues/") or []
+        brut = self._get(f"/api/0/projects/{self._org}/{app}/issues/")
+        if brut is None:  # 404 : mauvaise organisation/projet (le « projet inconnu » du spike est un 200 + [])
+            raise ErreurGlitchTip("projet GlitchTip introuvable")
         if not isinstance(brut, list):
             raise ErreurGlitchTip("réponse GlitchTip illisible")
         sortie = []

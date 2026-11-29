@@ -18,7 +18,7 @@ _CLES_JSON = ("pass", "pwd", "secret", "token", "key", "auth", "credential", "ds
 _RE_URL_IDENTIFIANTS = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://[^\s:/@]+:)[^\s@/]+(@)")
 _RE_DSN = re.compile(r"((?<![\w+.\-])\w[\w+.\-]*://)[0-9a-fA-F]{16,}(@)")
 _RE_QUERY_SECRET = re.compile(
-    r"([?&](?:token|key|password|passwd|pwd|secret|sig|signature|auth|apikey|api_key|"
+    r"([?&](?:token|key|code|state|otp|reset|session|csrf|password|passwd|pwd|secret|sig|signature|auth|apikey|api_key|"
     r"access_token)=)[^&\s#'\"]+", re.IGNORECASE)
 _RE_AUTORISATION = re.compile(r"""(\bAuthorization["']?\s*[:=]\s*)[^\r\n]+""", re.IGNORECASE)
 _RE_COOKIE = re.compile(r"(\b(?:Set-)?Cookie\s*:\s*)[^\r\n]+", re.IGNORECASE)
@@ -38,14 +38,17 @@ _RE_JSON_SECRET = re.compile(
 _RE_JSON_SCALAIRE = re.compile(
     r"""((["'])[^"'\n]{0,128}(?:pass|pwd|secret|pin(?![a-z])|credential|private)[^"'\n]{0,128}\2\s*[:=]\s*)"""
     r"""(-?\d[\d.eE+-]*)""", re.IGNORECASE)
+# Un nom qui se termine par Error/Exception/Warning/Failed (`KeyError:`, `AuthenticationFailed:`)
+# est un type d'exception, pas une clé : lookbehinds placés juste avant le séparateur.
 # Clé entre guillemets : une valeur nue (nombre, `{`, `[`) n'est pas un secret chaîne.
 _RE_CLE_VALEUR = re.compile(
-    r"((?<![\w-])[\w-]*?" + _MOTS + r"""[\w-]{0,64}+(?:["']\s*[=:]\s*(?![\d{\[]|(?:true|false|null)\b)|\s*[=:]\s*))(?!["']?\*\*\*)"""
+    r"((?<![\w-])[\w-]*?" + _MOTS + r"""[\w-]{0,64}+(?<!Error)(?<!Exception)(?<!Warning)(?<!Failed)(?:["']\s*[=:]\s*(?![\d{\[]|(?:true|false|null)\b)|\s*[=:]\s*))(?!["']?\*\*\*)"""
     r"""(?:(["'])(?:\\.|(?!\2)[^\\\n])*\2|\S+)""",
     re.IGNORECASE)
-_RE_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+")
+# `%40` = `@` encodé en URL. TLD alphabétique exigé : `inflight@1.0.6` n'est pas un e-mail.
+_RE_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+(?:@|%40)[\w-]+\.[\w.-]*\.?[A-Za-z]{2,}\b")
 _RE_TEL_FR = re.compile(r"(?<![\w.])0\d(?:[ .-]?\d{2}){4}(?!\w)")
-_RE_TEL_INTL = re.compile(r"(?<![\w])\+\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
+_RE_TEL_INTL = re.compile(r"(?<![\w])(?:\+|%2[Bb])\d{1,3}(?:[ .-]?\d{1,4}){2,5}(?!\w)")
 _RE_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)")
 _RE_IPV6 = re.compile(r"(?<![0-9a-fA-F:])[0-9a-fA-F:]{2,}(?![\w:])")
 _RE_JETON_OPAQUE = re.compile(r"[A-Za-z0-9+/=_-]{20,}")
@@ -62,6 +65,13 @@ def _jeton(m: re.Match) -> str:
     """Un candidat qui a l'allure d'un CHEMIN reste lisible (`/usr/local/lib/python3`) :
     il contient `/`, ni `+` ni `=`, et chaque segment est court et non aléatoire."""
     t = m.group(0)
+    # Compromis : un identifiant SANS chiffre, 100 % lettres/`_`/`-`, de <= 64 caractères
+    # (`ConnectionRefusedError`, `synchroniser_evenements_recurrents`) reste lisible : le
+    # masquer fusionnait des tickets distincts. Un secret purement alphabétique de >= 20
+    # caractères n'est donc plus masqué par cette règle (rare ; les règles à mot-clé le couvrent).
+    # Les vrais jetons contiennent des chiffres, `+`, `/` ou `=` : masqués comme avant.
+    if len(t) <= 64 and re.fullmatch(r"[A-Za-z_-]+", t):
+        return t
     # Décision : une suite purement numérique (>= 20 chiffres) reste lisible : hashes et
     # identifiants numériques ; les secrets à mot-clé restent couverts par les autres règles.
     if t.isdigit():  # suite de chiffres seule (empreinte, identifiant numérique) : pas un jeton
@@ -152,8 +162,18 @@ def masquer_json(valeur, profondeur: int = 0):
             return {"key": masquer(valeur["key"]),
                     "value": "***" if _cle_secrete(valeur["key"])
                     else masquer_json(valeur["value"], profondeur + 1)}
-        return {k: ("***" if _cle_secrete(k) else masquer_json(v, profondeur + 1))
-                for k, v in valeur.items()}
+        sortie = {}
+        for k, v in valeur.items():
+            # clé de sortie masquée (une clé peut être un e-mail ou un téléphone) ; le test
+            # « clé secrète » porte sur la clé d'ORIGINE
+            nk = masquer(k) if isinstance(k, str) else k
+            if nk in sortie:  # collision après masquage : suffixe, aucune donnée perdue
+                n = 2
+                while f"{nk}#{n}" in sortie:
+                    n += 1
+                nk = f"{nk}#{n}"
+            sortie[nk] = "***" if _cle_secrete(k) else masquer_json(v, profondeur + 1)
+        return sortie
     if isinstance(valeur, (list, tuple)):
         # paire [nom, valeur] (en-têtes Sentry/HAR/WSGI) : valeur masquée si le nom l'est
         if len(valeur) == 2 and isinstance(valeur[0], str) and _cle_secrete(valeur[0]):

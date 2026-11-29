@@ -149,11 +149,29 @@ def test_organisation_invalide():
         GlitchTip("http://glitchtip.test", "j", organisation="../x")
 
 
-def test_issues_404_renvoie_liste_vide():
+def test_issues_404_projet_introuvable_leve():
     def h(req):
         return httpx.Response(404)
     g = GlitchTip("http://glitchtip.test", "j", transport=httpx.MockTransport(h))
+    with pytest.raises(ErreurGlitchTip, match="projet GlitchTip introuvable"):
+        g.issues("calendrier-familial")
+
+
+def test_issues_projet_inconnu_200_liste_vide():
+    # réalité du spike : projet inconnu -> 200 + liste vide
+    g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=faux([], {}))
     assert g.issues("calendrier-familial") == []
+
+
+def test_titres_d_erreurs_voisines_gardent_deux_empreintes():
+    from tickets import empreinte_erreur
+    def lis(titre):
+        i = dict(ISSUE, title=titre)
+        g = GlitchTip("http://glitchtip.test", "jeton-de-test", transport=faux([i], {}))
+        return g.issues("calendrier-familial")[0]
+    a, b = lis("ConnectionRefusedError"), lis("ConnectionResetError")
+    assert a["titre"] == "ConnectionRefusedError" and b["titre"] == "ConnectionResetError"
+    assert empreinte_erreur("x", a["titre"]) != empreinte_erreur("x", b["titre"])
 
 
 def test_fermeture_et_contexte():
