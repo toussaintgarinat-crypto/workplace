@@ -30,7 +30,12 @@
 - L'image de `livraison` n'a PAS été reconstruite : sa copie de `masque.py` est à jour dans le dépôt mais le conteneur en marche tourne encore avec l'ancienne.
 - Synchronisation uniquement à la demande (`support_synchroniser`) ; pas encore de synchronisation périodique (S249c).
 
+## Fermetures faites le 2026-11-29 (après la preuve)
+
+- `/sante` de `support` ne renvoie plus que `ok`, `brique`, `glitchtip_configure` (commit `4ada4f4`, test `test_sante_anonyme_n_expose_pas_les_applications`). Image reconstruite et conteneur recréé sur le HP ; synchronisation avec clé toujours OK, accès sans clé toujours 401.
+- Inscription publique de GlitchTip fermée sur la VM 100 (`ENABLE_USER_REGISTRATION: "False"` dans `~/spike-glitchtip/compose.yml`, sauvegarde `compose.yml.bak-avant-fermeture`) : `/api/settings/` donne `enableUserRegistration: false`, une tentative d'inscription directe renvoie 403, le seul compte reste `support-bot@workplace.local`, le jeton de lecture de `support` fonctionne toujours.
+
 ## Reste ouvert
 
-- `/sante` de `support` expose la liste des apps à un anonyme : à fermer avant S249b.
-- La pile GlitchTip du spike reste hors Dokploy, avec l'inscription publique ouverte (port 8010).
+- La pile GlitchTip du spike reste hors Dokploy (migration possible plus tard).
+- `glitchtip_configure` reste visible dans `/sante` (booléen seul, sans URL ni jeton).
