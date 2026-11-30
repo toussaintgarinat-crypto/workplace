@@ -1,0 +1,12 @@
+{
+  "appId": "org.workplace.calendrierfamilial",
+  "appName": "Calendrier Familial",
+  "webDir": "www",
+  "server": {
+    "url": "http://localhost:8400/app",
+    "cleartext": true
+  },
+  "ios": {
+    "contentInset": "always"
+  }
+}
