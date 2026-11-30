@@ -347,3 +347,15 @@ def test_origine_tracee_par_les_points_d_entree(_env, monkeypatch):
                                             "arguments": {"app": "crm"}}}, REGISTRE))
     assert [d["origine"] for d in approbations.en_attente()] == ["mcp"]
     assert approbations.ORIGINE.get() == "inconnue"
+
+
+def test_resume_montre_le_texte_integral_d_une_reponse():
+    # S249c : le texte envoyé à une personne extérieure doit être lisible EN ENTIER par l'approbateur
+    texte = "Bonjour, " + "merci de votre patience. " * 10 + "FIN-DU-MESSAGE"
+    r = outils._resume_action("support_repondre", {"ticket_id": 4, "texte": texte})
+    assert "FIN-DU-MESSAGE" in r and "…" not in r
+
+
+def test_resume_texte_trop_long_est_tronque_visiblement():
+    r = outils._resume_action("support_repondre", {"ticket_id": 4, "texte": "a b " * 400})
+    assert "…" in r and len(r) <= outils._RESUME_MAX

@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS signalements (
   version TEXT NOT NULL DEFAULT '', chemin TEXT NOT NULL DEFAULT '',
   commentaire TEXT NOT NULL DEFAULT '', erreur_recente TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS triages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL, ts TEXT NOT NULL,
+  nature TEXT NOT NULL, hypothese TEXT NOT NULL DEFAULT '', action_proposee TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS reponses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ticket_id INTEGER NOT NULL, ts TEXT NOT NULL, texte TEXT NOT NULL
+);
 CREATE TRIGGER IF NOT EXISTS historique_no_update BEFORE UPDATE ON historique
   BEGIN SELECT RAISE(ABORT, 'historique append-only'); END;
 CREATE TRIGGER IF NOT EXISTS historique_no_delete BEFORE DELETE ON historique
@@ -244,3 +251,52 @@ class Tickets:
             return [dict(r) for r in con.execute(
                 "SELECT ts, utilisateur, version, chemin, commentaire, erreur_recente FROM signalements"
                 " WHERE ticket_id=? ORDER BY id DESC LIMIT ?", (ticket_id, limite))]
+
+    # --- S249c : triage, réponse, clôture ---------------------------------------------------------
+    def triager(self, ticket_id, nature, hypothese, action_proposee, acteur="assistant"):
+        """Note de triage (texte DÉJÀ masqué par l'appelant). False si le ticket n'existe pas."""
+        with self._verrou, self._tx() as con:
+            if con.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone() is None:
+                return False
+            con.execute("INSERT INTO triages (ticket_id, ts, nature, hypothese, action_proposee)"
+                        " VALUES (?,?,?,?,?)", (ticket_id, _maintenant(), nature, hypothese, action_proposee))
+            self._journaliser(con, ticket_id, acteur, "triage", nature)
+        return True
+
+    def dernier_triage(self, ticket_id):
+        with self._lecture() as con:
+            r = con.execute("SELECT ts, nature, hypothese, action_proposee FROM triages"
+                            " WHERE ticket_id=? ORDER BY id DESC LIMIT 1", (ticket_id,)).fetchone()
+            return dict(r) if r else None
+
+    def repondre(self, ticket_id, texte, acteur="assistant"):
+        """Réponse destinée aux auteurs des signalements. None : ticket inconnu ; False : aucun
+        signalement (pas de destinataire : une erreur GlitchTip n'a personne à qui répondre)."""
+        with self._verrou, self._tx() as con:
+            if con.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone() is None:
+                return None
+            if con.execute("SELECT 1 FROM signalements WHERE ticket_id=? LIMIT 1", (ticket_id,)).fetchone() is None:
+                return False
+            con.execute("INSERT INTO reponses (ticket_id, ts, texte) VALUES (?,?,?)",
+                        (ticket_id, _maintenant(), texte))
+            self._journaliser(con, ticket_id, acteur, "reponse", texte[:200])
+        return True
+
+    def reponses_pour(self, app, utilisateur, limite=5):
+        """Réponses aux tickets où CET utilisateur (identifiant opaque) a signalé, pour cette app."""
+        if not utilisateur:
+            return []
+        with self._lecture() as con:
+            return [dict(r) for r in con.execute(
+                "SELECT r.ts, r.texte FROM reponses r JOIN tickets t ON t.id=r.ticket_id"
+                " WHERE t.app=? AND r.ticket_id IN (SELECT ticket_id FROM signalements WHERE utilisateur=?)"
+                " ORDER BY r.id DESC LIMIT ?", (app, utilisateur, limite))]
+
+    def changer_statut(self, ticket_id, statut, acteur="assistant"):
+        """Clôture / réouverture, journalisées. None : ticket inconnu ; sinon le ticket."""
+        with self._verrou, self._tx() as con:
+            if con.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone() is None:
+                return None
+            con.execute("UPDATE tickets SET statut=? WHERE id=?", (statut, ticket_id))
+            self._journaliser(con, ticket_id, acteur, "clos" if statut == "clos" else "rouvert")
+            return dict(con.execute("SELECT * FROM tickets WHERE id=?", (ticket_id,)).fetchone())

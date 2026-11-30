@@ -2,7 +2,7 @@ services:
   support:
     build: .
     container_name: workplace_support
-    image: workplace/support:0.2.0            # tag épinglé (pas de :latest flottant)
+    image: workplace/support:0.3.0            # tag épinglé (pas de :latest flottant)
     env_file:
       # SUPPORT_API_KEYS, SUPPORT_APPS : .env racine (jamais littéraux ici). Facultatif.
       - path: ../../.env

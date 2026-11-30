@@ -40,7 +40,7 @@ _RAISONS = {"non_configure", "indisponible", "absent"}
 
 
 def fiche(ticket: dict, evenement, historique: list, raison: str | None = None,
-          signalements: list | None = None) -> dict:
+          signalements: list | None = None, triage: dict | None = None) -> dict:
     t = vue_ticket(ticket)
     ev = ({"disponible": True, "contenu": _texte(json.dumps(evenement, ensure_ascii=False))}
           if evenement else {"disponible": False, "contenu": ""})
@@ -52,5 +52,6 @@ def fiche(ticket: dict, evenement, historique: list, raison: str | None = None,
         "evenement": ev,
         "historique": [dict(h, **{cle: _texte(h.get(cle)) for cle in _HISTORIQUE_LIBRES}) for h in historique],
         "signalements": [{cle: _texte(v) for cle, v in sg.items()} for sg in (signalements or [])],
+        "triage": {cle: _texte(v) for cle, v in triage.items()} if triage else {},
         "a_remplir": {"nature": "inconnu", "hypothese": "", "action_proposee": ""},
     }

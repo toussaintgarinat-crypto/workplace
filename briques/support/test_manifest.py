@@ -13,13 +13,18 @@ def test_identite_et_port():
     assert M["url_sante"] == "http://host.docker.internal:6250/sante"
 
 
-def test_capacites_lecture_seule():
-    assert set(CAPS) == {"support_tickets", "support_diagnostic", "support_synchroniser"}
-    assert all(c["action"] is False for c in CAPS.values())
+LECTURE = {"support_tickets", "support_diagnostic", "support_synchroniser", "support_triage"}
+SOUMISES = {"support_repondre", "support_clore", "support_rouvrir"}
+
+
+def test_capacites_lecture_et_soumises_a_approbation():
+    assert set(CAPS) == LECTURE | SOUMISES
+    for n in LECTURE:
+        assert CAPS[n]["action"] is False and "sensibilite" not in CAPS[n], n
+    for n in SOUMISES:  # tout ce qui écrit vers l'extérieur ou change un statut passe par l'humain
+        assert CAPS[n]["action"] is True and CAPS[n]["sensibilite"] == "reversible", n
     assert CAPS["support_diagnostic"]["chemin"] == "/tickets/{ticket_id}/diagnostic"
-    assert CAPS["support_synchroniser"]["methode"] == "POST"
-    txt = json.dumps(M)
-    assert "sensibilite" not in txt and "prerequis" not in txt
+    assert "prerequis" not in json.dumps(M)
 
 
 def test_chaque_capacite_correspond_a_une_route_reelle():
@@ -33,7 +38,9 @@ def test_parametres_declares_egaux_aux_parametres_de_la_route():
     for c in CAPS.values():
         dep = routes[(c["methode"], c["chemin"])].dependant
         reels = {p.alias for p in dep.path_params + dep.query_params}
-        assert set(c["params"]) == reels, c["nom"]
+        assert reels <= set(c["params"]), c["nom"]  # + paramètres du corps JSON (POST)
+        if c["methode"] == "GET":
+            assert set(c["params"]) == reels, c["nom"]
         for p in re.findall(r"{(\w+)}", c["chemin"]):
             assert c["params"][p].get("requis") is True
 
