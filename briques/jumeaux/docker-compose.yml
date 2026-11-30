@@ -2,7 +2,7 @@ services:
   jumeaux:
     build: .
     container_name: workplace_jumeaux
-    image: workplace/jumeaux:0.2.0   # tag épinglé (pas de :latest flottant)
+    image: workplace/jumeaux:0.3.0   # tag épinglé (pas de :latest flottant)
     env_file:
       # Secrets/réglages partagés à la racine — source unique.
       - path: ../../.env
