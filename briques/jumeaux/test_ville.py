@@ -270,3 +270,104 @@ def test_toutes_les_faces_sont_orientees_comme_leur_normale():
     for nom, m in (("terrain", terrain), ("batiments", batiments), ("vegetation", veg)):
         mauvaises, total = _faces_a_l_envers(m)
         assert total > 0 and mauvaises == 0, f"{nom} : {mauvaises}/{total} faces à l'envers"
+
+
+# ── Photo aérienne (S251c) ──────────────────────────────────────────────────
+def jpeg(couleur=(180, 70, 40), taille=64, haut_gauche=None):
+    from PIL import Image
+    im = Image.new("RGB", (taille, taille), couleur)
+    if haut_gauche:                                      # carré distinctif dans le coin NORD-OUEST
+        for x in range(taille // 4):
+            for y in range(taille // 4):
+                im.putpixel((x, y), haut_gauche)
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=95)
+    return b.getvalue()
+
+
+def _glb_texture():
+    def modif(mns): mns[30:50, 30:50] = 112.0; mns[70:79, 10:19] = 106.0
+    mns, mnt = rasters(modif)
+    return ville.construire(ZONE, mns=mns, mnt=mnt, batiments=[bati([rect(30, 50, 30, 50)])],
+                            orthophoto=jpeg())
+
+
+def test_avec_photo_terrain_toits_vegetation_texturés_murs_non():
+    octets, meta = _glb_texture()
+    doc = glb.lire_entete(octets)
+    noms = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
+    assert list(noms) == ["terrain", "murs", "toits", "vegetation"]
+    assert all("TEXCOORD_0" in noms[k]["attributes"] for k in ("terrain", "toits", "vegetation"))
+    assert "TEXCOORD_0" not in noms["murs"]["attributes"]
+    assert noms["murs"]["material"] == 0 and noms["toits"]["material"] == 1
+    assert doc["images"][0]["mimeType"] == "image/jpeg" and doc["textures"] and meta["photo_aerienne"] is True
+    assert any("IGN Orthophotographies" in s for s in meta["sources"])
+    assert any("INFÉRÉE" in l for l in meta["limites"]) and not any("pas de façades texturées" in l for l in meta["limites"])
+
+
+def test_l_image_embarquee_est_le_jpeg_fourni():
+    octets, _ = _glb_texture()
+    doc = glb.lire_entete(octets)
+    vue = doc["bufferViews"][doc["images"][0]["bufferView"]]
+    import struct
+    jl, = struct.unpack("<I", octets[12:16]); debut = 20 + jl + 8
+    assert octets[debut + vue["byteOffset"]: debut + vue["byteOffset"] + 3] == b"\xff\xd8\xff"
+
+
+def test_uv_nord_en_haut_de_la_photo():
+    pos = np.array([[-50, 0, -50], [50, 0, 50], [0, 0, 0]], dtype=np.float32)   # NO, SE, centre
+    uv = ville.uv_plan(pos, ZONE)
+    assert np.allclose(uv[0], [0, 0]) and np.allclose(uv[1], [1, 1]) and np.allclose(uv[2], [0.5, 0.5])
+
+
+def test_murs_colorés_d_après_le_toit_photographié():
+    mns, mnt = rasters(lambda m: m.__setitem__((slice(30, 50), slice(30, 50)), 112.0))
+    rouge = np.zeros((N, N, 3), np.uint8); rouge[:] = (200, 30, 30)
+    bleu = np.zeros((N, N, 3), np.uint8); bleu[:] = (30, 30, 200)
+    b = [bati([rect(30, 50, 30, 50)])]
+    mr, _ = ville.maillage_batiments(b, mns, mnt, ZONE, 100.0, photo=rouge)
+    mb, _ = ville.maillage_batiments(b, mns, mnt, ZONE, 100.0, photo=bleu)
+    cr = mr["couleurs"][~mr["est_toit"]][0]; cb = mb["couleurs"][~mb["est_toit"]][0]
+    assert cr[0] > cr[2] and cb[2] > cb[0]               # le toit rouge donne des murs plus chauds que le bleu
+    assert tuple(cr) != tuple(cb)
+
+
+def test_sans_photo_comportement_inchange():
+    def modif(mns): mns[30:50, 30:50] = 112.0; mns[70:79, 10:19] = 106.0
+    mns, mnt = rasters(modif)
+    octets, meta = ville.construire(ZONE, mns=mns, mnt=mnt, batiments=[bati([rect(30, 50, 30, 50)])])
+    doc = glb.lire_entete(octets)
+    assert [m["name"] for m in doc["meshes"]] == ["terrain", "batiments", "vegetation"]
+    assert "images" not in doc and meta["photo_aerienne"] is False
+
+
+def test_photo_illisible_retombe_sur_les_couleurs_unies():
+    mns, mnt = rasters(lambda m: m.__setitem__((slice(30, 50), slice(30, 50)), 112.0))
+    octets, meta = ville.construire(ZONE, mns=mns, mnt=mnt, batiments=[bati([rect(30, 50, 30, 50)])],
+                                    orthophoto=b"pas une image" * 200)
+    assert meta["photo_aerienne"] is False and "images" not in glb.lire_entete(octets)
+
+
+def test_fetch_orthophoto_succes_et_echecs():
+    def client(repond):
+        return httpx.Client(transport=httpx.MockTransport(repond))
+    ok = jpeg(taille=64) * 40                            # > 1000 octets
+    with client(lambda r: httpx.Response(200, content=ok, headers={"content-type": "image/jpeg"})) as c:
+        assert ville.fetch_orthophoto(c, ZONE) == ok
+    with client(lambda r: httpx.Response(200, text="<xml/>", headers={"content-type": "text/xml"})) as c:
+        assert ville.fetch_orthophoto(c, ZONE) is None   # le service rend une erreur XML
+    with client(lambda r: httpx.Response(503)) as c:
+        assert ville.fetch_orthophoto(c, ZONE) is None
+    def boum(r): raise httpx.ConnectError("x")
+    with client(boum) as c:
+        assert ville.fetch_orthophoto(c, ZONE) is None
+
+
+def test_requete_orthophoto_demande_la_bonne_couche_et_emprise():
+    vu = {}
+    def repond(r):
+        vu.update(dict(r.url.params)); return httpx.Response(404)
+    with httpx.Client(transport=httpx.MockTransport(repond)) as c:
+        ville.fetch_orthophoto(c, ZONE)
+    assert vu["LAYERS"] == "ORTHOIMAGERY.ORTHOPHOTOS" and vu["CRS"] == "EPSG:2154"
+    assert vu["BBOX"] == f"{ZONE['x0']},{ZONE['y0']},{ZONE['x1']},{ZONE['y1']}" and vu["FORMAT"] == "image/jpeg"

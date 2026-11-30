@@ -32,6 +32,8 @@ GEOCODE_URL = "https://data.geopf.fr/geocodage/search"
 COUCHE_MNS = "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
 COUCHE_MNT = "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93"
 COUCHE_BATI = "BDTOPO_V3:batiment"
+COUCHE_ORTHO = "ORTHOIMAGERY.ORTHOPHOTOS"
+TEXTURE_MAX_PX = 2048        # photo aérienne : 20 cm/pixel à la source, plafonnée pour garder un GLB léger
 
 RAYON_MIN_M, RAYON_DEFAUT_M, RAYON_MAX_M = 50, 250, 500
 RESOLUTION_M = 1.0
@@ -43,7 +45,7 @@ MAX_BATIMENTS = 6000
 TIMEOUT_S = 90.0
 
 LICENCE = "Licence Ouverte 2.0 (Etalab)"
-ATTRIBUTION = "© IGN — LiDAR HD (MNS, MNT) et BD TOPO, Licence Ouverte 2.0"
+ATTRIBUTION = "© IGN — LiDAR HD (MNS, MNT), BD TOPO et Orthophotographies, Licence Ouverte 2.0"
 LIMITES = [
     "Jumeau GÉOMÉTRIQUE : toits plats, pas de façades texturées ni d'intérieurs.",
     "Végétation déduite de la hauteur du MNS hors bâtiments (pas de classification LiDAR).",
@@ -110,6 +112,56 @@ def fetch_raster(client: httpx.Client, couche: str, zone: dict) -> np.ndarray:
         raise ErreurSource(f"Raster IGN de taille inattendue {tableau.shape}, attendu {(n, n)}.")
     tableau[tableau < -1000] = np.nan
     return tableau
+
+
+def fetch_orthophoto(client: httpx.Client, zone: dict) -> Optional[bytes]:
+    """Photo aérienne IGN (JPEG) de la zone, ou None si indisponible : c'est un EMBELLISSEMENT,
+    jamais une raison de refuser le jumeau (on retombe sur les couleurs unies, et on le dit)."""
+    px = min(TEXTURE_MAX_PX, zone["n"] * 4)
+    try:
+        r = client.get(WMS_URL, params={
+            "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap", "LAYERS": COUCHE_ORTHO, "STYLES": "",
+            "CRS": "EPSG:2154", "BBOX": f"{zone['x0']},{zone['y0']},{zone['x1']},{zone['y1']}",
+            "WIDTH": px, "HEIGHT": px, "FORMAT": "image/jpeg"})
+        r.raise_for_status()
+    except httpx.HTTPError:
+        return None
+    if "jpeg" not in r.headers.get("content-type", "") or len(r.content) < 1000:
+        return None
+    return r.content
+
+
+def photo_au_metre(jpeg: bytes, n: int) -> Optional[np.ndarray]:
+    """La photo ramenée à la grille d'1 m (n,n,3) uint8 — pour lire la couleur sous une emprise."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(jpeg)) as im:
+            return np.asarray(im.convert("RGB").resize((n, n), Image.BILINEAR), dtype=np.uint8)
+    except Exception:  # noqa: BLE001 — image illisible : pas de photo, pas de drame
+        return None
+
+
+def uv_plan(positions: np.ndarray, zone: dict) -> np.ndarray:
+    """UV d'une projection VUE DE DESSUS : X est → u ; Z (sud) → v (origine glTF = coin haut gauche,
+    donc le nord, Z négatif, est en haut de la photo)."""
+    etendue = zone["n"] * RESOLUTION_M
+    uv = np.empty((len(positions), 2), dtype=np.float32)
+    uv[:, 0] = (positions[:, 0] + etendue / 2) / etendue
+    uv[:, 1] = (positions[:, 2] + etendue / 2) / etendue
+    return np.clip(uv, 0.0, 1.0)
+
+
+def _extraire(m: dict, garder: np.ndarray, nom: str) -> dict:
+    """Sous-maillage des sommets `garder` (bool par sommet) ; les triangles doivent être
+    entièrement dedans ou dehors (vrai ici : murs et toits n'ont pas de sommets communs)."""
+    nouveau = -np.ones(len(garder), dtype=np.int64)
+    nouveau[garder] = np.arange(int(garder.sum()))
+    tri = np.asarray(m["indices"]).reshape(-1, 3)
+    ok = garder[tri].all(axis=1)
+    sortie = {k: np.asarray(m[k])[garder] for k in ("positions", "normales", "couleurs")}
+    sortie["indices"] = nouveau[tri[ok]].reshape(-1).astype(np.uint32)
+    sortie["nom"] = nom
+    return sortie
 
 
 def fetch_batiments(client: httpx.Client, zone: dict) -> list[dict]:
@@ -197,12 +249,23 @@ def _couleur_batiment(hauteur: float) -> tuple[int, int, int]:
     return (int(214 - 46 * t), int(196 - 82 * t), int(170 - 80 * t))
 
 
+PLATRE = np.array([205, 186, 160], dtype=np.float32)     # enduit chaud : couleur de murs par défaut
+
+
+def _couleur_murs(roi: np.ndarray) -> tuple[int, int, int]:
+    """Couleur de mur INFÉRÉE de la photo : moyenne sous l'emprise (le toit vu d'en haut) tirée
+    vers l'enduit. Ce n'est PAS la vraie façade (invisible d'en haut) : une approximation."""
+    moy = roi.reshape(-1, 3).astype(np.float32).mean(axis=0)
+    c = (0.4 * moy + 0.6 * PLATRE) * 0.92
+    return tuple(int(v) for v in c.clip(0, 255))
+
+
 def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, zone: dict,
-                       alt_ref: float) -> tuple[dict, list[dict]]:
+                       alt_ref: float, photo: Optional[np.ndarray] = None) -> tuple[dict, list[dict]]:
     """(maillage, fiches). Fiche : cleabs, nature, usage, hauteur_m, sol_m, toit_m, source_hauteur."""
     import mapbox_earcut as earcut
     n, cx, cy = zone["n"], zone["centre_l93"][0], zone["centre_l93"][1]
-    pos, nor, col, idx, fiches = [], [], [], [], []
+    pos, nor, col, idx, fiches, est_toit = [], [], [], [], [], []
     base = 0
 
     def vers_local(p):  # Lambert-93 → (X est, Z sud) locaux
@@ -226,11 +289,14 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
             r0 = max(int(np.floor(min(p[1] for p in ext_px))) - 1, 0)
             r1 = min(int(np.ceil(max(p[1] for p in ext_px))) + 1, n)
             sol_m = toit_m = None
+            couleur_photo = None
             if c1 > c0 and r1 > r0:
                 anneaux = [[(x - c0, y - r0) for x, y in ext_px]] + [
                     [(px(p)[0] - c0, px(p)[1] - r0) for p in t] for t in trous]
                 m = _masque(anneaux, r1 - r0, c1 - c0)
                 vm, vt = mns[r0:r1, c0:c1][m], mnt[r0:r1, c0:c1][m]
+                if photo is not None and m.any():
+                    couleur_photo = _couleur_murs(photo[r0:r1, c0:c1][m])
                 vm, vt = vm[~np.isnan(vm)], vt[~np.isnan(vt)]
                 if len(vm) and len(vt):
                     sol_m, toit_m = float(vt.min()), float(np.percentile(vm, 90))
@@ -244,7 +310,7 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                 toit_m = sol_m + (float(h_decl) if h_decl else 3.0)
                 source = "bdtopo" if h_decl else "defaut"
             y_sol, y_toit = sol_m - alt_ref - 0.3, toit_m - alt_ref
-            couleur = _couleur_batiment(toit_m - sol_m)
+            couleur = couleur_photo or _couleur_batiment(toit_m - sol_m)
             anneaux_l = [[vers_local(p) for p in ext]] + [[vers_local(p) for p in t] for t in trous]
             # murs
             for anneau in anneaux_l:
@@ -259,6 +325,7 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                     pos += [(x1, y_sol, z1), (x2, y_sol, z2), (x2, y_toit, z2), (x1, y_toit, z1)]
                     nor += [(nx, 0, nz)] * 4
                     col += [couleur] * 4
+                    est_toit += [False] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                     base += 4
             # toit
@@ -269,6 +336,7 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                 pos += [(x, y_toit, z) for x, z in sommets]
                 nor += [(0, 1, 0)] * len(sommets)
                 col += [tuple(int(c * 0.85) for c in couleur)] * len(sommets)
+                est_toit += [True] * len(sommets)
                 # earcut triangule dans le plan (X, Z) avec Z = -nord : l'ordre sort inversé par rapport
                 # à la face avant (+Y). On permute 2 sommets par triangle, sinon le toit est éclairé à l'envers.
                 idx += [base + int(t) for tri in np.asarray(tris).reshape(-1, 3) for t in (tri[0], tri[2], tri[1])]
@@ -280,7 +348,8 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                 "positions": np.array(pos, dtype=np.float32).reshape(-1, 3),
                 "normales": np.array(nor, dtype=np.float32).reshape(-1, 3),
                 "couleurs": np.array(col, dtype=np.uint8).reshape(-1, 3),
-                "indices": np.array(idx, dtype=np.uint32)}
+                "indices": np.array(idx, dtype=np.uint32),
+                "est_toit": np.array(est_toit, dtype=bool)}
     return maillage, fiches
 
 
@@ -337,14 +406,30 @@ def masque_batiments(batiments: list[dict], zone: dict) -> np.ndarray:
 
 
 # ── Orchestration ───────────────────────────────────────────────────────────
-def construire(zone: dict, *, mns: np.ndarray, mnt: np.ndarray, batiments: list[dict]) -> tuple[bytes, dict]:
-    """Pure : (octets GLB, méta). Les rasters et bâtiments sont déjà récupérés."""
+def construire(zone: dict, *, mns: np.ndarray, mnt: np.ndarray, batiments: list[dict],
+               orthophoto: Optional[bytes] = None) -> tuple[bytes, dict]:
+    """Pure : (octets GLB, méta). Les rasters, bâtiments et la photo (optionnelle) sont déjà récupérés."""
     if np.isnan(mnt).all() or np.isnan(mns).all():
         raise ErreurSource("Aucune donnée d'altitude sur cette zone (hors couverture LiDAR HD ?).")
     alt_ref = float(np.nanmin(mnt))
+    photo = photo_au_metre(orthophoto, zone["n"]) if orthophoto else None
+    texture = orthophoto if photo is not None else None
     terrain = maillage_terrain(mnt, zone, alt_ref)
-    bati, fiches = maillage_batiments(batiments, mns, mnt, zone, alt_ref)
+    bati, fiches = maillage_batiments(batiments, mns, mnt, zone, alt_ref, photo=photo)
     vegetation, cellules = maillage_vegetation(mns, mnt, masque_batiments(batiments, zone), zone, alt_ref)
+    if texture is not None:
+        # Photo aérienne : terrain, toits et végétation sont texturés (vue de dessus, couleurs de
+        # sommets neutralisées) ; les murs gardent une couleur inférée de la photo.
+        for m in (terrain, vegetation):
+            m["uv"] = uv_plan(m["positions"], zone)
+            m["couleurs"] = np.full_like(m["couleurs"], 255)
+        toits = _extraire(bati, bati["est_toit"], "toits")
+        murs = _extraire(bati, ~bati["est_toit"], "murs")
+        toits["uv"] = uv_plan(toits["positions"], zone)
+        toits["couleurs"] = np.full_like(toits["couleurs"], 255)
+        maillages = [terrain, murs, toits, vegetation]
+    else:
+        maillages = [terrain, bati, vegetation]
     hauteurs = [f["hauteur_m"] for f in fiches]
     meta = {
         "centre_lat": zone["centre_lat"], "centre_lon": zone["centre_lon"], "libelle": zone["libelle"],
@@ -357,7 +442,15 @@ def construire(zone: dict, *, mns: np.ndarray, mnt: np.ndarray, batiments: list[
         "cellules_vegetation": cellules, "licence": LICENCE, "attribution": ATTRIBUTION, "limites": LIMITES,
         "sources": ["IGN LiDAR HD MNS", "IGN LiDAR HD MNT", "IGN BD TOPO bâtiments"],
     }
-    octets = glb.ecrire_glb([terrain, bati, vegetation], extras={
+    meta["photo_aerienne"] = texture is not None
+    if texture is not None:
+        meta["sources"].append("IGN Orthophotographies (20 cm)")
+        meta["limites"] = [l for l in meta["limites"] if "textur" not in l.lower()] + [
+            "Photo aérienne plaquée vue de dessus : les toits et le sol sont réels, mais les façades "
+            "n'ont pas de texture (couleur de mur INFÉRÉE de la couleur du toit) et les toits restent plats.",
+            "La photo date de la dernière campagne IGN : elle peut montrer des ombres, des véhicules "
+            "et des chantiers d'un autre moment que le LiDAR."]
+    octets = glb.ecrire_glb(maillages, texture_jpeg=texture, extras={
         k: meta[k] for k in ("libelle", "centre_lat", "centre_lon", "emprise_m", "licence", "attribution")})
     return octets, meta
 
@@ -370,7 +463,8 @@ def creer_depuis_sources(zone: dict, client: Optional[httpx.Client] = None) -> t
         mnt = fetch_raster(client, COUCHE_MNT, zone)
         mns = fetch_raster(client, COUCHE_MNS, zone)
         batiments = fetch_batiments(client, zone)
+        orthophoto = fetch_orthophoto(client, zone)
     finally:
         if propre:
             client.close()
-    return construire(zone, mns=mns, mnt=mnt, batiments=batiments)
+    return construire(zone, mns=mns, mnt=mnt, batiments=batiments, orthophoto=orthophoto)

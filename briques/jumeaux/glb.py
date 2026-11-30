@@ -17,8 +17,13 @@ def _aligne(octets: bytes, remplissage: bytes = b"\x00") -> bytes:
     return octets + remplissage * ((-len(octets)) % 4)
 
 
-def ecrire_glb(maillages: list[dict], extras: dict | None = None) -> bytes:
-    """Sérialise les maillages non vides. Lève ValueError si aucun maillage utilisable."""
+def ecrire_glb(maillages: list[dict], extras: dict | None = None,
+               texture_jpeg: bytes | None = None) -> bytes:
+    """Sérialise les maillages non vides. Lève ValueError si aucun maillage utilisable.
+
+    Un maillage avec une clé « uv » (N,2) est TEXTURÉ (matériau 1, la photo `texture_jpeg`,
+    multipliée par les couleurs de sommets) ; sans texture fournie, les « uv » sont ignorés
+    et le maillage reste en couleurs de sommets (matériau 0)."""
     binaire = bytearray()
     vues, accesseurs, meshes, noeuds = [], [], [], []
 
@@ -47,20 +52,40 @@ def ecrire_glb(maillages: list[dict], extras: dict | None = None) -> bytes:
         a_nor = ajoute_acc(ajoute_vue(nor.tobytes(), _ARRAY), _FLOAT, len(nor), "VEC3")
         a_col = ajoute_acc(ajoute_vue(rgba.tobytes(), _ARRAY), _UBYTE, len(rgba), "VEC4", normalized=True)
         a_idx = ajoute_acc(ajoute_vue(idx.tobytes(), _ELEMENT), _UINT, len(idx), "SCALAR")
+        attributs = {"POSITION": a_pos, "NORMAL": a_nor, "COLOR_0": a_col}
+        materiau = 0
+        if texture_jpeg is not None and m.get("uv") is not None:
+            uv = np.ascontiguousarray(m["uv"], dtype="<f4").reshape(-1, 2)
+            if len(uv) != len(pos):
+                raise ValueError(f"maillage « {m.get('nom')} » : uv incohérents")
+            attributs["TEXCOORD_0"] = ajoute_acc(ajoute_vue(uv.tobytes(), _ARRAY), _FLOAT, len(uv), "VEC2")
+            materiau = 1
         meshes.append({"name": m["nom"], "primitives": [{
-            "attributes": {"POSITION": a_pos, "NORMAL": a_nor, "COLOR_0": a_col},
-            "indices": a_idx, "material": 0, "mode": 4}]})
+            "attributes": attributs, "indices": a_idx, "material": materiau, "mode": 4}]})
         noeuds.append({"name": m["nom"], "mesh": len(meshes) - 1})
     if not meshes:
         raise ValueError("aucun maillage à écrire")
 
+    materiaux = [{"name": "sommets", "doubleSided": True, "pbrMetallicRoughness": {
+        "baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0.0, "roughnessFactor": 0.95}}]
+    extra = {}
+    if texture_jpeg is not None:
+        vue_img = len(vues)
+        decalage = len(binaire)
+        binaire.extend(_aligne(texture_jpeg))
+        vues.append({"buffer": 0, "byteOffset": decalage, "byteLength": len(texture_jpeg)})
+        materiaux.append({"name": "photo", "doubleSided": True, "pbrMetallicRoughness": {
+            "baseColorTexture": {"index": 0}, "baseColorFactor": [1, 1, 1, 1],
+            "metallicFactor": 0.0, "roughnessFactor": 0.95}})
+        extra = {"images": [{"bufferView": vue_img, "mimeType": "image/jpeg"}],
+                 "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+                 "textures": [{"sampler": 0, "source": 0}]}
     document = {
         "asset": {"version": "2.0", "generator": "workplace/jumeaux", "extras": extras or {}},
         "scene": 0, "scenes": [{"nodes": list(range(len(noeuds)))}], "nodes": noeuds,
         "meshes": meshes, "accessors": accesseurs, "bufferViews": vues,
         "buffers": [{"byteLength": len(binaire)}],
-        "materials": [{"name": "sommets", "doubleSided": True, "pbrMetallicRoughness": {
-            "baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0.0, "roughnessFactor": 0.95}}],
+        "materials": materiaux, **extra,
     }
     json_chunk = _aligne(json.dumps(document, separators=(",", ":"), ensure_ascii=False).encode("utf-8"), b" ")
     bin_chunk = _aligne(bytes(binaire))
