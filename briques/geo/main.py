@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import domaine
+import donnees_ouvertes
 import enrichissement
 import fournisseurs
 import fournisseurs_logements
@@ -32,7 +33,7 @@ import stockage
 
 logger = logging.getLogger("geo")
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 app = FastAPI(title="Geo — GeoHub cartographique multi-tenant", version=VERSION)
 
@@ -118,6 +119,16 @@ def logements_criteres_disponibles(_tenant: str = Depends(tenant_actuel)):
                         "pour l'isolation, le chauffage, le photovoltaïque "
                         "(compenser une consommation élevée)."},
     ]}
+
+
+@app.get("/donnees-ouvertes/verifier")
+def donnees_ouvertes_verifier(lieu: str = Query(..., min_length=2),
+                              type: str = "ville",
+                              _tenant: str = Depends(tenant_actuel)):
+    """« Est-ce possible de faire le jumeau numérique de X ? » (S251a). Interroge la base
+    ouverte LiDAR HD de l'IGN et rend un verdict calculé (oui / partiel / non / ambigu /
+    non_verifiable) avec chiffres, licence, source et limites. Lecture seule."""
+    return donnees_ouvertes.verifier(lieu, type)
 
 
 # ── Objets géolocalisés ──────────────────────────────────────────
