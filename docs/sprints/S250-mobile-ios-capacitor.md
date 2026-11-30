@@ -18,7 +18,7 @@ Dépend de : S246 (Dokploy/Forgejo), S249 (signalement/support). App témoin : *
 - **S250-1 (fait, preuve simulateur : `docs/s250/preuve-ios-simulateur.md`)** : coque Capacitor iOS qui compile et se lance dans le simulateur, chargeant l'app.
 - **S250-2** : script de build reproductible (`outils/build_ios.sh`) + garde de secrets ; intégration du snippet `signaler.js` (S249b) dans la coque.
 - **S250-3** : runner Forgejo sur le Mac (macOS) et capacité `livraison_mobile_construire` soumise à approbation.
-- **S250b** : Android (JDK, SDK, Gradle sur VM dédiée).
+- **S250b (fait, preuve émulateur : `docs/s250/preuve-android-emulateur.md`)** : Android (JDK 21, SDK 36, Gradle) ; `mobile/calendrier-familial/build.sh android|ios`. Reste : keystore + APK signé, runner (S250-3).
 
 ## Hors périmètre
 Publication stores, notifications push, accès natif (caméra, fichiers) : à ouvrir si un besoin réel apparaît.

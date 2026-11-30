@@ -4,3 +4,11 @@ ios/DerivedData/
 ios/App/build/
 *.xcuserstate
 xcuserdata/
+build/
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+android/capacitor-cordova-android-plugins/
+*.keystore
+*.jks

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Calendrier Familial</string>
+    <string name="title_activity_main">Calendrier Familial</string>
+    <string name="package_name">org.workplace.calendrierfamilial</string>
+    <string name="custom_url_scheme">org.workplace.calendrierfamilial</string>
+</resources>
