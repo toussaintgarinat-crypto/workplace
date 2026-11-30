@@ -16,7 +16,7 @@ Légende : ✅ outil dédié · 🟡 partiel (outil proche, ou le modèle seul s
 | Retoucher une photo | ❌ | aucune capacité d'édition d'image (seulement génération) |
 | Générer une vidéo | ✅ | `video_generer`, `video_teaser`, `video_carte_titre` |
 | Présentateur virtuel | 🟡 | `video_animer` (animer une image), pas d'avatar parlant synchronisé |
-| Créer une chanson | ❌ | aucune brique musique |
+| Créer une chanson | 🟡 | projet `~/Desktop/music-studio` (hors Workplace, pas encore une brique) : texte → partition jouable dans le navigateur, **pas** de chanson enregistrée avec voix |
 | Maîtriser les paroles | 🟡 | modèle seul, sans moteur de musique derrière |
 | Une voix off | ✅ | brique `voix` (piper, kokoro, openai, elevenlabs…) |
 | Cloner sa voix | 🟡 | `voix_clones_*` existent, mais le moteur de clonage actuel (Coqui XTTS) est **non commercial** → piste OmniVoice |
@@ -66,12 +66,12 @@ Légende : ✅ outil dédié · 🟡 partiel (outil proche, ou le modèle seul s
 Jumeaux numériques (`jumeaux`, `geo_donnees_ouvertes_verifier`), paiements, téléphonie, restaurant, livraison/support, World Engine. Kompa est une carte d'usages grand public ; Workplace va plus loin côté métier.
 
 ## Décompte
-Sur 36 intentions-feuilles : **16 ✅, 18 🟡, 2 ❌** (retouche photo, créer une chanson).
+Sur 36 intentions-feuilles : **16 ✅, 19 🟡, 1 ❌** (retouche photo).
 
 ## Trous qui valent un sprint (par rapport au coût)
 1. **Chaîner des outils déjà là** (préparer une réunion, vérifier une info) : pas de nouvelle brique, une procédure dans le prompt du Cœur. Gain élevé, coût faible.
 2. **Retouche d'image** : ajouter une capacité d'édition (inpainting / suppression d'arrière-plan) à `images` via un fournisseur. Coût moyen.
-3. **Musique** : nouvelle brique ou fournisseur dans `audio`. À arbitrer selon la licence du moteur.
+3. **Musique** : `music-studio` (AGPL-3.0, à toi) donne texte → partition ; en faire une brique ou la brancher à l'assistant reste à décider.
 4. **Cloner sa voix proprement** : OmniVoice (voir `docs/sprints/S254-omnivoice.md`).
 
 ## Limites de ce tableau
