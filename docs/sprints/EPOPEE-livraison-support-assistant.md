@@ -48,7 +48,7 @@ Workplace **orchestre** ces outils ; il ne les réimplémente pas.
 | S246 | Forgejo + Dokploy, outils d'exploitation (logs, redémarrer, rollback) | S245 | [S246-forgejo-dokploy-exploitation.md](S246-forgejo-dokploy-exploitation.md) | LIVRÉ + LIVE (redémarrer/déployer/rollback approuvés sur Telegram) ; approbations ACTIVES sur le HP |
 | S247 | Sauvegarde vérifiée + reset app entière (bleu/vert) | S246 | [S247-sauvegarde-verifiee-reset-app-entiere.md](S247-sauvegarde-verifiee-reset-app-entiere.md) | **CLOS 2026-11-27** (prouvé LIVE sur main) |
 | S248 | Contrat d'app + reset par utilisateur (app pilote) | S247 | [S248-contrat-app-reset-par-utilisateur.md](S248-contrat-app-reset-par-utilisateur.md) | **CLOS 2026-11-27** : contrat + Studio pilote + stockage chiffré + reset/restitution par utilisateur, LIVE HP prouvé |
-| S249 | Collecte d'erreurs (GlitchTip), bouton « signaler », diagnostic auto ; puis Android (runner), iOS (Mac) | S246 | [S249-collecte-erreurs-signalement-diagnostic.md](S249-collecte-erreurs-signalement-diagnostic.md) | **S249a codé** (branche `s249a`, preuve locale) ; S249b (signalement) et S249c (triage, réponse, LIVE) à faire ; mobile → S250 |
+| S249 | Collecte d'erreurs (GlitchTip), bouton « signaler », diagnostic auto ; puis Android (runner), iOS (Mac) | S246 | [S249-collecte-erreurs-signalement-diagnostic.md](S249-collecte-erreurs-signalement-diagnostic.md) | **S249a LIVE** ; **S249b codé** (branche `s249b`, preuve locale) ; S249c (triage, réponse, LIVE) à faire ; mobile → S250 |
 
 ## Points ouverts
 

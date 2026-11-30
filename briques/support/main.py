@@ -9,16 +9,17 @@ from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 import diagnostic
+import signalement
 from glitchtip import ErreurGlitchTip, GlitchTip
 from tickets import Tickets
 
 log = logging.getLogger("support")
 
-app = FastAPI(title="Support — incidents", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Support — incidents", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.exception_handler(RequestValidationError)
@@ -27,7 +28,7 @@ async def _validation_sans_echo(_: Request, __: RequestValidationError):
     return JSONResponse({"detail": "Paramètre invalide."}, status_code=422)
 
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=_cors, allow_methods=["GET", "POST"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=_cors, allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
 
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,59}")
 
@@ -124,7 +125,8 @@ def diagnostic_ticket(ticket_id: int = Path(..., ge=1, le=2**63 - 1), _: str = D
                 evenement = gt.dernier_evenement(t["source_id"])
             except ErreurGlitchTip:
                 raison = "indisponible"
-    return diagnostic.fiche(t, evenement, tickets.historique(ticket_id), raison)
+    return diagnostic.fiche(t, evenement, tickets.historique(ticket_id), raison,
+                            tickets.signalements(ticket_id))
 
 
 @app.post("/synchroniser")
@@ -156,3 +158,45 @@ def synchroniser(_: str = Depends(cle_api_fermee), tickets: Tickets = Depends(ob
             majs += not cree
         bilan[nom] = {"creees": creees, "mises_a_jour": majs}
     return {"apps": bilan, "erreurs": erreurs}
+
+
+# --- S249b : signalement public (sans clé d'API, protégé par clé publique d'app + limites) -----------
+_par_ip = signalement.LimiteDebit(5, 600)
+_par_app = signalement.LimiteDebit(60, 3600)
+_STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+
+@app.get("/signaler.js")
+def snippet_signaler():
+    with open(os.path.join(_STATIC, "signaler.js"), "rb") as f:
+        return Response(f.read(), media_type="application/javascript",
+                        headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/signaler", status_code=201)
+async def signaler(request: Request, tickets: Tickets = Depends(obtenir_tickets)):
+    taille = request.headers.get("content-length", "")
+    if not taille.isdigit() or int(taille) > signalement.TAILLE_CORPS_MAX:
+        raise HTTPException(413, "Signalement trop volumineux.")
+    corps = b""
+    async for morceau in request.stream():  # borne aussi un Content-Length mensonger
+        corps += morceau
+        if len(corps) > signalement.TAILLE_CORPS_MAX:
+            raise HTTPException(413, "Signalement trop volumineux.")
+    try:
+        s = signalement.Signalement.model_validate_json(corps)
+    except ValueError:
+        raise HTTPException(422, "Signalement invalide.")
+    if not signalement.cle_valide(s.app, s.cle, signalement.cles_publiques(os.getenv("SUPPORT_SIGNAL_KEYS", ""))) \
+            or s.app not in _apps():
+        raise HTTPException(403, "Signalement refusé.")  # même réponse : pas d'oracle sur les apps
+    if not s.consentement:
+        raise HTTPException(422, "Consentement requis.")
+    ip = request.client.host if request.client else "?"
+    if not (_par_ip.autoriser(f"{ip}|{s.app}") and _par_app.autoriser(s.app)):
+        raise HTTPException(429, "Trop de signalements, réessaie plus tard.")
+    try:
+        tickets.signaler(s.app, signalement.nettoyer(s))
+    except sqlite3.OperationalError:
+        raise HTTPException(503, "Service momentanément indisponible.")
+    return {"ok": True}

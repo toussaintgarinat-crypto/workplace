@@ -9,3 +9,9 @@ Séparée de `livraison` : celle-ci agit (Dokploy), `support` observe ; deux cl�
 - Diagnostic dégradé : `evenement.raison` = `non_configure` / `indisponible` / `absent`.
 - Détails et spike : `docs/s249/spike-glitchtip.md`.
 - Tests : `python3.11 -m pytest -q -p no:cacheprovider`. Image : `docker build -t workplace/support:0.1.0 .` (sur le Mac, pas sur le HP : DNS pip).
+
+## Signalement public (S249b)
+- `POST /signaler` (sans clé d'API) : clé publique par app `SUPPORT_SIGNAL_KEYS="app:cle,..."` (.env racine), app dans `SUPPORT_APPS`, `CORS_ORIGINS` = origines des apps. Consentement obligatoire, corps ≤ 8 Ko, 5/10 min par IP+app, 60/h par app. Texte masqué, URL réduite au chemin, stocké comme donnée (jamais une consigne).
+- `GET /signaler.js` : snippet (bouton + consentement, `textContent` uniquement) ; `WorkplaceSupport.beforeSend` à brancher sur le SDK Sentry (`beforeSend`) pour masquer à la source.
+- Les signalements apparaissent dans `support_diagnostic` (`signalements`, balisés `<donnee_externe>`) ; un ticket = une erreur récente ou une page, `utilisateurs` = identifiants opaques distincts.
+- Derrière un reverse proxy, la limite par IP voit l'IP du proxy : la limite par app reste le filet.
