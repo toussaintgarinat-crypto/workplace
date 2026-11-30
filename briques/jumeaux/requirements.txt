@@ -1,0 +1,10 @@
+# Brique jumeaux — jumeaux numériques géométriques (S251b). Dépendances minces, épinglées.
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+httpx==0.28.1
+pydantic==2.9.2
+numpy==2.5.5
+tifffile==2026.11.26
+pillow==13.0.0
+mapbox-earcut==2.1.0
+pyproj==3.7.2

@@ -1,0 +1,30 @@
+services:
+  jumeaux:
+    build: .
+    container_name: workplace_jumeaux
+    image: workplace/jumeaux:0.1.0   # tag épinglé (pas de :latest flottant)
+    env_file:
+      # Secrets/réglages partagés à la racine — source unique.
+      - path: ../../.env
+        required: false
+    ports:
+      - "6260:6260"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # joindre les services hôtes sous Linux
+    environment:
+      - PORT=6260
+      - JUMEAUX_DATA=/data
+      # CORS_ORIGINS, API_KEYS : hérités du .env racine via env_file — ne PAS les redéclarer
+      # en `=${VAR:-}` (piège « env shadow » : ils seraient écrasés par du VIDE).
+    volumes:
+      - jumeaux_data:/data   # catalogue + fichiers GLB
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6260/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  jumeaux_data:

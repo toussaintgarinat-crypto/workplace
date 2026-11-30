@@ -1,6 +1,6 @@
 # S251 — Jumeaux numériques : l'assistant vérifie la faisabilité, puis les construit
 
-Statut : **S251a CODÉ + PROUVÉ en local** (2026-11-30, branche `s251a-donnees-ouvertes`, NON mergée, NON déployée) ; S251b, S252, S253 spécifiés, rien de codé. Usage **personnel** (décision de l'utilisateur) : la licence non commerciale de Gaussian Splatting est donc acceptable, moteur derrière une interface remplaçable.
+Statut : **S251a + S251b CODÉS + PROUVÉS en local** (2026-11-30, branche `s251a-donnees-ouvertes`, NON mergée, NON poussée, NON déployée — le déploiement est groupé en fin d'épopée, décision de l'utilisateur) ; S252, S253 spécifiés, rien de codé. Usage **personnel** (décision de l'utilisateur) : la licence non commerciale de Gaussian Splatting est donc acceptable, moteur derrière une interface remplaçable.
 Origine : carte d'intentions « Kompa » (`~/Downloads/kompa-map.json`) comme modèle d'organisation par intention ; dépôts examinés : God's Eye View (MIT), Capacitor (MIT), Gaussian Splatting (licence Inria non commerciale), OmniVoice (Apache-2.0, hors sujet ici).
 
 ## But
@@ -33,10 +33,16 @@ Deux familles de jumeaux, deux méthodes (ne pas les confondre) :
 - **Résultat (2026-11-30)** : `briques/geo/donnees_ouvertes.py` + route `GET /donnees-ouvertes/verifier` + capacité `donnees_ouvertes_verifier` (geo 0.6.0) ; seuils par défaut 95 % / 10 pts/m² (env `GEO_OUVERT_*`). 14 tests hors ligne ; filet `scripts/tests_briques.sh geo` : 134 verts ; smoke manifestes vert. Essai RÉEL (Docker, vraie base data.gouv.fr) : Toulouse et 31555 → oui (100 %, 28,5 pts/m²) ; Saint-Martin → ambigu ; Atlantide → non_verifiable ; Toulouse + type « objet » → non_verifiable. **Non prouvé** : l'appel depuis l'assistant lui-même (capacité vue par le Cœur) et le déploiement HP (labo injoignable). Seuils non encore validés par l'utilisateur.
 - Preuve visée : question « Toulouse ? » → **oui**, avec les chiffres ci-dessus ; commune sans dalle → **non** ; réseau coupé → réponse honnête « non vérifiable » (pas de verdict).
 
-### S251b — Jumeau géométrique d'une zone (LiDAR + emprises)
+### S251b — Jumeau géométrique d'une zone (LiDAR + emprises) — FAIT
 - Entrée : zone (quartier, rectangle) ; l'assistant vérifie d'abord via S251a, puis annonce taille de téléchargement (dalles IGN) et durée, **approbation**.
-- Traitement (tâche `calcul`, CPU suffisant) : télécharger les dalles, extraire sol / bâtiments / végétation, produire un modèle de terrain et des volumes de bâtiments (toits, hauteurs), format ouvert et léger pour un viewer web.
+- Traitement (conçu pour `calcul` ; réalisé en tâche de fond dans la brique `jumeaux` elle-même, ~2 s : pas besoin de `calcul` à cette échelle) : télécharger les dalles, extraire sol / bâtiments / végétation, produire un modèle de terrain et des volumes de bâtiments (toits, hauteurs), format ouvert et léger pour un viewer web.
 - Capacités : `jumeau_ville_creer`, `jumeaux_lister`, `jumeau_lire`, `jumeau_supprimer`.
+- **Résultat (2026-11-30)** : nouvelle brique `briques/jumeaux` (port 6260, v0.1.0) : `ville.py` (sources IGN + géométrie), `glb.py` (écrivain glTF binaire maison, numpy seul), `stockage.py` (catalogue SQLite + fichiers, multi-tenant), `main.py` (API, tâche de fond), `front.html` + three.js r160 vendoré (zéro CDN). Capacités : `jumeau_ville_creer` (action, `reversible`), `jumeaux_lister`, `jumeau_lire`, `jumeau_supprimer` (action, `destructif`). Sources : MNT + MNS LiDAR HD par WMS (GeoTIFF) et BD TOPO bâtiments par WFS — **pas de téléchargement de dalles** (500 m de côté = 2 Mo de rasters), contrairement à ce que la spec initiale supposait.
+- **Preuve** : 41 tests (`scripts/tests_briques.sh jumeaux`, vert) dont : aire exacte d'un toit avec cour, murs orientés vers l'extérieur (test vérifié par mutation : il échoue si on réinjecte le bug), orientation de TOUTES les faces (a révélé et fait corriger un bug réel : toits éclairés à l'envers, donc noirs), repli de hauteur, toutes les pannes de source, isolation des tenants, contrat manifeste↔routes. **Essai réel** (conteneur Docker, vraies données IGN) : « place du Capitole, Toulouse », rayon 250 m → 636 bâtiments (635 avec hauteur LiDAR), hauteur max 48,4 m, terrain 134,6-146,3 m, ~2 s ; le catalogue survit au redémarrage du conteneur ; rendu vérifié dans un navigateur : `docs/s251/capitole-viewer.png` (place dégagée, cours intérieures, masses d'arbres).
+- **Non prouvé** : (1) l'assistant du Cœur appelant ces capacités dans une vraie conversation (le Cœur n'a pas été démarré ; la forme des manifestes est validée : smoke vert, 332 capacités, 0 doublon) ; (2) exactitude métrique du modèle face à la réalité (comparaison visuelle seulement, pas de mesure terrain) ; (3) déploiement HP.
+- **Limites connues** : toits plats (hauteur = 90e percentile du MNS dans l'emprise), végétation en colonnes de 3 m, bâtiments dont le centre est hors zone écartés, aucune route ni eau, zone max 1 km de côté, `MAX_BATIMENTS` 6000.
+- **Reste pour le déploiement (HP injoignable, à faire en fin d'épopée)** : déclarer `jumeaux` dans `infra/ansible/profiles/hp.yml` (comme `geo`/`support` : env_file, probes port 6260 `/sante`), créer son `env/jumeaux.env`, URL mesh de l'UI (cf. `core/test_urls_ui.py`, port 16260 via Caddy), construire l'image sur le Mac puis `docker save | ssh` (piège HP : build pip impossible, DNS NetBird), ajouter la brique au profil client si pertinent. Le lanceur local (`Lancer Workplace.command`) est déjà à jour.
+- Piège rencontré : le réseau Docker du Mac n'avait plus de plage d'adresses libre (`docker compose up` a échoué) ; l'essai a tourné via `docker run` sur le réseau par défaut. Rien supprimé.
 - Affichage : viewer web de la brique ; piste God's Eye View pour le globe et les flux vivants (décision séparée après test du serveur MCP hors Docker).
 - Preuve : un quartier de Toulouse (zone petite, choisie avec l'utilisateur) rendu et comparé à la réalité par l'utilisateur.
 
@@ -61,6 +67,6 @@ Seulement après S251a : vérifier quels musées publient quoi (Saint-Raymond d'
 Jumeaux de personnes (avatars) ; usage commercial ; textures photoréalistes d'une ville entière ; temps réel / capteurs IoT ; publication.
 
 ## À décider avec l'utilisateur
-1. Quel quartier de Toulouse pour la preuve S251b ?
+1. ~~Quel quartier de Toulouse pour la preuve S251b ?~~ → centre autour du Capitole (choisi par défaut, la zone reste un paramètre).
 2. GPU pour S252 : machine NVIDIA disponible, GPU loué, ou portage Mac ?
 3. Valider les règles de verdict de S251a (seuils).

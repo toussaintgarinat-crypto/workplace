@@ -1,0 +1,99 @@
+{
+  "nom": "jumeaux",
+  "famille": "generation",
+  "version": "0.1.0",
+  "description": "Jumeaux numériques GÉOMÉTRIQUES. Construit le jumeau 3D d'une zone de ville (terrain, bâtiments extrudés à la hauteur LiDAR, végétation) à partir de données IGN ouvertes (LiDAR HD + BD TOPO, Licence Ouverte 2.0), le catalogue, le sert en GLB et l'affiche dans un viewer web. Construction en tâche de fond (quelques secondes). Jamais de modèle fictif : source indisponible → échec expliqué. Les jumeaux par vidéo (Gaussian Splatting) viendront dans une tranche ultérieure.",
+  "role": "jumeaux",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/jumeaux",
+  "port": 6260,
+  "url_sante": "http://host.docker.internal:6260/sante",
+  "url_ui": "http://localhost:6260/",
+  "vue_dashboard": "jumeaux",
+  "depends_on": [],
+  "offre": [
+    "jumeau_ville_ign_ouvert",
+    "export_glb",
+    "viewer_web",
+    "multi_tenant_par_cle"
+  ],
+  "capacites": [
+    {
+      "nom": "jumeau_ville_creer",
+      "description": "CRÉE le jumeau numérique 3D d'une zone de ville (terrain + bâtiments + végétation) à partir des données ouvertes de l'IGN. À n'appeler qu'APRÈS avoir vérifié que c'est possible avec donnees_ouvertes_verifier (verdict « oui »), et après accord de l'utilisateur. Donne soit un lieu en France (« place du Capitole, Toulouse »), soit latitude + longitude ; rayon_m entre 50 et 500 (défaut 250 = zone de 500 m de côté). Renvoie tout de suite un id : la construction prend quelques secondes en tâche de fond → relire l'état avec jumeau_lire jusqu'à « pret ». Jumeau GÉOMÉTRIQUE (toits plats, pas de textures de façade). Écrit un fichier : action.",
+      "methode": "POST",
+      "chemin": "/jumeaux/ville",
+      "params": {
+        "lieu": {
+          "type": "string",
+          "description": "Lieu en France, texte libre (« place du Capitole, Toulouse »)."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Latitude WGS84 (alternative à lieu)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Longitude WGS84 (alternative à lieu)."
+        },
+        "rayon_m": {
+          "type": "number",
+          "description": "Demi-côté de la zone en mètres, 50 à 500 (défaut 250)."
+        },
+        "nom": {
+          "type": "string",
+          "description": "Nom du jumeau (défaut : l'adresse trouvée)."
+        }
+      },
+      "action": true,
+      "niveau": 0,
+      "socle": false,
+      "sensibilite": "reversible"
+    },
+    {
+      "nom": "jumeaux_lister",
+      "description": "Liste les jumeaux numériques de l'utilisateur avec leur statut (en_cours / pret / echec), la raison d'un échec et leurs chiffres (bâtiments, hauteur max). Sert « quels jumeaux ai-je ? », « où en est la construction ? ». Lecture seule.",
+      "methode": "GET",
+      "chemin": "/jumeaux",
+      "params": {},
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    },
+    {
+      "nom": "jumeau_lire",
+      "description": "Lit UN jumeau par son id : statut, message d'échec éventuel, zone, chiffres (nombre de bâtiments, hauteur max, altitudes du sol), licence, attribution et LIMITES à citer. À rappeler après jumeau_ville_creer jusqu'à « pret ». Le modèle se regarde dans l'interface de la brique (url_ui, avec ?id=). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/jumeaux/{identifiant}",
+      "params": {
+        "identifiant": {
+          "type": "string",
+          "description": "Id rendu par jumeau_ville_creer ou jumeaux_lister.",
+          "requis": true
+        }
+      },
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    },
+    {
+      "nom": "jumeau_supprimer",
+      "description": "SUPPRIME définitivement un jumeau (catalogue + fichier 3D). À n'appeler qu'après confirmation explicite de l'utilisateur. Irréversible : action.",
+      "methode": "DELETE",
+      "chemin": "/jumeaux/{identifiant}",
+      "params": {
+        "identifiant": {
+          "type": "string",
+          "description": "Id du jumeau à supprimer.",
+          "requis": true
+        }
+      },
+      "action": true,
+      "niveau": 0,
+      "socle": false,
+      "sensibilite": "destructif"
+    }
+  ],
+  "taches": []
+}

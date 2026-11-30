@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jumeaux numériques</title>
+<style>
+  :root { --fond:#14110f; --carte:#1f1a16; --bord:#3a3128; --texte:#efe6d8; --doux:#b3a692; --or:#d9a441; --ok:#7bbf7a; --ko:#e0735f; }
+  @media (prefers-color-scheme: light) { :root { --fond:#f6f1e8; --carte:#fffdf8; --bord:#ddd2bf; --texte:#2a2218; --doux:#6f6451; --or:#a8741a; --ok:#3b8a3a; --ko:#b8432f; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font:14px/1.45 system-ui, sans-serif; height:100vh; display:grid; grid-template-columns: 330px 1fr; }
+  aside { background:var(--carte); border-right:1px solid var(--bord); padding:16px; overflow:auto; display:flex; flex-direction:column; gap:14px; }
+  h1 { font-size:17px; margin:0; color:var(--or); } h2 { font-size:12px; margin:0 0 6px; text-transform:uppercase; letter-spacing:.06em; color:var(--doux); }
+  label { display:block; font-size:12px; color:var(--doux); margin:8px 0 3px; }
+  input { width:100%; padding:8px 9px; background:var(--fond); color:var(--texte); border:1px solid var(--bord); border-radius:6px; font:inherit; }
+  button { cursor:pointer; padding:8px 12px; border-radius:6px; border:1px solid var(--or); background:var(--or); color:#1a1209; font:inherit; font-weight:600; }
+  button.sec { background:transparent; color:var(--texte); border-color:var(--bord); font-weight:400; }
+  button:disabled { opacity:.5; cursor:default; }
+  .ligne { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:8px 10px; border:1px solid var(--bord); border-radius:6px; cursor:pointer; }
+  .ligne.sel { border-color:var(--or); } .ligne small { color:var(--doux); display:block; }
+  .pastille { font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid currentColor; white-space:nowrap; }
+  .pret { color:var(--ok); } .echec { color:var(--ko); } .en_cours { color:var(--or); }
+  #liste { display:flex; flex-direction:column; gap:6px; }
+  main { position:relative; min-width:0; }
+  #scene { width:100%; height:100%; display:block; }
+  #vide { position:absolute; inset:0; display:grid; place-items:center; color:var(--doux); text-align:center; padding:30px; pointer-events:none; }
+  #fiche { position:absolute; left:14px; bottom:14px; max-width:min(440px, calc(100% - 28px)); background:color-mix(in srgb, var(--carte) 92%, transparent); border:1px solid var(--bord); border-radius:8px; padding:12px 14px; font-size:12.5px; }
+  #fiche[hidden] { display:none; } #fiche b { color:var(--or); } #fiche ul { margin:6px 0 0 16px; padding:0; color:var(--doux); }
+  #msg { font-size:12.5px; min-height:1.3em; } .err { color:var(--ko); }
+  @media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: auto 60vh; height:auto; } aside { border-right:0; border-bottom:1px solid var(--bord); } }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Jumeaux numériques</h1>
+  <section>
+    <h2>Nouvelle zone de ville</h2>
+    <label for="lieu">Lieu (en France)</label>
+    <input id="lieu" placeholder="place du Capitole, Toulouse" autocomplete="off">
+    <label for="rayon">Rayon : <span id="rayonVal">250</span> m</label>
+    <input id="rayon" type="range" min="50" max="500" step="50" value="250">
+    <div style="margin-top:10px"><button id="creer">Construire le jumeau</button></div>
+    <div id="msg"></div>
+  </section>
+  <section>
+    <h2>Mes jumeaux</h2>
+    <div id="liste"><small style="color:var(--doux)">Chargement…</small></div>
+  </section>
+</aside>
+<main>
+  <canvas id="scene"></canvas>
+  <div id="vide">Choisis un jumeau, ou construis-en un à gauche.</div>
+  <div id="fiche" hidden></div>
+</main>
+
+<script type="importmap">{ "imports": { "three": "/static/vendor/three/lib/three.module.js" } }</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "/static/vendor/three/examples/jsm/loaders/GLTFLoader.js";
+import { OrbitControls } from "/static/vendor/three/examples/jsm/controls/OrbitControls.js";
+
+const CLE_API = new URLSearchParams(location.search).get("api_key") || "";
+const ENTETES = CLE_API ? { "X-API-Key": CLE_API } : {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const api = (chemin, opts = {}) => fetch(chemin, { ...opts, headers: { ...ENTETES, ...(opts.headers || {}) } });
+
+// ── Scène ───────────────────────────────────────────────────────
+const canvas = $("scene");
+const rendu = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+rendu.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xcfe0ea);
+scene.fog = new THREE.Fog(0xcfe0ea, 900, 2400);
+const camera = new THREE.PerspectiveCamera(50, 1, 1, 6000);
+const controles = new OrbitControls(camera, canvas);
+controles.enableDamping = true; controles.maxPolarAngle = Math.PI * 0.49;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6b6a60, 1.25));
+const soleil = new THREE.DirectionalLight(0xfff2dd, 1.6); soleil.position.set(-300, 500, -200); scene.add(soleil);
+let modele = null;
+
+function ajuste() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  rendu.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(r.height, 1); camera.updateProjectionMatrix();
+}
+addEventListener("resize", ajuste); ajuste();
+(function boucle() { requestAnimationFrame(boucle); controles.update(); rendu.render(scene, camera); })();
+
+function cadrer(objet) {
+  const boite = new THREE.Box3().setFromObject(objet), c = boite.getCenter(new THREE.Vector3()), t = boite.getSize(new THREE.Vector3());
+  const d = Math.max(t.x, t.z) * 0.95;
+  camera.position.set(c.x + d * 0.55, c.y + d * 0.62, c.z + d * 0.75);
+  controles.target.copy(c); controles.update();
+}
+
+async function afficher(id) {
+  $("vide").style.display = "none";
+  const r = await api(`/jumeaux/${id}/modele.glb`);
+  if (!r.ok) { $("vide").style.display = "grid"; $("vide").textContent = "Modèle indisponible."; return; }
+  const tampon = await r.arrayBuffer();
+  new GLTFLoader().parse(tampon, "", (gltf) => {
+    if (modele) { scene.remove(modele); modele.traverse((o) => { o.geometry?.dispose(); }); }
+    modele = gltf.scene; scene.add(modele); cadrer(modele);
+  }, (e) => { $("vide").style.display = "grid"; $("vide").textContent = "Modèle illisible : " + e.message; });
+}
+
+// ── Liste ───────────────────────────────────────────────────────
+let selection = new URLSearchParams(location.search).get("id") || null, minuteur = null;
+
+function fiche(j) {
+  const f = $("fiche");
+  if (!j || j.statut !== "pret" || !j.meta) { f.hidden = true; return; }
+  const m = j.meta;
+  f.hidden = false;
+  f.innerHTML = `<b>${esc(j.nom)}</b><br>${m.batiments} bâtiments · hauteur max ${m.hauteur_batiment_max_m} m ·
+    terrain ${m.sol_min_m}–${m.sol_max_m} m · emprise ${m.emprise_m} m<br>
+    <span style="color:var(--doux)">${esc(m.attribution)}</span>
+    <ul>${(m.limites || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
+}
+
+async function charger() {
+  const r = await api("/jumeaux");
+  if (!r.ok) { $("liste").innerHTML = `<small class="err">Erreur ${r.status}</small>`; return; }
+  const { jumeaux } = await r.json();
+  $("liste").innerHTML = jumeaux.length ? "" : `<small style="color:var(--doux)">Aucun jumeau pour l'instant.</small>`;
+  for (const j of jumeaux) {
+    const el = document.createElement("div");
+    el.className = "ligne" + (j.id === selection ? " sel" : "");
+    el.innerHTML = `<div><span>${esc(j.nom)}</span><small>${esc(j.message || (j.meta ? j.meta.batiments + " bâtiments" : ""))}</small></div>
+      <div style="display:flex;gap:6px;align-items:center"><span class="pastille ${j.statut}">${j.statut.replace("_", " ")}</span>
+      <button class="sec" title="Supprimer" data-sup="${j.id}">✕</button></div>`;
+    el.addEventListener("click", (e) => {
+      if (e.target.dataset.sup) return;
+      selection = j.id; fiche(j); if (j.statut === "pret") afficher(j.id); charger();
+    });
+    el.querySelector("[data-sup]").addEventListener("click", async () => {
+      if (!confirm(`Supprimer « ${j.nom} » ?`)) return;
+      await api(`/jumeaux/${j.id}`, { method: "DELETE" });
+      if (selection === j.id) { selection = null; if (modele) scene.remove(modele); modele = null; $("fiche").hidden = true; $("vide").style.display = "grid"; }
+      charger();
+    });
+    $("liste").appendChild(el);
+    if (j.id === selection) fiche(j);
+  }
+  const encore = jumeaux.some((j) => j.statut === "en_cours");
+  clearTimeout(minuteur); if (encore) minuteur = setTimeout(async () => {
+    const avant = jumeaux.find((j) => j.id === selection)?.statut;
+    await charger();
+    if (!selection || avant !== "en_cours") return;
+    const apres = (await (await api(`/jumeaux/${selection}`)).json().catch(() => ({}))).statut;
+    if (apres === "pret") afficher(selection);
+  }, 2000);
+}
+
+$("rayon").addEventListener("input", () => { $("rayonVal").textContent = $("rayon").value; });
+$("creer").addEventListener("click", async () => {
+  const lieu = $("lieu").value.trim(); const msg = $("msg"); msg.className = ""; msg.textContent = "";
+  if (!lieu) { msg.className = "err"; msg.textContent = "Indique un lieu."; return; }
+  $("creer").disabled = true;
+  try {
+    const r = await api("/jumeaux/ville", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lieu, rayon_m: Number($("rayon").value) }) });
+    const d = await r.json();
+    if (!r.ok) { msg.className = "err"; msg.textContent = d.detail || ("Erreur " + r.status); }
+    else { selection = d.id; msg.textContent = "Construction lancée…"; await charger(); }
+  } catch (e) { msg.className = "err"; msg.textContent = "Brique injoignable."; }
+  $("creer").disabled = false;
+});
+
+await charger();
+if (selection) { const r = await api(`/jumeaux/${selection}`); if (r.ok) { const j = await r.json(); fiche(j); if (j.statut === "pret") afficher(j.id); } }
+</script>
+</body>
+</html>
