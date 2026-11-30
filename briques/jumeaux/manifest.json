@@ -78,6 +78,22 @@
       "socle": false
     },
     {
+      "nom": "jumeau_vues_de_rue",
+      "description": "Liste les vues de rue 360° LIBRES (Panoramax, façon Street View) qui existent autour d'un jumeau prêt : position dans le jumeau, date, producteur, licence. Liste vide = personne n'a photographié cette zone. On les parcourt dans l'interface (bouton « Vue rue »). Les images sont sous licence de leur producteur (souvent CC-BY-SA) : citer l'attribution. Lecture seule, appelle un service public externe.",
+      "methode": "GET",
+      "chemin": "/jumeaux/{identifiant}/panoramas",
+      "params": {
+        "identifiant": {
+          "type": "string",
+          "description": "Id d'un jumeau au statut « pret ».",
+          "requis": true
+        }
+      },
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    },
+    {
       "nom": "jumeau_supprimer",
       "description": "SUPPRIME définitivement un jumeau (catalogue + fichier 3D). À n'appeler qu'après confirmation explicite de l'utilisateur. Irréversible : action.",
       "methode": "DELETE",

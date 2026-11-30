@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import panoramax
 import stockage
 import ville
 
@@ -128,6 +129,33 @@ def modele_glb(identifiant: str, tenant: str = Depends(tenant_actuel)):
     if not chemin:
         raise HTTPException(404, "Modèle indisponible (jumeau inconnu, en cours ou en échec).")
     return FileResponse(chemin, media_type="model/gltf-binary", filename=f"{identifiant}.glb")
+
+
+_CACHE_PANOS: dict = {}          # (tenant, id) -> (instant, réponse) ; 1 h, évite de rappeler Panoramax
+
+
+@app.get("/jumeaux/{identifiant}/panoramas")
+def panoramas_jumeau(identifiant: str, tenant: str = Depends(tenant_actuel)):
+    """Vues de rue 360° LIBRES (Panoramax) autour du jumeau, positionnées dans son repère.
+    Les images sont chargées directement par le navigateur ; ici on donne OÙ elles sont."""
+    import time
+    j = stockage.lire(tenant, identifiant)
+    if not j:
+        raise HTTPException(404, "Jumeau introuvable.")
+    meta = j.get("meta") or {}
+    if j.get("statut") != "pret" or "centre_lat" not in meta:
+        raise HTTPException(409, "Jumeau pas encore prêt.")
+    cle = (tenant, identifiant)
+    vu = _CACHE_PANOS.get(cle)
+    if vu and time.time() - vu[0] < 3600:
+        return vu[1]
+    zone = ville.zone_depuis(meta["centre_lat"], meta["centre_lon"], meta["rayon_m"], meta.get("libelle", ""))
+    try:
+        rep = panoramax.chercher(zone)
+    except panoramax.ErreurPanoramax as exc:
+        raise HTTPException(502, str(exc))
+    _CACHE_PANOS[cle] = (time.time(), rep)
+    return rep
 
 
 @app.delete("/jumeaux/{identifiant}")

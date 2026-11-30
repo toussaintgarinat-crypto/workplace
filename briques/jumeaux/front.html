@@ -27,6 +27,10 @@
   #fiche { position:absolute; left:14px; bottom:14px; max-width:min(440px, calc(100% - 28px)); background:color-mix(in srgb, var(--carte) 92%, transparent); border:1px solid var(--bord); border-radius:8px; padding:12px 14px; font-size:12.5px; }
   #fiche[hidden] { display:none; } #fiche b { color:var(--or); } #fiche ul { margin:6px 0 0 16px; padding:0; color:var(--doux); }
   #msg { font-size:12.5px; min-height:1.3em; } .err { color:var(--ko); }
+  #rue { position:absolute; left:14px; top:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  #rue[hidden], #barreRue[hidden] { display:none; }
+  #barreRue { position:absolute; left:14px; top:14px; right:14px; display:flex; gap:10px; align-items:center; background:color-mix(in srgb, var(--carte) 90%, transparent); border:1px solid var(--bord); border-radius:8px; padding:8px 12px; font-size:12.5px; }
+  #barreRue small { color:var(--doux); }
   @media (max-width: 760px) { body { grid-template-columns: 1fr; grid-template-rows: auto 60vh; height:auto; } aside { border-right:0; border-bottom:1px solid var(--bord); } }
 </style>
 </head>
@@ -51,6 +55,8 @@
   <canvas id="scene"></canvas>
   <div id="vide">Choisis un jumeau, ou construis-en un à gauche.</div>
   <div id="fiche" hidden></div>
+  <div id="rue" hidden><button id="btnRue" class="sec" style="background:var(--carte)">Vue rue</button><small id="infoRue" style="color:var(--doux)"></small></div>
+  <div id="barreRue" hidden><button id="btnRetour" class="sec">← Retour à la 3D</button><span id="legendeRue"></span></div>
 </main>
 
 <script type="importmap">{ "imports": { "three": "/static/vendor/three/lib/three.module.js" } }</script>
@@ -78,13 +84,21 @@ controles.enableDamping = true; controles.maxPolarAngle = Math.PI * 0.49;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x6b6a60, 1.25));
 const soleil = new THREE.DirectionalLight(0xfff2dd, 1.6); soleil.position.set(-300, 500, -200); scene.add(soleil);
 let modele = null;
+// ── Vue rue (panoramas 360° libres, Panoramax) ────────────────
+const rueScene = new THREE.Scene(), rueCam = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
+rueCam.rotation.order = "YXZ";
+const rueSphere = new THREE.Mesh(new THREE.SphereGeometry(40, 64, 32).scale(-1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x222222 }));
+rueScene.add(rueSphere);
+const voisinsGroupe = new THREE.Group(); rueScene.add(voisinsGroupe);
+const chargeurTex = new THREE.TextureLoader(); chargeurTex.setCrossOrigin("anonymous");
+let panos = [], marqueurs = null, modeRue = false, rueCourante = null, yaw = 0, pitch = 0, rueJeton = 0;
 
 function ajuste() {
   const r = canvas.parentElement.getBoundingClientRect();
-  rendu.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(r.height, 1); camera.updateProjectionMatrix();
+  rendu.setSize(r.width, r.height, false); camera.aspect = rueCam.aspect = r.width / Math.max(r.height, 1); camera.updateProjectionMatrix(); rueCam.updateProjectionMatrix();
 }
 addEventListener("resize", ajuste); ajuste();
-(function boucle() { requestAnimationFrame(boucle); controles.update(); rendu.render(scene, camera); })();
+(function boucle() { requestAnimationFrame(boucle); if (modeRue) { rueCam.rotation.set(pitch, -yaw, 0); rendu.render(rueScene, rueCam); } else { controles.update(); rendu.render(scene, camera); } })();
 
 function cadrer(objet) {
   const boite = new THREE.Box3().setFromObject(objet), c = boite.getCenter(new THREE.Vector3()), t = boite.getSize(new THREE.Vector3());
@@ -100,9 +114,96 @@ async function afficher(id) {
   const tampon = await r.arrayBuffer();
   new GLTFLoader().parse(tampon, "", (gltf) => {
     if (modele) { scene.remove(modele); modele.traverse((o) => { o.geometry?.dispose(); }); }
-    modele = gltf.scene; scene.add(modele); cadrer(modele);
+    modele = gltf.scene; scene.add(modele); cadrer(modele); chargerPanos(id);
   }, (e) => { $("vide").style.display = "grid"; $("vide").textContent = "Modèle illisible : " + e.message; });
 }
+
+
+// ── Vues de rue : liste, marqueurs, navigation ─────────────────
+const rayon = new THREE.Raycaster();
+function hauteurSol(x, z) {
+  const t = modele && modele.getObjectByName("terrain");
+  if (!t) return 0;
+  rayon.set(new THREE.Vector3(x, 1000, z), new THREE.Vector3(0, -1, 0));
+  const h = rayon.intersectObject(t, true)[0];
+  return h ? h.point.y : 0;
+}
+async function chargerPanos(id) {
+  if (marqueurs) { scene.remove(marqueurs); marqueurs = null; }
+  panos = []; $("rue").hidden = true;
+  try {
+    const r = await api(`/jumeaux/${id}/panoramas`);
+    if (!r.ok) { $("rue").hidden = false; $("btnRue").hidden = true; $("infoRue").textContent = "Vues de rue indisponibles pour l'instant."; return; }
+    const d = await r.json(); panos = d.vues || [];
+    $("rue").hidden = false; $("btnRue").hidden = !panos.length;
+    $("infoRue").textContent = panos.length ? "" : "Aucune vue de rue libre n'existe ici (personne n'a photographié cette zone).";
+    if (!panos.length) return;
+    $("btnRue").textContent = `Vue rue (${panos.length} points)`;
+    marqueurs = new THREE.Group();
+    const geo = new THREE.SphereGeometry(1.3, 10, 8), mat = new THREE.MeshBasicMaterial({ color: 0xf0883e });
+    for (const p of panos) { const m = new THREE.Mesh(geo, mat); m.position.set(p.x, hauteurSol(p.x, p.z) + 2.2, p.z); m.userData.pano = p; marqueurs.add(m); }
+    scene.add(marqueurs);
+  } catch (e) { $("rue").hidden = true; }
+}
+function plusProche(x, z, exclu) {
+  let meilleur = null, dm = 1e9;
+  for (const p of panos) { if (p === exclu) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < dm) { dm = d; meilleur = p; } }
+  return { pano: meilleur, distance: dm };
+}
+function entrerRue(p, cap) {
+  modeRue = true; controles.enabled = false; rueCourante = p; const jeton = ++rueJeton;
+  $("barreRue").hidden = false; $("rue").hidden = true; $("fiche").hidden = true;
+  yaw = cap ?? ((p.azimut || 0) * Math.PI / 180); pitch = 0;
+  rueSphere.rotation.y = -((p.azimut || 0) * Math.PI / 180 + Math.PI / 2);   // le centre de l'image regarde vers l'azimut de la prise
+  $("legendeRue").innerHTML = `${esc(p.date)} · ${esc(p.producteur)} · ${esc(p.licence)} <small>— images libres Panoramax, à créditer · glisser pour regarder, clic sur un rond blanc pour avancer</small>`;
+  chargeurTex.load(p.sd, (tex) => {
+    if (jeton !== rueJeton) { tex.dispose(); return; }
+    tex.colorSpace = THREE.SRGBColorSpace;
+    if (rueSphere.material.map) rueSphere.material.map.dispose();
+    rueSphere.material.dispose(); rueSphere.material = new THREE.MeshBasicMaterial({ map: tex });
+  }, undefined, () => { $("legendeRue").textContent = "Image indisponible chez Panoramax."; });
+  voisinsGroupe.clear();
+  const voisins = panos.filter((q) => q !== p).map((q) => ({ q, d: Math.hypot(q.x - p.x, q.z - p.z) })).filter((v) => v.d < 35).sort((a, b) => a.d - b.d).slice(0, 8);
+  const geo = new THREE.CircleGeometry(0.8, 32).rotateX(-Math.PI / 2), mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+  for (const { q } of voisins) {
+    const cap2 = Math.atan2(q.x - p.x, -(q.z - p.z)), m = new THREE.Mesh(geo, mat);
+    m.position.set(Math.sin(cap2) * 6, -1.6, -Math.cos(cap2) * 6); m.userData = { pano: q, cap: cap2 }; voisinsGroupe.add(m);
+  }
+}
+function sortirRue() {
+  modeRue = false; controles.enabled = true; voisinsGroupe.clear(); rueJeton++;
+  $("barreRue").hidden = true; $("rue").hidden = !panos.length && !$("infoRue").textContent;
+  if (panos.length) $("rue").hidden = false;
+  if (rueCourante && modele) { const y = hauteurSol(rueCourante.x, rueCourante.z); controles.target.set(rueCourante.x, y, rueCourante.z); }
+}
+$("btnRetour").addEventListener("click", sortirRue);
+$("btnRue").addEventListener("click", () => { const c = controles.target; const { pano } = plusProche(c.x, c.z, null); if (pano) entrerRue(pano); });
+
+// Clics et glisser (un seul jeu d'événements pour les deux modes)
+let appui = null;
+canvas.addEventListener("pointerdown", (e) => { appui = { x: e.clientX, y: e.clientY, bouge: false, yaw, pitch }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointermove", (e) => {
+  if (!appui) return;
+  const dx = e.clientX - appui.x, dy = e.clientY - appui.y;
+  if (Math.hypot(dx, dy) > 5) appui.bouge = true;
+  if (modeRue && appui.bouge) { const f = (rueCam.fov * Math.PI / 180) / canvas.clientHeight; yaw = appui.yaw - dx * f; pitch = Math.max(-1.4, Math.min(1.4, appui.pitch - dy * f)); }
+});
+canvas.addEventListener("pointerup", (e) => {
+  const a = appui; appui = null; if (!a || a.bouge) return;
+  const r = canvas.getBoundingClientRect(), ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  if (modeRue) {
+    rayon.setFromCamera(ndc, rueCam);
+    const h = rayon.intersectObjects(voisinsGroupe.children, false)[0];
+    if (h) entrerRue(h.object.userData.pano, h.object.userData.cap);
+  } else if (modele) {
+    rayon.setFromCamera(ndc, camera);
+    const h = marqueurs && rayon.intersectObjects(marqueurs.children, false)[0];
+    if (h) { entrerRue(h.object.userData.pano); return; }
+    const sol = rayon.intersectObject(modele, true)[0];
+    if (sol && panos.length) { const { pano, distance } = plusProche(sol.point.x, sol.point.z, null); if (pano && distance < 40) entrerRue(pano); }
+  }
+});
+canvas.addEventListener("wheel", (e) => { if (!modeRue) return; e.preventDefault(); rueCam.fov = Math.max(30, Math.min(90, rueCam.fov + e.deltaY * 0.05)); rueCam.updateProjectionMatrix(); }, { passive: false });
 
 // ── Liste ───────────────────────────────────────────────────────
 let selection = new URLSearchParams(location.search).get("id") || null, minuteur = null;

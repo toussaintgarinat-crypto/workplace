@@ -7,6 +7,17 @@
 - 9 tests ajoutés (61 au filet `jumeaux`). Preuve : `docs/s251/capitole-photo.png` (636 bâtiments, GLB 9,4 Mo).
 - Limites : toits toujours plats ; pas de façades ; végétation en cubes ; photo d'une autre date que le LiDAR ; la licence exacte de la couche ortho n'est pas relue sur le site de l'IGN (les services RGE sont annoncés en Licence Ouverte, mais la couche « mixte » est réservée aux acteurs publics : on n'utilise pas celle-là).
 
+## Fait : S251d — vues de rue 360° façon Street View (prouvé en local)
+- **Panoramax** (images de rue libres, IGN / OSM France) : API publique sans clé, images avec CORS ouvert. Sur le Capitole : 542 images dans 500 m, 383 points après déduplication (une par cellule de 6 m, la plus récente), licence CC-BY-SA-4.0 (producteur indiqué sur chaque vue), 2022 à 2026.
+- `briques/jumeaux/panoramax.py` + route `GET /jumeaux/{id}/panoramas` + capacité `jumeau_vues_de_rue` ; positions converties dans le repère du jumeau. 9 tests (filet `jumeaux` vert).
+- Interface : bouton « Vue rue » (ou clic sur un point orange du jumeau / sur le sol), panorama 360° plein cadre, glisser pour regarder, molette pour le zoom, disques blancs pour avancer vers la vue voisine, licence et producteur affichés. Preuves : `docs/s251/capitole-vue-rue.png`, `capitole-vue-rue-2.png`.
+- **Non vérifié** : l'alignement exact du nord de chaque panorama (déduit de `view:azimuth`, cohérent sur 2 vues) ; le comportement sur téléphone ; les zones sans couverture (liste vide, message affiché mais non testé en navigateur).
+
+## Caméras en direct (recherché le 2026-11-30)
+- Aucun jeu de données de caméras publiques en direct trouvé dans l'open data de Toulouse Métropole.
+- **Windy Webcams API** : clé requise, jetons d'image de 10 min en offre gratuite, images à charger depuis les URL données par l'API, redistribution limitée ; conditions complètes non lues → à relire avant tout emprunt.
+- Autres sources légitimes possibles : webcams YouTube en direct intégrées par le propriétaire (conditions YouTube), caméras à toi (flux RTSP via un relais), caméras de trafic des gestionnaires routiers (accès à vérifier). **Pas** de caméras privées non protégées : illégal et hors de question.
+
 ## Pistes de réalisme, par gain/coût
 1. **Toits en pente** : remplacer le toit plat par un maillage tiré du MNS (grille 1 m) dans l'emprise. Données déjà récupérées ; coût moyen ; gros gain visuel.
 2. **Façades** : pas de source libre simple. Options à tester : attributs BD TOPO (`materiaux_des_murs`, codes à vérifier), balises OSM (`building:colour`, `building:material`), couleurs inférées. Photos de rue (Mapillary) = clé d'API et licence CC BY-SA, non évalué.
