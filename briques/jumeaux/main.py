@@ -19,12 +19,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import montrer
 import panoramax
 import stockage
 import ville
 
 logger = logging.getLogger("jumeaux")
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 MAX_EN_COURS = int(os.getenv("JUMEAUX_MAX_EN_COURS", "2"))
 
 app = FastAPI(title="Jumeaux — jumeaux numériques géométriques", version=VERSION)
@@ -115,6 +116,37 @@ def lister_jumeaux(tenant: str = Depends(tenant_actuel)):
     return {"jumeaux": stockage.lister(tenant)}
 
 
+class MontrerEntree(BaseModel):
+    lieu: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    rayon_m: float = ville.RAYON_DEFAUT_M
+    nom: Optional[str] = None
+
+
+def _lancer(identifiant: str, zone: dict) -> None:
+    threading.Thread(target=_travail, args=(identifiant, zone), daemon=True, name=f"jumeau-{identifiant}").start()
+
+
+@app.post("/jumeaux/montrer")
+def montrer_lieu(corps: MontrerEntree, tenant: str = Depends(tenant_actuel)):
+    """« Montre-moi X » : crée (ou reprend) le jumeau, attend la fin (≤ ~25 s), rend le lien
+    d'ouverture en vue de rue sur la vue la plus proche du lieu, ou dit pourquoi il n'y en a pas."""
+    if stockage.en_cours() >= MAX_EN_COURS:
+        raise HTTPException(429, f"Déjà {MAX_EN_COURS} constructions en cours : réessaie dans un instant.")
+
+    def geo(lieu: str):
+        with httpx.Client(timeout=20, follow_redirects=True) as client:
+            return ville.geocoder(lieu, client)
+
+    try:
+        return montrer.montrer(tenant=tenant, lieu=corps.lieu, latitude=corps.latitude, longitude=corps.longitude,
+                               rayon_m=corps.rayon_m, nom=corps.nom, geocoder=geo, lancer=_lancer,
+                               stock=stockage, panoramas=_panoramas_de_zone)
+    except (ville.ErreurSource, ValueError) as exc:
+        raise HTTPException(422, str(exc))
+
+
 @app.get("/jumeaux/{identifiant}")
 def lire_jumeau(identifiant: str, tenant: str = Depends(tenant_actuel)):
     j = stockage.lire(tenant, identifiant)
@@ -132,6 +164,12 @@ def modele_glb(identifiant: str, tenant: str = Depends(tenant_actuel)):
 
 
 _CACHE_PANOS: dict = {}          # (tenant, id) -> (instant, réponse) ; 1 h, évite de rappeler Panoramax
+
+
+def _panoramas_de_zone(zone_jumeau: dict) -> dict:
+    z = ville.zone_depuis(zone_jumeau["centre_lat"], zone_jumeau["centre_lon"], zone_jumeau["rayon_m"],
+                          zone_jumeau.get("libelle", ""))
+    return panoramax.chercher(z)
 
 
 @app.get("/jumeaux/{identifiant}/panoramas")
