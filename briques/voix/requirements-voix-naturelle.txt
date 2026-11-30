@@ -18,3 +18,8 @@
 
 # Coqui XTTS-v2 — multilingue + clonage de voix (exige un WAV de référence). Plus lourd.
 # coqui-tts
+
+# OmniVoice (k2-fsa) — 600+ langues, clonage zéro-shot. Code Apache-2.0, POIDS CC-BY-NC
+# (non commercial) + tokenizer sous licence Boson Higgs Audio 2. Installer PyTorch d'abord
+# (cu128 pour NVIDIA ; version CPU/mps sinon), puis :
+# omnivoice

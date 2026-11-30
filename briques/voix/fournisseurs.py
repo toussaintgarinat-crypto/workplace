@@ -330,14 +330,113 @@ class Coqui:
         return wav, "wav"
 
 
+def _wav_pcm16(morceaux, cadence: int) -> bytes:
+    """Assemble des morceaux de flottants [-1, 1] (mono) en WAV 16 bits — bibliothèque
+    standard seule (pas de numpy/soundfile à embarquer pour ça)."""
+    import array
+    import io
+    import wave
+    pcm = array.array("h")
+    for morceau in morceaux:
+        pcm.extend(int(max(-1.0, min(1.0, float(x))) * 32767) for x in morceau)
+    if not pcm:
+        raise RuntimeError("Aucun échantillon audio.")
+    if pcm.itemsize != 2:                                 # garde-fou plateforme exotique
+        raise RuntimeError("Entier 16 bits indisponible sur cette plateforme.")
+    if __import__("sys").byteorder == "big":              # le WAV est little-endian
+        pcm.byteswap()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(cadence)
+        w.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+class OmniVoice:
+    """OmniVoice (k2-fsa) en local : TTS multilingue (600+ langues), CLONAGE de voix zéro-shot
+    à partir d'un court échantillon, et « voix designée » par description.
+
+    OPT-IN : `VOIX_OMNIVOICE=1` + `pip install omnivoice soundfile` (PyTorch requis, cf.
+    requirements-voix-naturelle.txt). Appareil : `OMNIVOICE_DEVICE` (`cuda:0`, `mps` pour Apple
+    Silicon, `xpu`, ou `cpu` par défaut — lent). Modèle : `OMNIVOICE_MODEL` (défaut
+    `k2-fsa/OmniVoice`, ~600 Mo, téléchargé une fois). Mis en cache sur l'instance.
+
+    Voix, par priorité : `voix` ou `OMNIVOICE_REF_WAV` (clone ce timbre ; `OMNIVOICE_REF_TEXT`
+    = sa transcription, sinon le modèle la déduit avec Whisper), sinon `OMNIVOICE_INSTRUCT`
+    (voix designée, ex. « female, low pitch »), sinon voix automatique (aléatoire).
+
+    ⚠ LICENCES : le CODE est Apache-2.0, mais les POIDS préentraînés sont sous CC-BY-NC
+    (non commercial, à cause des données d'entraînement) et son tokenizer audio est sous la
+    licence communautaire Boson Higgs Audio 2. Usage PERSONNEL OK ; pas un remplaçant
+    commercial de Coqui XTTS (même limite). Le DIRE honnêtement dans l'UI/README."""
+    nom = "omnivoice"
+
+    def __init__(self):
+        self._modele = None                       # modèle mis en cache (paresseux)
+
+    def disponible(self) -> bool:
+        if not _drapeau("VOIX_OMNIVOICE"):
+            return False
+        try:
+            import omnivoice  # noqa: F401 — import paresseux : présent ssi installé
+        except Exception:  # noqa: BLE001 — lib absente/cassée → non disponible (honnête)
+            return False
+        return True
+
+    @staticmethod
+    def _args(texte, voix) -> dict:
+        """Arguments de `generate()` (PUR, sans importer omnivoice → testable).
+
+        Clone (`ref_audio`) > voix designée (`instruct`) > voix automatique (rien d'autre)."""
+        kwargs = {"text": texte}
+        ref = voix or os.getenv("OMNIVOICE_REF_WAV")
+        if ref:
+            kwargs["ref_audio"] = ref
+            ref_texte = os.getenv("OMNIVOICE_REF_TEXT")
+            if ref_texte:
+                kwargs["ref_text"] = ref_texte
+        elif os.getenv("OMNIVOICE_INSTRUCT"):
+            kwargs["instruct"] = os.getenv("OMNIVOICE_INSTRUCT")
+        if os.getenv("OMNIVOICE_STEPS"):
+            kwargs["num_step"] = int(os.getenv("OMNIVOICE_STEPS"))
+        return kwargs
+
+    async def synthetiser(self, texte, voix, langue, format) -> tuple[bytes, str]:
+        cible = (format or os.getenv("VOIX_FORMAT", "opus") or "").lower()
+        return await asyncio.to_thread(self._bloquant, texte, voix, cible)
+
+    def _bloquant(self, texte, voix, cible) -> tuple[bytes, str]:
+        if self._modele is None:
+            import torch
+            from omnivoice import OmniVoice as Modele
+            appareil = os.getenv("OMNIVOICE_DEVICE", "cpu")
+            # float16 seulement hors CPU (le CPU ne le supporte pas partout).
+            dtype = torch.float32 if appareil == "cpu" else torch.float16
+            self._modele = Modele.from_pretrained(
+                os.getenv("OMNIVOICE_MODEL", "k2-fsa/OmniVoice"),
+                device_map=appareil, dtype=dtype)
+        morceaux = self._modele.generate(**self._args(texte, voix))
+        if not morceaux:
+            raise RuntimeError("OmniVoice n'a produit aucun audio.")
+        wav = _wav_pcm16([m.tolist() if hasattr(m, "tolist") else list(m) for m in morceaux],
+                         24000)                          # OmniVoice sort en 24 kHz
+        if cible in _FMT_OPUS:
+            opus = _vers_opus(wav)
+            if opus:
+                return opus, "ogg"
+        return wav, "wav"
+
+
 # ── Registre + ordre de préférence ──────────────────────────────
-REGISTRE = {f.nom: f for f in (Piper(), Kokoro(), Coqui(),
+REGISTRE = {f.nom: f for f in (Piper(), Kokoro(), Coqui(), OmniVoice(),
                                OpenAI(), ElevenLabs(), Gateway())}
 
 # Défaut : SOUVERAIN d'abord (`piper`), puis les locaux-naturels OPT-IN (inertes tant que non
 # installés/activés), puis les hébergés. Surchargé par VOIX_PROVIDERS. Pour PRÉFÉRER une voix
 # naturelle une fois la machine prête : `VOIX_PROVIDERS=kokoro,piper` (ou `coqui,piper`).
-ORDRE_DEFAUT = ["piper", "kokoro", "coqui", "openai", "elevenlabs", "gateway"]
+ORDRE_DEFAUT = ["piper", "kokoro", "coqui", "omnivoice", "openai", "elevenlabs", "gateway"]
 
 
 def ordre() -> list:

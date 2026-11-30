@@ -90,6 +90,9 @@ _INFO_MOTEUR = {
     "coqui":      {"libelle": "Coqui XTTS", "nature": "local · lecture",
                    "note": "Voix de lecture haut de gamme, 100 % locale + clonage. Lente en "
                            "CPU (OK pour les résumés). Modèle XTTS sous licence non commerciale."},
+    "omnivoice":  {"libelle": "OmniVoice", "nature": "local · lecture",
+                   "note": "600+ langues, clonage zéro-shot depuis un court échantillon. GPU "
+                           "conseillé. Poids sous licence NON commerciale (CC-BY-NC)."},
     "openai":     {"libelle": "OpenAI", "nature": "hébergé payant",
                    "note": "Très naturel. Le texte part chez OpenAI (clé requise)."},
     "elevenlabs": {"libelle": "ElevenLabs", "nature": "hébergé payant",

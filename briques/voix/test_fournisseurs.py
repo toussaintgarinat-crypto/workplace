@@ -6,13 +6,14 @@ import fournisseurs as F
 
 
 def test_registre_fournisseurs():
-    assert set(F.REGISTRE) == {"piper", "kokoro", "coqui",
+    assert set(F.REGISTRE) == {"piper", "kokoro", "coqui", "omnivoice",
                                "openai", "elevenlabs", "gateway"}
 
 
 def test_ordre_souverain_en_tete():
     assert F.ordre()[0] == "piper"
-    assert F.ordre() == ["piper", "kokoro", "coqui", "openai", "elevenlabs", "gateway"]
+    assert F.ordre() == ["piper", "kokoro", "coqui", "omnivoice", "openai", "elevenlabs",
+                           "gateway"]
 
 
 def test_ordre_env(monkeypatch):
@@ -161,3 +162,76 @@ def test_piper_garde_wav_si_ffmpeg_absent(monkeypatch, tmp_path):
     monkeypatch.setattr(F.subprocess, "run", _faux_run_piper(ogg_ok=False))
     audio, fmt = asyncio.run(F.Piper().synthetiser("Bonjour", None, None, "opus"))
     assert fmt == "wav" and audio == b"WAV"        # repli honnête
+
+
+# ── OmniVoice (OPT-IN inerte) ──────────────────────────────────────────────────
+
+def test_omnivoice_inerte_par_defaut_et_sans_lib(monkeypatch):
+    assert F.REGISTRE["omnivoice"].disponible() is False          # drapeau coupé (conftest)
+    monkeypatch.setenv("VOIX_OMNIVOICE", "1")
+    assert F.REGISTRE["omnivoice"].disponible() is False          # lib absente → honnête
+
+
+def test_omnivoice_disponible_si_drapeau_et_lib(monkeypatch):
+    monkeypatch.setenv("VOIX_OMNIVOICE", "1")
+    monkeypatch.setitem(__import__("sys").modules, "omnivoice", types.ModuleType("omnivoice"))
+    assert F.REGISTRE["omnivoice"].disponible() is True
+
+
+def test_omnivoice_args_priorite(monkeypatch):
+    # Voix automatique : rien d'autre que le texte.
+    assert F.OmniVoice._args("Salut", None) == {"text": "Salut"}
+    # Voix designée.
+    monkeypatch.setenv("OMNIVOICE_INSTRUCT", "female, low pitch")
+    assert F.OmniVoice._args("Salut", None) == {"text": "Salut", "instruct": "female, low pitch"}
+    # Le clone (voix passée) l'emporte sur la voix designée ; ref_text optionnel.
+    monkeypatch.setenv("OMNIVOICE_REF_TEXT", "Bonjour tout le monde")
+    a = F.OmniVoice._args("Salut", "/voix/ref.wav")
+    assert a == {"text": "Salut", "ref_audio": "/voix/ref.wav", "ref_text": "Bonjour tout le monde"}
+    assert "instruct" not in a
+    monkeypatch.setenv("OMNIVOICE_STEPS", "16")
+    assert F.OmniVoice._args("x", None)["num_step"] == 16
+
+
+def test_omnivoice_synthese_avec_faux_modele(monkeypatch):
+    """Chaîne complète sans la vraie lib : faux `omnivoice` + faux `torch` injectés. Vérifie
+    que les arguments arrivent à generate(), que le WAV 24 kHz est valide et ré-assemblé."""
+    import io
+    import sys
+    import wave
+
+    appels = {}
+
+    class FauxModele:
+        @classmethod
+        def from_pretrained(cls, nom, device_map, dtype):
+            appels["charge"] = (nom, device_map, dtype)
+            return cls()
+
+        def generate(self, **kw):
+            appels["generate"] = kw
+            return [[0.0] * 1200, [0.1] * 1200]
+
+    faux = types.ModuleType("omnivoice")
+    faux.OmniVoice = FauxModele
+    faux_torch = types.ModuleType("torch")
+    faux_torch.float32, faux_torch.float16 = "f32", "f16"
+    monkeypatch.setitem(sys.modules, "omnivoice", faux)
+    monkeypatch.setitem(sys.modules, "torch", faux_torch)
+    monkeypatch.setenv("VOIX_OMNIVOICE", "1")
+    monkeypatch.setenv("OMNIVOICE_DEVICE", "mps")
+
+    four = F.OmniVoice()
+    audio, fmt = asyncio.run(four.synthetiser("Bonjour", "/ref.wav", "fr", "wav"))
+    assert fmt == "wav"
+    assert appels["charge"] == ("k2-fsa/OmniVoice", "mps", "f16")
+    assert appels["generate"] == {"text": "Bonjour", "ref_audio": "/ref.wav"}
+    with wave.open(io.BytesIO(audio)) as w:
+        assert w.getframerate() == 24000 and w.getnframes() == 2400
+    with wave.open(io.BytesIO(audio)) as w:
+        premiers = w.readframes(1200 + 1)
+    assert premiers[-2:] == (3276).to_bytes(2, "little")   # 0,1 → 3276 en int16
+    # Le modèle est mis en cache : un 2e appel ne recharge pas.
+    appels.pop("charge")
+    asyncio.run(four.synthetiser("Encore", None, "fr", "wav"))
+    assert "charge" not in appels

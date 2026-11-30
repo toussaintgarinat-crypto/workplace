@@ -54,11 +54,12 @@
       "params": {
         "fournisseur": {
           "type": "string",
-          "description": "Moteur voulu : piper (local souverain), kokoro (local naturel), coqui (lecture haut de gamme + clonage), openai, elevenlabs, gateway. Vide ou « auto » = revenir au défaut pour ce rôle.",
+          "description": "Moteur voulu : piper (local souverain), kokoro (local naturel), coqui (lecture haut de gamme + clonage), omnivoice (multilingue + clonage, usage non commercial), openai, elevenlabs, gateway. Vide ou « auto » = revenir au défaut pour ce rôle.",
           "enum": [
             "piper",
             "kokoro",
             "coqui",
+            "omnivoice",
             "openai",
             "elevenlabs",
             "gateway",

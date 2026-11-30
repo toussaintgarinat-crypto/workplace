@@ -16,5 +16,5 @@ for _v in ("VOIX_PROVIDERS", "PIPER_VOICE", "PIPER_BIN", "OPENAI_API_KEY",
            "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY", "GROK_API_KEY",
            "VOIX_AGENT_NOM",
            # Moteurs locaux naturels OPT-IN : drapeaux coupés → inertes en test.
-           "VOIX_KOKORO", "VOIX_COQUI"):
+           "VOIX_KOKORO", "VOIX_COQUI", "VOIX_OMNIVOICE"):
     os.environ.pop(_v, None)
