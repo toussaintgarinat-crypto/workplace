@@ -660,6 +660,10 @@ _RE_QUERY_SECRET = re.compile(
     r"access_token)=)[^&\s#'\"]+", re.IGNORECASE)
 _RE_BEARER = re.compile(r"(\bBearer\s+)[^\s'\",;]+", re.IGNORECASE)
 _VALEUR_MAX = 80
+# S249c : un texte destiné à une personne extérieure doit être montré EN ENTIER à l'approbateur.
+_CLES_TEXTE_INTEGRAL = frozenset({"texte"})
+_VALEUR_TEXTE_MAX = 400
+_RESUME_MAX = 700
 _PROFONDEUR_MAX = 5
 
 
@@ -696,7 +700,8 @@ def _valeur_affichable(cle: str, valeur) -> str:
     if _cle_secrete(cle):
         return "'***'"
     texte = repr(_expurger(valeur))
-    return texte if len(texte) <= _VALEUR_MAX else texte[:_VALEUR_MAX - 1] + "…"
+    maxi = _VALEUR_TEXTE_MAX if cle in _CLES_TEXTE_INTEGRAL else _VALEUR_MAX
+    return texte if len(texte) <= maxi else texte[:maxi - 1] + "…"
 
 
 def _resume_action(nom: str, args: dict) -> str:
@@ -704,7 +709,7 @@ def _resume_action(nom: str, args: dict) -> str:
     utiles = {k: v for k, v in (args or {}).items() if k != "confirme" and v is not None}
     detail = ", ".join(f"{k}={_valeur_affichable(k, v)}"
                        for k, v in sorted(utiles.items())) or "sans argument"
-    return f"{nom}({detail})"[:300]
+    return f"{nom}({detail})"[:_RESUME_MAX]
 
 
 async def executer(nom: str, args: dict, registre) -> str:

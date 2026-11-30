@@ -13,13 +13,14 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 import diagnostic
+from pydantic import BaseModel, ConfigDict, Field
 import signalement
 from glitchtip import ErreurGlitchTip, GlitchTip
 from tickets import Tickets
 
 log = logging.getLogger("support")
 
-app = FastAPI(title="Support — incidents", version="0.2.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Support — incidents", version="0.3.0", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.exception_handler(RequestValidationError)
@@ -126,7 +127,7 @@ def diagnostic_ticket(ticket_id: int = Path(..., ge=1, le=2**63 - 1), _: str = D
             except ErreurGlitchTip:
                 raison = "indisponible"
     return diagnostic.fiche(t, evenement, tickets.historique(ticket_id), raison,
-                            tickets.signalements(ticket_id))
+                            tickets.signalements(ticket_id), tickets.dernier_triage(ticket_id))
 
 
 @app.post("/synchroniser")
@@ -163,6 +164,7 @@ def synchroniser(_: str = Depends(cle_api_fermee), tickets: Tickets = Depends(ob
 # --- S249b : signalement public (sans clé d'API, protégé par clé publique d'app + limites) -----------
 _par_ip = signalement.LimiteDebit(5, 600)
 _par_app = signalement.LimiteDebit(60, 3600)
+_par_ip_lecture = signalement.LimiteDebit(30, 600)
 _STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 
@@ -200,3 +202,73 @@ async def signaler(request: Request, tickets: Tickets = Depends(obtenir_tickets)
     except sqlite3.OperationalError:
         raise HTTPException(503, "Service momentanément indisponible.")
     return {"ok": True}
+
+
+# --- S249c : triage (autonome), réponse et clôture (soumises à approbation côté Cœur) ----------------
+_ID = Path(..., ge=1, le=2**63 - 1)
+
+
+class Triage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nature: Literal["code", "config", "donnees", "inconnu"]
+    hypothese: str = Field("", max_length=1000)
+    action_proposee: str = Field("", max_length=1000)
+
+
+class Reponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    texte: str = Field(..., min_length=1, max_length=300)
+
+
+def _ticket_ou_404(ok):
+    if ok is None:
+        raise HTTPException(404, "Ticket introuvable.")
+
+
+@app.post("/tickets/{ticket_id}/triage")
+def triage_ticket(corps: Triage, ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
+                  tickets: Tickets = Depends(obtenir_tickets)):
+    ok = tickets.triager(ticket_id, corps.nature, signalement.masquer(corps.hypothese),
+                         signalement.masquer(corps.action_proposee))
+    _ticket_ou_404(None if not ok else ok)
+    return {"ok": True}
+
+
+@app.post("/tickets/{ticket_id}/repondre")
+def repondre_ticket(corps: Reponse, ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
+                    tickets: Tickets = Depends(obtenir_tickets)):
+    ok = tickets.repondre(ticket_id, corps.texte)  # texte EXACT validé par l'humain : pas de réécriture
+    _ticket_ou_404(ok)
+    if ok is False:
+        raise HTTPException(409, "Aucun signalement sur ce ticket : personne à qui répondre.")
+    return {"ok": True}
+
+
+@app.post("/tickets/{ticket_id}/clore")
+def clore_ticket(ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
+                 tickets: Tickets = Depends(obtenir_tickets)):
+    t = tickets.changer_statut(ticket_id, "clos")
+    _ticket_ou_404(t)
+    return {"ok": True, "statut": t["statut"]}
+
+
+@app.post("/tickets/{ticket_id}/rouvrir")
+def rouvrir_ticket(ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
+                   tickets: Tickets = Depends(obtenir_tickets)):
+    t = tickets.changer_statut(ticket_id, "ouvert")
+    _ticket_ou_404(t)
+    return {"ok": True, "statut": t["statut"]}
+
+
+@app.get("/reponses")
+def reponses_publiques(app_nom: str = Query(..., alias="app", max_length=60), cle: str = Query(..., max_length=128),
+                       utilisateur: str = Query(..., max_length=64), request: Request = None,
+                       tickets: Tickets = Depends(obtenir_tickets)):
+    """Réponses du support destinées à l'auteur d'un signalement (clé publique d'app + id opaque)."""
+    if not signalement.cle_valide(app_nom, cle, signalement.cles_publiques(os.getenv("SUPPORT_SIGNAL_KEYS", ""))) \
+            or app_nom not in _apps():
+        raise HTTPException(403, "Refusé.")
+    ip = request.client.host if request and request.client else "?"
+    if not _par_ip_lecture.autoriser(f"{ip}|{app_nom}"):
+        raise HTTPException(429, "Trop de requêtes.")
+    return {"reponses": tickets.reponses_pour(app_nom, utilisateur)}

@@ -1,8 +1,8 @@
 {
   "nom": "support",
   "famille": "infra",
-  "version": "0.2.0",
-  "description": "File d'incidents des applications déployées : erreurs collectées par GlitchTip, dédoublonnées, lisibles par l'assistant avec secrets masqués et texte externe balisé comme donnée. Lecture seule.",
+  "version": "0.3.0",
+  "description": "File d'incidents des applications déployées : erreurs GlitchTip et signalements d'utilisateurs, dédoublonnés, lisibles par l'assistant avec secrets masqués et texte externe balisé comme donnée. Triage autonome ; réponse à l'utilisateur et clôture soumises à approbation humaine.",
   "role": "support",
   "couche": "backend",
   "statut": "a_tester",
@@ -19,9 +19,18 @@
       "methode": "GET",
       "chemin": "/tickets",
       "params": {
-        "statut": {"type": "string", "description": "« ouvert » ou « clos » (défaut : tous)."},
-        "app": {"type": "string", "description": "Nom de l'application (voir livraison_apps)."},
-        "limite": {"type": "integer", "description": "Nombre maximum de tickets (1 à 200, défaut 50)."}
+        "statut": {
+          "type": "string",
+          "description": "« ouvert » ou « clos » (défaut : tous)."
+        },
+        "app": {
+          "type": "string",
+          "description": "Nom de l'application (voir livraison_apps)."
+        },
+        "limite": {
+          "type": "integer",
+          "description": "Nombre maximum de tickets (1 à 200, défaut 50)."
+        }
       },
       "action": false,
       "relayer_erreurs": true
@@ -32,7 +41,11 @@
       "methode": "GET",
       "chemin": "/tickets/{ticket_id}/diagnostic",
       "params": {
-        "ticket_id": {"type": "integer", "description": "Identifiant du ticket, entier >= 1 (voir support_tickets).", "requis": true}
+        "ticket_id": {
+          "type": "integer",
+          "description": "Identifiant du ticket, entier >= 1 (voir support_tickets).",
+          "requis": true
+        }
       },
       "action": false,
       "relayer_erreurs": true
@@ -44,6 +57,87 @@
       "chemin": "/synchroniser",
       "params": {},
       "action": false,
+      "relayer_erreurs": true
+    },
+    {
+      "nom": "support_triage",
+      "description": "Enregistre ta note de triage d'un incident après support_diagnostic : nature (code, config, donnees ou inconnu), hypothèse et action proposée. Écriture interne seulement, rien n'est exécuté ni envoyé ; toute action proposée passe ensuite par ses propres outils et l'approbation Telegram.",
+      "methode": "POST",
+      "chemin": "/tickets/{ticket_id}/triage",
+      "params": {
+        "ticket_id": {
+          "type": "integer",
+          "description": "Identifiant du ticket (voir support_tickets).",
+          "requis": true
+        },
+        "nature": {
+          "type": "string",
+          "description": "code, config, donnees ou inconnu.",
+          "requis": true
+        },
+        "hypothese": {
+          "type": "string",
+          "description": "Cause probable (1000 car. max)."
+        },
+        "action_proposee": {
+          "type": "string",
+          "description": "Action que tu proposes (1000 car. max)."
+        }
+      },
+      "action": false,
+      "relayer_erreurs": true
+    },
+    {
+      "nom": "support_repondre",
+      "description": "Envoie une réponse à l'auteur d'un signalement (affichée dans le bouton « Signaler » de l'application). Message adressé à une personne extérieure : SOUMIS À APPROBATION, le texte exact est montré à l'approbateur. Texte de 300 caractères maximum, simple, sans promesse non vérifiée. Appelle l'outil directement : c'est l'appel qui crée la demande d'approbation. Réponse impossible (409) si le ticket n'a aucun signalement.",
+      "methode": "POST",
+      "chemin": "/tickets/{ticket_id}/repondre",
+      "params": {
+        "ticket_id": {
+          "type": "integer",
+          "description": "Identifiant du ticket (voir support_tickets).",
+          "requis": true
+        },
+        "texte": {
+          "type": "string",
+          "description": "Texte exact envoyé à l'utilisateur (300 car. max).",
+          "requis": true
+        }
+      },
+      "action": true,
+      "sensibilite": "reversible",
+      "relayer_erreurs": true
+    },
+    {
+      "nom": "support_clore",
+      "description": "Clôt un incident (statut clos). Réversible avec support_rouvrir. SOUMIS À APPROBATION : appelle l'outil directement.",
+      "methode": "POST",
+      "chemin": "/tickets/{ticket_id}/clore",
+      "params": {
+        "ticket_id": {
+          "type": "integer",
+          "description": "Identifiant du ticket (voir support_tickets).",
+          "requis": true
+        }
+      },
+      "action": true,
+      "sensibilite": "reversible",
+      "relayer_erreurs": true
+    },
+    {
+      "nom": "support_rouvrir",
+      "description": "Rouvre un incident clos. SOUMIS À APPROBATION : appelle l'outil directement.",
+      "methode": "POST",
+      "chemin": "/tickets/{ticket_id}/rouvrir",
+      "params": {
+        "ticket_id": {
+          "type": "integer",
+          "description": "Identifiant du ticket (voir support_tickets).",
+          "requis": true
+        }
+      },
+      "action": true,
+      "sensibilite": "reversible",
       "relayer_erreurs": true
     }
   ],

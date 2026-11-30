@@ -85,6 +85,21 @@
       }).catch(function () { etat.textContent = "Envoi impossible."; })
         .then(function () { envoyer.disabled = false; });
     });
+    var reponses = doc.createElement("div"); reponses.setAttribute("aria-live", "polite");
+    boite.insertBefore(reponses, boite.firstChild);
+    var u = script.getAttribute("data-user");
+    if (u) {  /* réponses du support à tes signalements (texte seul, jamais de HTML) */
+      global.fetch(api + "/reponses?app=" + encodeURIComponent(script.getAttribute("data-app") || "") +
+        "&cle=" + encodeURIComponent(script.getAttribute("data-cle") || "") + "&utilisateur=" + encodeURIComponent(u))
+        .then(function (r) { return r.ok ? r.json() : { reponses: [] }; })
+        .then(function (d) {
+          (d.reponses || []).forEach(function (x) {
+            var p = doc.createElement("p"); p.textContent = "Réponse du support : " + String(x.texte);
+            reponses.appendChild(p);
+          });
+          if ((d.reponses || []).length) bouton.textContent = "Signaler un problème (réponse reçue)";
+        }).catch(function () {});
+    }
     doc.body.appendChild(bouton); doc.body.appendChild(boite);
   }
 
