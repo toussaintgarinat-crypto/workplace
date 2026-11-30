@@ -1,7 +1,7 @@
 {
   "nom": "support",
   "famille": "infra",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "File d'incidents des applications déployées : erreurs collectées par GlitchTip, dédoublonnées, lisibles par l'assistant avec secrets masqués et texte externe balisé comme donnée. Lecture seule.",
   "role": "support",
   "couche": "backend",

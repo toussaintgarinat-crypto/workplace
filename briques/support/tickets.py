@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import os
 import re
+import secrets
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -43,6 +44,12 @@ CREATE TABLE IF NOT EXISTS historique (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ticket_id INTEGER NOT NULL, ts TEXT NOT NULL, acteur TEXT NOT NULL,
   action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS signalements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL, ts TEXT NOT NULL, utilisateur TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '', chemin TEXT NOT NULL DEFAULT '',
+  commentaire TEXT NOT NULL DEFAULT '', erreur_recente TEXT NOT NULL DEFAULT ''
 );
 CREATE TRIGGER IF NOT EXISTS historique_no_update BEFORE UPDATE ON historique
   BEGIN SELECT RAISE(ABORT, 'historique append-only'); END;
@@ -206,3 +213,34 @@ class Tickets:
             return [dict(r) for r in con.execute(
                 "SELECT ts, acteur, action, detail FROM historique WHERE ticket_id=? ORDER BY id",
                 (ticket_id,))]
+
+    def signaler(self, app, champs: dict):
+        """Enregistre un signalement public (champs DÉJÀ masqués) : un ticket dédoublonné par
+        empreinte (erreur récente ou chemin), une occurrence par signalement, utilisateurs distincts."""
+        chemin = champs["chemin"]
+        titre = champs["erreur_recente"] or f"Signalement utilisateur sur {chemin or '/'}"
+        sid = secrets.token_hex(8)
+        t, cree = self.enregistrer(app=app, source="signalement", source_id=sid, titre=titre,
+                                   culprit=chemin, niveau="info", occurrences=1, utilisateurs=0,
+                                   premier_vu=None, dernier_vu=None, version=champs["version"] or None)
+        with self._verrou, self._tx() as con:
+            con.execute(
+                "INSERT INTO signalements (ticket_id, ts, utilisateur, version, chemin, commentaire,"
+                " erreur_recente) VALUES (?,?,?,?,?,?,?)",
+                (t["id"], _maintenant(), champs["utilisateur"], champs["version"], chemin,
+                 champs["commentaire"], champs["erreur_recente"]))
+            n = con.execute("SELECT COUNT(DISTINCT utilisateur) FROM signalements"
+                            " WHERE ticket_id=? AND utilisateur<>''", (t["id"],)).fetchone()[0]
+            con.execute(
+                "INSERT INTO contributions (ticket_id, source, source_id, occurrences, utilisateurs)"
+                " VALUES (?,?,?,0,?) ON CONFLICT (ticket_id, source, source_id)"
+                " DO UPDATE SET utilisateurs=excluded.utilisateurs", (t["id"], "signalement", "_utilisateurs", n))
+            con.execute("UPDATE tickets SET utilisateurs=(SELECT MAX(utilisateurs) FROM contributions"
+                        " WHERE ticket_id=?) WHERE id=?", (t["id"], t["id"]))
+        return t["id"], cree
+
+    def signalements(self, ticket_id: int, limite: int = 5):
+        with self._lecture() as con:
+            return [dict(r) for r in con.execute(
+                "SELECT ts, utilisateur, version, chemin, commentaire, erreur_recente FROM signalements"
+                " WHERE ticket_id=? ORDER BY id DESC LIMIT ?", (ticket_id, limite))]
