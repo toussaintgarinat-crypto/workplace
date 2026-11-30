@@ -1,7 +1,7 @@
 {
   "nom": "support",
   "famille": "infra",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "File d'incidents des applications déployées : erreurs GlitchTip et signalements d'utilisateurs, dédoublonnés, lisibles par l'assistant avec secrets masqués et texte externe balisé comme donnée. Triage autonome ; réponse à l'utilisateur et clôture soumises à approbation humaine.",
   "role": "support",
   "couche": "backend",

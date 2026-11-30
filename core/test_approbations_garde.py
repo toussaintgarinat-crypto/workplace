@@ -359,3 +359,10 @@ def test_resume_montre_le_texte_integral_d_une_reponse():
 def test_resume_texte_trop_long_est_tronque_visiblement():
     r = outils._resume_action("support_repondre", {"ticket_id": 4, "texte": "a b " * 400})
     assert "…" in r and len(r) <= outils._RESUME_MAX
+
+
+def test_resume_texte_affiche_tel_qu_envoye():
+    # S249c (revue) : ni repr (apostrophes/retours échappés) ni masquage « *** » d'un long identifiant
+    texte = "L'équipe a corrigé \"ça\"\nvoir https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    r = outils._resume_action("support_repondre", {"ticket_id": 4, "texte": texte})
+    assert texte in r and "***" not in r

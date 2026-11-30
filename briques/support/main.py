@@ -9,18 +9,20 @@ from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 import diagnostic
 from pydantic import BaseModel, ConfigDict, Field
 import signalement
+from masque import masquer
 from glitchtip import ErreurGlitchTip, GlitchTip
 from tickets import Tickets
 
 log = logging.getLogger("support")
 
-app = FastAPI(title="Support — incidents", version="0.3.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Support — incidents", version="0.3.1", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.exception_handler(RequestValidationError)
@@ -162,29 +164,45 @@ def synchroniser(_: str = Depends(cle_api_fermee), tickets: Tickets = Depends(ob
 
 
 # --- S249b : signalement public (sans clé d'API, protégé par clé publique d'app + limites) -----------
-_par_ip = signalement.LimiteDebit(5, 600)
+_par_ip = signalement.LimiteDebit(15, 600)  # essais comptés (clés fausses comprises)
 _par_app = signalement.LimiteDebit(60, 3600)
 _par_ip_lecture = signalement.LimiteDebit(30, 600)
 _STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 
+with open(os.path.join(_STATIC, "signaler.js"), "rb") as _f:
+    _SNIPPET = _f.read()  # lu une fois (pas d'E/S disque par page vue)
+
+
+def _ip_client(request: Request) -> str:
+    """IP du client. Derrière NOTRE reverse proxy (SUPPORT_PROXY_CONFIANT=1), on lit la DERNIÈRE entrée
+    de X-Forwarded-For (celle ajoutée par le proxy ; les précédentes sont forgeables)."""
+    if os.getenv("SUPPORT_PROXY_CONFIANT") == "1":
+        xff = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if xff:
+            return xff[:64]
+    return request.client.host if request.client else "?"
+
+
 @app.get("/signaler.js")
 def snippet_signaler():
-    with open(os.path.join(_STATIC, "signaler.js"), "rb") as f:
-        return Response(f.read(), media_type="application/javascript",
+    if True:
+        return Response(_SNIPPET, media_type="application/javascript",
                         headers={"Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/signaler", status_code=201)
 async def signaler(request: Request, tickets: Tickets = Depends(obtenir_tickets)):
     taille = request.headers.get("content-length", "")
-    if not taille.isdigit() or int(taille) > signalement.TAILLE_CORPS_MAX:
+    if not (taille.isascii() and taille.isdigit()) or len(taille) > 6 or int(taille) > signalement.TAILLE_CORPS_MAX:
         raise HTTPException(413, "Signalement trop volumineux.")
     corps = b""
     async for morceau in request.stream():  # borne aussi un Content-Length mensonger
         corps += morceau
         if len(corps) > signalement.TAILLE_CORPS_MAX:
             raise HTTPException(413, "Signalement trop volumineux.")
+    if not _par_ip.autoriser(f"{_ip_client(request)}"):  # AVANT la clé : les essais de clés comptent
+        raise HTTPException(429, "Trop de signalements, réessaie plus tard.")
     try:
         s = signalement.Signalement.model_validate_json(corps)
     except ValueError:
@@ -194,11 +212,10 @@ async def signaler(request: Request, tickets: Tickets = Depends(obtenir_tickets)
         raise HTTPException(403, "Signalement refusé.")  # même réponse : pas d'oracle sur les apps
     if not s.consentement:
         raise HTTPException(422, "Consentement requis.")
-    ip = request.client.host if request.client else "?"
-    if not (_par_ip.autoriser(f"{ip}|{s.app}") and _par_app.autoriser(s.app)):
+    if not _par_app.autoriser(s.app):
         raise HTTPException(429, "Trop de signalements, réessaie plus tard.")
     try:
-        tickets.signaler(s.app, signalement.nettoyer(s))
+        await run_in_threadpool(tickets.signaler, s.app, signalement.nettoyer(s))  # SQLite bloquant : hors boucle
     except sqlite3.OperationalError:
         raise HTTPException(503, "Service momentanément indisponible.")
     return {"ok": True}
@@ -220,17 +237,16 @@ class Reponse(BaseModel):
     texte: str = Field(..., min_length=1, max_length=300)
 
 
-def _ticket_ou_404(ok):
-    if ok is None:
+def _ticket_ou_404(resultat):
+    if resultat is None:
         raise HTTPException(404, "Ticket introuvable.")
 
 
 @app.post("/tickets/{ticket_id}/triage")
 def triage_ticket(corps: Triage, ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
                   tickets: Tickets = Depends(obtenir_tickets)):
-    ok = tickets.triager(ticket_id, corps.nature, signalement.masquer(corps.hypothese),
-                         signalement.masquer(corps.action_proposee))
-    _ticket_ou_404(None if not ok else ok)
+    _ticket_ou_404(tickets.triager(ticket_id, corps.nature, masquer(corps.hypothese),
+                                   masquer(corps.action_proposee)))
     return {"ok": True}
 
 
@@ -261,14 +277,16 @@ def rouvrir_ticket(ticket_id: int = _ID, _: str = Depends(cle_api_fermee),
 
 
 @app.get("/reponses")
-def reponses_publiques(app_nom: str = Query(..., alias="app", max_length=60), cle: str = Query(..., max_length=128),
-                       utilisateur: str = Query(..., max_length=64), request: Request = None,
+def reponses_publiques(request: Request, app_nom: str = Query(..., alias="app", max_length=60),
+                       cle: str = Query(..., max_length=128), utilisateur: str = Query(..., max_length=64),
                        tickets: Tickets = Depends(obtenir_tickets)):
-    """Réponses du support destinées à l'auteur d'un signalement (clé publique d'app + id opaque)."""
+    """Réponses du support destinées à l'auteur d'un signalement (clé publique d'app + id opaque).
+    L'identifiant doit être NON DEVINABLE (>= 16 caractères) : sinon l'énumération lirait les réponses d'autrui."""
+    if not _par_ip_lecture.autoriser(_ip_client(request)):
+        raise HTTPException(429, "Trop de requêtes.")
     if not signalement.cle_valide(app_nom, cle, signalement.cles_publiques(os.getenv("SUPPORT_SIGNAL_KEYS", ""))) \
             or app_nom not in _apps():
         raise HTTPException(403, "Refusé.")
-    ip = request.client.host if request and request.client else "?"
-    if not _par_ip_lecture.autoriser(f"{ip}|{app_nom}"):
-        raise HTTPException(429, "Trop de requêtes.")
+    if len(utilisateur) < signalement.UTILISATEUR_MIN:
+        return {"reponses": []}
     return {"reponses": tickets.reponses_pour(app_nom, utilisateur)}

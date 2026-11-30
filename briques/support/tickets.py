@@ -162,6 +162,12 @@ class Tickets:
         premier_vu, dernier_vu = _horodatage(premier_vu), _horodatage(dernier_vu)
         source_id = str(source_id)
         with self._verrou, self._tx() as con:
+            return self._enregistrer(con, app, source, source_id, titre, culprit, niveau, occurrences,
+                                     utilisateurs, premier_vu, dernier_vu, version, emp)
+
+    def _enregistrer(self, con, app, source, source_id, titre, culprit, niveau, occurrences,
+                     utilisateurs, premier_vu, dernier_vu, version, emp):
+        if True:
             ligne = con.execute("SELECT * FROM tickets WHERE app=? AND empreinte=?", (app, emp)).fetchone()
             if ligne is None:
                 cur = con.execute(
@@ -222,15 +228,19 @@ class Tickets:
                 (ticket_id,))]
 
     def signaler(self, app, champs: dict):
-        """Enregistre un signalement public (champs DÉJÀ masqués) : un ticket dédoublonné par
-        empreinte (erreur récente ou chemin), une occurrence par signalement, utilisateurs distincts."""
+        """Enregistre un signalement public (champs DÉJÀ masqués) en UNE transaction : un ticket
+        dédoublonné par empreinte (erreur récente ou chemin), une occurrence par signalement,
+        utilisateurs distincts. Un signalement sur un ticket clos le ROUVRE (régression visible)."""
+        app = _valeur_courte(app, _RE_APP, "app")
         chemin = champs["chemin"]
-        titre = champs["erreur_recente"] or f"Signalement utilisateur sur {chemin or '/'}"
+        titre = (champs["erreur_recente"] or f"Signalement utilisateur sur {chemin or '/'}")[:_TITRE_MAX]
+        culprit = chemin[:_TITRE_MAX]
         sid = secrets.token_hex(8)
-        t, cree = self.enregistrer(app=app, source="signalement", source_id=sid, titre=titre,
-                                   culprit=chemin, niveau="info", occurrences=1, utilisateurs=0,
-                                   premier_vu=None, dernier_vu=None, version=champs["version"] or None)
+        emp = empreinte_erreur(app, titre, culprit)
+        premier = dernier = _maintenant()
         with self._verrou, self._tx() as con:
+            t, cree = self._enregistrer(con, app, "signalement", sid, titre, culprit, "info", 1, 0,
+                                        premier, dernier, champs["version"] or None, emp)
             con.execute(
                 "INSERT INTO signalements (ticket_id, ts, utilisateur, version, chemin, commentaire,"
                 " erreur_recente) VALUES (?,?,?,?,?,?,?)",
@@ -244,6 +254,9 @@ class Tickets:
                 " DO UPDATE SET utilisateurs=excluded.utilisateurs", (t["id"], "signalement", "_utilisateurs", n))
             con.execute("UPDATE tickets SET utilisateurs=(SELECT MAX(utilisateurs) FROM contributions"
                         " WHERE ticket_id=?) WHERE id=?", (t["id"], t["id"]))
+            if t["statut"] == "clos":
+                con.execute("UPDATE tickets SET statut='ouvert' WHERE id=?", (t["id"],))
+                self._journaliser(con, t["id"], "signalement", "rouvert", "nouveau signalement")
         return t["id"], cree
 
     def signalements(self, ticket_id: int, limite: int = 5):
@@ -254,10 +267,10 @@ class Tickets:
 
     # --- S249c : triage, réponse, clôture ---------------------------------------------------------
     def triager(self, ticket_id, nature, hypothese, action_proposee, acteur="assistant"):
-        """Note de triage (texte DÉJÀ masqué par l'appelant). False si le ticket n'existe pas."""
+        """Note de triage (texte DÉJÀ masqué par l'appelant). None si le ticket n'existe pas."""
         with self._verrou, self._tx() as con:
             if con.execute("SELECT 1 FROM tickets WHERE id=?", (ticket_id,)).fetchone() is None:
-                return False
+                return None
             con.execute("INSERT INTO triages (ticket_id, ts, nature, hypothese, action_proposee)"
                         " VALUES (?,?,?,?,?)", (ticket_id, _maintenant(), nature, hypothese, action_proposee))
             self._journaliser(con, ticket_id, acteur, "triage", nature)

@@ -699,6 +699,10 @@ def _expurger(valeur, profondeur: int = 0):
 def _valeur_affichable(cle: str, valeur) -> str:
     if _cle_secrete(cle):
         return "'***'"
+    if cle in _CLES_TEXTE_INTEGRAL and isinstance(valeur, str):
+        # S249c : texte destiné à une personne extérieure, montré TEL QU'ENVOYÉ (ni repr ni masquage :
+        # l'approbateur doit lire exactement ce qui part) ; coupe visible au-delà de la limite.
+        return f"«{valeur}»" if len(valeur) <= _VALEUR_TEXTE_MAX else f"«{valeur[:_VALEUR_TEXTE_MAX - 1]}…»"
     texte = repr(_expurger(valeur))
     maxi = _VALEUR_TEXTE_MAX if cle in _CLES_TEXTE_INTEGRAL else _VALEUR_MAX
     return texte if len(texte) <= maxi else texte[:maxi - 1] + "…"

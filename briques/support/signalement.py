@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from masque import masquer
 
 TAILLE_CORPS_MAX = 8192
+UTILISATEUR_MIN = 16  # identifiant opaque non devinable exigé pour LIRE les réponses
 _RE_UTILISATEUR = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _RE_VERSION = re.compile(r"[A-Za-z0-9._+-]{1,32}")
 
@@ -74,14 +75,19 @@ class LimiteDebit:
     def __init__(self, maxi: int, fenetre: float, horloge=time.monotonic, cles_max: int = 5000):
         self.maxi, self.fenetre, self._h, self._cles_max = maxi, fenetre, horloge, cles_max
         self._v: dict[str, deque] = {}
+        self._purge_a = 0.0
         self._verrou = threading.Lock()
 
     def autoriser(self, cle: str) -> bool:
         maintenant = self._h()
         with self._verrou:
-            if len(self._v) > self._cles_max:  # mémoire bornée : on purge les clés expirées
+            if len(self._v) > self._cles_max and maintenant - self._purge_a > 30:
+                self._purge_a = maintenant  # purge au plus toutes les 30 s (pas de balayage à chaque appel)
                 for k in [k for k, d in self._v.items() if not d or maintenant - d[-1] > self.fenetre]:
                     del self._v[k]
+                if len(self._v) > self._cles_max:  # borne dure : on évince les plus anciennes
+                    for k in sorted(self._v, key=lambda c: self._v[c][-1] if self._v[c] else 0)[:len(self._v) - self._cles_max]:
+                        del self._v[k]
             d = self._v.setdefault(cle, deque())
             while d and maintenant - d[0] > self.fenetre:
                 d.popleft()

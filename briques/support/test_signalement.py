@@ -20,7 +20,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("SUPPORT_API_KEYS", "k1")
     monkeypatch.setenv("SUPPORT_APPS", "calendrier-familial")
     monkeypatch.setenv("SUPPORT_SIGNAL_KEYS", "calendrier-familial:pub1")
-    monkeypatch.setattr(main, "_par_ip", signalement.LimiteDebit(5, 600))
+    monkeypatch.setattr(main, "_par_ip", signalement.LimiteDebit(15, 600))
     monkeypatch.setattr(main, "_par_app", signalement.LimiteDebit(60, 3600))
     t = Tickets(str(tmp_path / "s.db"))
     main.app.dependency_overrides[main.obtenir_tickets] = lambda: t
@@ -62,8 +62,8 @@ def test_corps_trop_gros_ou_champ_inconnu(client):
 
 
 def test_limite_de_debit_par_ip(client):
-    codes = [post(client).status_code for _ in range(7)]
-    assert codes[:5] == [201] * 5 and codes[5:] == [429, 429]
+    codes = [post(client).status_code for _ in range(17)]
+    assert codes[:15] == [201] * 15 and codes[15:] == [429, 429]
 
 
 def test_injection_reste_donnee_et_ne_modifie_rien(client):

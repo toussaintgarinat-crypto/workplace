@@ -15,3 +15,4 @@ Séparée de `livraison` : celle-ci agit (Dokploy), `support` observe ; deux cl�
 - `GET /signaler.js` : snippet (bouton + consentement, `textContent` uniquement) ; `WorkplaceSupport.beforeSend` à brancher sur le SDK Sentry (`beforeSend`) pour masquer à la source.
 - Les signalements apparaissent dans `support_diagnostic` (`signalements`, balisés `<donnee_externe>`) ; un ticket = une erreur récente ou une page, `utilisateurs` = identifiants opaques distincts.
 - Derrière un reverse proxy, la limite par IP voit l'IP du proxy : la limite par app reste le filet.
+- (S249c) `data-user` doit être un identifiant **non devinable (≥ 16 car.)** : en dessous, `/reponses` ne renvoie rien. Derrière un reverse proxy de confiance : `SUPPORT_PROXY_CONFIANT=1` (la limite par IP lit alors la dernière entrée de X-Forwarded-For). Un signalement sur un ticket clos le rouvre.
