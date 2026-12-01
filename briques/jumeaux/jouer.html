@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jeu de piste</title>
+<style>
+  :root { --fond:#14110f; --carte:#1f1a16; --bord:#3a3128; --texte:#efe6d8; --doux:#b3a692; --or:#d9a441; --ok:#7bbf7a; --ko:#e0735f; }
+  @media (prefers-color-scheme: light) { :root { --fond:#f6f1e8; --carte:#fffdf8; --bord:#ddd2bf; --texte:#2a2218; --doux:#6f6451; --or:#a8741a; --ok:#3b8a3a; --ko:#b8412c; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--fond); color:var(--texte); font:16px/1.5 system-ui, sans-serif; padding:16px; max-width:520px; margin-inline:auto; }
+  h1 { font-size:20px; color:var(--or); margin:0 0 12px; }
+  .carte { background:var(--carte); border:1px solid var(--bord); border-radius:10px; padding:14px; margin-bottom:12px; }
+  label { display:block; font-size:13px; color:var(--doux); margin:10px 0 4px; }
+  input[type=text] { width:100%; padding:10px; background:var(--fond); color:var(--texte); border:1px solid var(--bord); border-radius:8px; font:inherit; }
+  .oui { display:flex; gap:10px; align-items:flex-start; font-size:14px; color:var(--texte); }
+  button { width:100%; margin-top:12px; padding:12px; border-radius:8px; border:0; background:var(--or); color:#1a1209; font:inherit; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.5; }
+  .indice { font-size:18px; } .ok { color:var(--ok); } .ko { color:var(--ko); } .doux { color:var(--doux); font-size:13px; }
+  ul { padding-left:18px; margin:6px 0 0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<h1>Jeu de piste</h1>
+<section id="entree" class="carte">
+  <label for="code">Code de la partie</label><input id="code" type="text" autocapitalize="characters" maxlength="5">
+  <label for="nom">Ton prénom</label><input id="nom" type="text" maxlength="30">
+  <label for="equipe">Ton équipe</label><input id="equipe" type="text" maxlength="30">
+  <label class="oui"><input id="cons" type="checkbox"><span>J'accepte que ma position soit partagée avec les joueurs de cette partie. Elle n'est gardée qu'en mémoire et effacée à la fin.</span></label>
+  <button id="go">Rejoindre</button>
+  <p id="err" class="ko"></p>
+</section>
+<section id="jeu" hidden>
+  <div class="carte"><div class="doux" id="num"></div><div class="indice" id="indice"></div><div class="doux" id="prox"></div></div>
+  <div class="carte"><div id="verdict" aria-live="polite">En attente du GPS…</div><div class="doux" id="gps"></div></div>
+  <div class="carte"><div class="doux">Équipes</div><ul id="equipes"></ul></div>
+</section>
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+$("code").value = (q.get("code") || "").toUpperCase();
+let ws = null, suivi = null, dernier = null, idPartie = null;
+const CLE = q.get("api_key") || "";
+const API = location.pathname.replace(/\/jouer\/?$/, "");
+
+$("go").onclick = async () => {
+  $("err").textContent = "";
+  const code = $("code").value.trim().toUpperCase();
+  try {
+    const r = await fetch(`${API}/piste/${code}/rejoindre`, { method:"POST", headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ nom:$("nom").value, equipe:$("equipe").value, consentement:$("cons").checked }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || "Impossible de rejoindre.");
+    $("entree").hidden = true; $("jeu").hidden = false;
+    montrerEtape(j.etape); lister(j.etat);
+    ouvrir(code, j.joueur, j.jeton);
+  } catch (e) { $("err").textContent = e.message; }
+};
+
+function montrerEtape(e) {
+  if (!e) { $("num").textContent = ""; $("indice").textContent = "Parcours terminé, bravo !"; return; }
+  $("num").textContent = `Étape ${e.numero} / ${e.sur} — ${e.titre}`;
+  $("indice").textContent = e.indice;
+}
+function lister(etat) {
+  $("equipes").innerHTML = "";
+  for (const [nom, eq] of Object.entries(etat.equipes)) {
+    const li = document.createElement("li");
+    li.textContent = `${nom} : ${eq.fini ? "terminé" : "étape " + eq.etape} (${eq.validees.length} validée(s))`;
+    $("equipes").appendChild(li);
+  }
+  if (etat.terminee) $("verdict").textContent = "La partie est terminée.";
+}
+function ouvrir(code, joueur, jeton) {
+  const base = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + API;
+  ws = new WebSocket(`${base}/piste/${code}/ws?joueur=${joueur}&jeton=${encodeURIComponent(jeton)}`);
+  ws.onmessage = m => {
+    const d = JSON.parse(m.data);
+    if (d.type === "etat") lister(d.etat);
+    else if (d.type === "verdict") {
+      $("verdict").className = d.validee ? "ok" : (d.accepte ? "" : "ko");
+      $("verdict").textContent = d.message + (d.proximite ? ` (${d.proximite})` : "");
+      if (d.validee || d.etape) montrerEtape(d.etape);
+      $("prox").textContent = "";
+    } else if (d.type === "erreur") { $("verdict").className = "ko"; $("verdict").textContent = d.message; }
+  };
+  ws.onclose = () => { if (suivi !== null) $("verdict").textContent = "Connexion perdue — recharge la page."; };
+  if (!navigator.geolocation) { $("gps").textContent = "Ce navigateur n'a pas de GPS."; return; }
+  suivi = navigator.geolocation.watchPosition(p => {
+    $("gps").textContent = `GPS ±${Math.round(p.coords.accuracy)} m`;
+    const maintenant = Date.now();
+    if (dernier && maintenant - dernier < 4000) return;   // une position toutes les 4 s au plus
+    dernier = maintenant;
+    if (ws.readyState === 1) ws.send(JSON.stringify({ latitude:p.coords.latitude, longitude:p.coords.longitude, precision_m:p.coords.accuracy }));
+  }, e => { $("gps").textContent = "GPS refusé ou indisponible : " + e.message; }, { enableHighAccuracy:true, maximumAge:2000, timeout:15000 });
+}
+</script>
+</body>
+</html>

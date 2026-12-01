@@ -1,6 +1,6 @@
 # S257 — « Montre-moi une ville » : promenade, toits en pente, jeu de piste
 
-Statut (2026-12-01) : **tranche 1 FAITE + prouvée LIVE HP** (capacité `jumeau_montrer`, brique 0.3.0 : vraie conversation Cœur de prod → approbation Telegram → jumeau + lien vue rue) ; **tranche 2 FAITE** (toits en pente, brique 0.4.0) ; tranche 3 (jeu de piste) à faire. Rappel piège : un appel `/assistant/chat` sans `utilisateur` n'atteint aucun approbateur Telegram (perdu en silence). Part de S251c/d (photo aérienne + vues de rue Panoramax, déjà codées et prouvées en local, branche `s251a-donnees-ouvertes`). Contexte et recherches : `S256-jumeau-interactif-jeu-de-piste.md`.
+Statut (2026-12-01) : **tranche 1 FAITE + prouvée LIVE HP** (capacité `jumeau_montrer`, brique 0.3.0 : vraie conversation Cœur de prod → approbation Telegram → jumeau + lien vue rue) ; **tranche 2 FAITE** (toits en pente, brique 0.4.0) ; **tranche 3a FAITE** (jeu de piste GPS, brique 0.5.0, prouvé sur uvicorn réel ; pas encore essayé dehors avec un vrai téléphone) ; 3b (brique pont `game-studio`) à faire. Rappel piège : un appel `/assistant/chat` sans `utilisateur` n'atteint aucun approbateur Telegram (perdu en silence). Part de S251c/d (photo aérienne + vues de rue Panoramax, déjà codées et prouvées en local, branche `s251a-donnees-ouvertes`). Contexte et recherches : `S256-jumeau-interactif-jeu-de-piste.md`.
 
 ## Les trois tranches
 
@@ -22,6 +22,14 @@ Spec d'origine :
 - Vie privée : positions de vraies personnes → consentement, rien conservé après la partie, usage entre proches.
 - Décisions du 2026-12-01 : **zone = Toulouse** (Capitole d'abord) ; **Game Studio sera ajouté comme brique de la solution** (pont ; on ne modifie pas son dépôt, son REPRENDRE.md l'interdit depuis ce projet) ; **joueurs : pas encore choisis** → pas d'authentification à concevoir, partie ouverte par code court, à durcir quand on saura qui joue.
 - Constat (lecture de Game-Studio/REPRENDRE.md) : Game Studio est un moteur de monde multijoueur 3D/tuiles (serveur 6240, client Godot, protocole 10) ; il n'a pas de notion de position GPS réelle ni de jeu de piste. Le brancher comme serveur temps réel du jeu de piste exige un pont + un client qui lui parle ; à cadrer avant de promettre que le jeu de piste passe par lui.
+
+### 3a. Réalisé (0.5.0) — `piste.py` + `/piste*` + `jouer.html`
+- `POST /piste` (capacité `jumeau_jeu_de_piste_creer`, gardée) → code de 5 caractères + lien `/jouer?code=…` ; parcours `modele:"capitole"` (Capitole → place Wilson → Saint-Sernin, coordonnées à vérifier sur le terrain) ou parcours libre (1-30 étapes, rayon 15-200 m).
+- Joueurs : `POST /piste/{code}/rejoindre` (nom, équipe, **consentement obligatoire**) → jeton ; WebSocket `/piste/{code}/ws` (repli HTTP `/position`). Progression par équipe.
+- Triche/sécurité : coordonnées d'étape jamais envoyées au client (indice seul) ; validation serveur (distance ≤ rayon + précision déclarée plafonnée à 25 m) ; déplacement > 12 m/s rejeté ; jeton par joueur ; indication « chaud/froid » sans direction.
+- Vie privée : positions en mémoire seulement, effacées à `terminer` ou après 6 h d'inactivité ; aucune écriture disque.
+- Limites : état en mémoire (perdu au redémarrage de la brique), un seul processus, pas de compte (joueurs non choisis), pas d'affichage des joueurs dans la scène 3D (le serveur fournit déjà x/z si `jumeau_id`), page de jeu non testée sur vrai GPS ni dans la coque Capacitor (permissions iOS/Android à déclarer).
+- 3b : brique `game-studio` en pont, à cadrer (ne touche pas son dépôt).
 
 ## Caméras en direct (note)
 Aucune source ouverte trouvée pour Toulouse. Pistes licites : Windy Webcams (clé + conditions à relire), flux YouTube intégrés, caméras de l'utilisateur. Jamais de caméras privées non protégées.

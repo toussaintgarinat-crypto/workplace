@@ -1,7 +1,7 @@
 {
   "nom": "jumeaux",
   "famille": "generation",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Jumeaux numériques GÉOMÉTRIQUES. Construit le jumeau 3D d'une zone de ville (terrain, bâtiments extrudés à la hauteur LiDAR, végétation) à partir de données IGN ouvertes (LiDAR HD + BD TOPO, Licence Ouverte 2.0), le catalogue, le sert en GLB et l'affiche dans un viewer web. Construction en tâche de fond (quelques secondes). Jamais de modèle fictif : source indisponible → échec expliqué. Les jumeaux par vidéo (Gaussian Splatting) viendront dans une tranche ultérieure.",
   "role": "jumeaux",
   "couche": "backend",
@@ -45,6 +45,30 @@
         "nom": {
           "type": "string",
           "description": "Nom du jumeau (défaut : l'adresse trouvée)."
+        }
+      },
+      "action": true,
+      "niveau": 0,
+      "socle": false,
+      "sensibilite": "reversible"
+    },
+    {
+      "nom": "jumeau_jeu_de_piste_creer",
+      "description": "Crée une PARTIE de jeu de piste GPS (chasse au trésor à pied) et rend un CODE court + un `lien` à envoyer aux joueurs : chacun l'ouvre sur son téléphone, choisit une équipe, accepte d'être localisé, et reçoit les indices un par un ; la validation d'une étape se fait côté serveur quand l'équipe est sur place (le serveur ne révèle jamais où est l'étape). Avec modele='capitole' : parcours de démonstration à Toulouse (place du Capitole → place Wilson → basilique Saint-Sernin). Sinon passe `parcours` : {nom, etapes:[{titre, indice, latitude, longitude, rayon_m 15-200}]} ; rayons ≥ 40 m conseillés (GPS urbain 5-15 m). Dans ta réponse : donne le code et le lien, dis que les positions ne sont gardées qu'en mémoire, ne servent qu'aux joueurs de la partie et sont effacées à la fin, et que le jeu se joue dehors avec le GPS du téléphone (non testé sur le terrain). Crée une partie : action.",
+      "methode": "POST",
+      "chemin": "/piste",
+      "params": {
+        "modele": {
+          "type": "string",
+          "description": "« capitole » = parcours de démonstration (Toulouse)."
+        },
+        "parcours": {
+          "type": "object",
+          "description": "Parcours personnalisé : {nom, etapes:[{titre, indice, latitude, longitude, rayon_m}]}."
+        },
+        "jumeau_id": {
+          "type": "string",
+          "description": "Optionnel : jumeau dont le repère sert à situer les joueurs."
         }
       },
       "action": true,

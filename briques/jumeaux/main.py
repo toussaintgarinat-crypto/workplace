@@ -13,19 +13,20 @@ import threading
 from typing import Optional
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import montrer
+import piste
 import panoramax
 import stockage
 import ville
 
 logger = logging.getLogger("jumeaux")
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 MAX_EN_COURS = int(os.getenv("JUMEAUX_MAX_EN_COURS", "2"))
 
 app = FastAPI(title="Jumeaux — jumeaux numériques géométriques", version=VERSION)
@@ -61,6 +62,11 @@ class VilleEntree(BaseModel):
     longitude: Optional[float] = None
     rayon_m: float = ville.RAYON_DEFAUT_M
     nom: Optional[str] = None
+
+
+@app.get("/jouer", include_in_schema=False)
+def page_de_jeu():
+    return FileResponse(os.path.join(_ICI, "jouer.html"))
 
 
 @app.get("/", include_in_schema=False)
@@ -201,3 +207,138 @@ def supprimer_jumeau(identifiant: str, tenant: str = Depends(tenant_actuel)):
     if not stockage.supprimer(tenant, identifiant):
         raise HTTPException(404, "Jumeau introuvable.")
     return {"ok": True, "supprime": identifiant}
+
+
+# ---------------- S257 tranche 3a : jeu de piste GPS ----------------
+PISTES = piste.Pistes()
+_SOCKETS: dict[str, dict[str, WebSocket]] = {}   # code -> {joueur_id: websocket}
+
+
+class PisteEntree(BaseModel):
+    modele: Optional[str] = None        # "capitole" = parcours de démonstration
+    parcours: Optional[dict] = None     # {"nom", "etapes":[{"titre","indice","latitude","longitude","rayon_m"}]}
+    jumeau_id: Optional[str] = None     # pour afficher les joueurs dans le repère du jumeau
+
+
+class RejoindreEntree(BaseModel):
+    nom: str
+    equipe: str
+    consentement: bool = False
+
+
+class PositionEntree(BaseModel):
+    joueur: str
+    jeton: str
+    latitude: float
+    longitude: float
+    precision_m: Optional[float] = None
+
+
+def _etat_public(p: piste.Partie) -> dict:
+    e = p.etat()
+    if p.centre_l93:
+        for j in e["joueurs"]:
+            pos = j["position"]
+            if pos:
+                x, y = ville._L93.transform(pos["longitude"], pos["latitude"])
+                pos["x"], pos["z"] = round(x - p.centre_l93[0], 1), round(-(y - p.centre_l93[1]), 1)
+    return e
+
+
+async def _diffuser(code: str) -> None:
+    try:
+        etat = _etat_public(PISTES.obtenir(code))
+    except piste.ErreurPiste:
+        return
+    for jid, ws in list(_SOCKETS.get(code, {}).items()):
+        try:
+            await ws.send_json({"type": "etat", "etat": etat})
+        except Exception:
+            _SOCKETS[code].pop(jid, None)
+
+
+@app.post("/piste")
+def piste_creer(corps: PisteEntree, tenant: str = Depends(tenant_actuel)):
+    """Crée une partie : renvoie un code court à donner aux joueurs (aucun compte)."""
+    parcours = piste.PARCOURS_CAPITOLE if corps.modele == "capitole" else corps.parcours
+    if not parcours:
+        raise HTTPException(422, "Donnez un parcours, ou modele='capitole'.")
+    try:
+        p = PISTES.creer(parcours, corps.jumeau_id)
+    except piste.ErreurPiste as exc:
+        raise HTTPException(422, str(exc))
+    if corps.jumeau_id:
+        j = stockage.lire(tenant, corps.jumeau_id)
+        meta = (j or {}).get("meta") or {}
+        if "centre_lat" in meta:
+            p.centre_l93 = tuple(ville.zone_depuis(meta["centre_lat"], meta["centre_lon"], meta["rayon_m"])["centre_l93"])
+    return {"code": p.code, "parcours": p.parcours["nom"], "etapes": len(p.parcours["etapes"]),
+            "lien": f"{montrer.URL_PUBLIQUE}/jouer?code={p.code}",
+            "vie_privee": "Les positions restent en mémoire, ne sont montrées qu'aux joueurs de la partie "
+                          "et sont effacées à la fin (ou après 6 h d'inactivité)."}
+
+
+@app.post("/piste/{code}/rejoindre")
+def piste_rejoindre(code: str, corps: RejoindreEntree):
+    try:
+        p, jid, jeton = PISTES.rejoindre(code, corps.nom, corps.equipe, corps.consentement)
+    except piste.ErreurPiste as exc:
+        raise HTTPException(422, str(exc))
+    return {"joueur": jid, "jeton": jeton, "etape": p.etape_courante(corps.equipe.strip()[:30]), "etat": _etat_public(p)}
+
+
+@app.get("/piste/{code}")
+def piste_etat(code: str):
+    try:
+        return _etat_public(PISTES.obtenir(code))
+    except piste.ErreurPiste as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/piste/{code}/position")
+async def piste_position(code: str, corps: PositionEntree):
+    """Repli HTTP (le WebSocket est préféré) : envoie une position, reçoit le verdict."""
+    try:
+        rep = PISTES.position(code, corps.joueur, corps.jeton, corps.latitude, corps.longitude, corps.precision_m)
+    except piste.ErreurPiste as exc:
+        raise HTTPException(422, str(exc))
+    await _diffuser(code.strip().upper())
+    return rep
+
+
+@app.post("/piste/{code}/terminer")
+async def piste_terminer(code: str, tenant: str = Depends(tenant_actuel)):
+    try:
+        PISTES.terminer(code)
+    except piste.ErreurPiste as exc:
+        raise HTTPException(404, str(exc))
+    await _diffuser(code.strip().upper())
+    return {"ok": True, "message": "Partie terminée, positions effacées."}
+
+
+@app.websocket("/piste/{code}/ws")
+async def piste_ws(ws: WebSocket, code: str, joueur: str = "", jeton: str = ""):
+    code = code.strip().upper()
+    try:
+        PISTES.authentifier(code, joueur, jeton)
+    except piste.ErreurPiste:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    _SOCKETS.setdefault(code, {})[joueur] = ws
+    try:
+        await _diffuser(code)
+        while True:
+            msg = await ws.receive_json()
+            try:
+                rep = PISTES.position(code, joueur, jeton, float(msg["latitude"]), float(msg["longitude"]),
+                                      msg.get("precision_m"))
+            except (piste.ErreurPiste, KeyError, TypeError, ValueError) as exc:
+                await ws.send_json({"type": "erreur", "message": str(exc)})
+                continue
+            await ws.send_json({"type": "verdict", **rep})
+            await _diffuser(code)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        _SOCKETS.get(code, {}).pop(joueur, None)
