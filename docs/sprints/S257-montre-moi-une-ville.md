@@ -20,7 +20,8 @@ Spec d'origine :
 - Position GPS du téléphone (coque Capacitor S255 : à déclarer `NSLocationWhenInUseUsageDescription` / `ACCESS_FINE_LOCATION`) convertie en mètres locaux du jumeau, affichée sur le jumeau.
 - Étapes (point, rayon large car GPS urbain à 5-15 m, indice ou énigme), validation côté serveur, équipes, temps réel (WebSocket).
 - Vie privée : positions de vraies personnes → consentement, rien conservé après la partie, usage entre proches.
-- À trancher avant : zone du premier jeu ; serveur temps réel dans `jumeaux` ou réutilisation de Game Studio (projet indépendant) ; qui joue.
+- Décisions du 2026-12-01 : **zone = Toulouse** (Capitole d'abord) ; **Game Studio sera ajouté comme brique de la solution** (pont ; on ne modifie pas son dépôt, son REPRENDRE.md l'interdit depuis ce projet) ; **joueurs : pas encore choisis** → pas d'authentification à concevoir, partie ouverte par code court, à durcir quand on saura qui joue.
+- Constat (lecture de Game-Studio/REPRENDRE.md) : Game Studio est un moteur de monde multijoueur 3D/tuiles (serveur 6240, client Godot, protocole 10) ; il n'a pas de notion de position GPS réelle ni de jeu de piste. Le brancher comme serveur temps réel du jeu de piste exige un pont + un client qui lui parle ; à cadrer avant de promettre que le jeu de piste passe par lui.
 
 ## Caméras en direct (note)
 Aucune source ouverte trouvée pour Toulouse. Pistes licites : Windy Webcams (clé + conditions à relire), flux YouTube intégrés, caméras de l'utilisateur. Jamais de caméras privées non protégées.
