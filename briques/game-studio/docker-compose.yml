@@ -1,0 +1,23 @@
+services:
+  game-studio:
+    build: .
+    container_name: workplace_game_studio
+    image: workplace/game-studio:0.1.0   # tag épinglé (pas de :latest flottant)
+    env_file:
+      - path: ../../.env
+        required: false
+    ports:
+      - "6270:6270"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # joindre Game Studio, lancé à part sur l'hôte
+    environment:
+      - PORT=6270
+      - GAME_STUDIO_URL=http://host.docker.internal:6240
+      # CORS_ORIGINS, API_KEYS : hérités du .env racine — ne PAS les redéclarer en `=${VAR:-}`.
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6270/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

@@ -184,3 +184,16 @@ def test_websocket_refuse_sans_jeton(client):
     with pytest.raises(Exception):
         with client.websocket_connect(f"/piste/{code}/ws?joueur=x&jeton=y"):
             pass
+
+
+def test_positions_en_metres_du_jumeau(client, monkeypatch):
+    monkeypatch.setattr(main.stockage, "lire", lambda t, i: {"meta": {"centre_lat": 43.60447, "centre_lon": 1.4442, "rayon_m": 250}})
+    c = client.post("/piste", json={"modele": "capitole", "jumeau_id": "abc"}).json()
+    assert "suivre=" in c["lien_suivi"]
+    code = c["code"]
+    j = client.post(f"/piste/{code}/rejoindre", json={"nom": "Ana", "equipe": "R", "consentement": True}).json()
+    # 50 m au nord et 30 m à l'est du centre
+    client.post(f"/piste/{code}/position", json={"joueur": j["joueur"], "jeton": j["jeton"],
+                                                 "latitude": 43.60447 + 50 / 111_320, "longitude": 1.4442 + 30 / 80_500})
+    pos = client.get(f"/piste/{code}").json()["joueurs"][0]["position"]
+    assert abs(pos["x"] - 30) < 3 and abs(pos["z"] + 50) < 3   # est = +x, nord = -z

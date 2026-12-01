@@ -278,6 +278,38 @@ $("creer").addEventListener("click", async () => {
   $("creer").disabled = false;
 });
 
+// ── Jeu de piste : joueurs sur le jumeau (?id=…&suivre=CODE) ──
+const CODE_PISTE = (new URLSearchParams(location.search).get("suivre") || "").trim().toUpperCase();
+const joueursGroupe = new THREE.Group(); scene.add(joueursGroupe);
+const COULEURS = [0xe0435f, 0x3f8fe0, 0x4cc26b, 0xe0b53f, 0xa768e0, 0x3fd1c4];
+function etiquette(texte, couleur) {
+  const c = document.createElement("canvas"); c.width = 256; c.height = 64;
+  const g = c.getContext("2d"); g.fillStyle = "rgba(20,17,15,.8)"; g.fillRect(0, 0, 256, 64);
+  g.fillStyle = "#" + couleur.toString(16).padStart(6, "0"); g.fillRect(0, 0, 8, 64);
+  g.fillStyle = "#efe6d8"; g.font = "bold 28px system-ui"; g.fillText(texte.slice(0, 16), 18, 42);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+  s.scale.set(28, 7, 1); return s;
+}
+async function suivrePiste() {
+  try {
+    const r = await fetch(`/piste/${CODE_PISTE}`); if (!r.ok) return;
+    const e = await r.json();
+    joueursGroupe.clear();
+    const equipes = Object.keys(e.equipes);
+    for (const j of e.joueurs) {
+      if (!j.position || j.position.x === undefined) continue;
+      const couleur = COULEURS[Math.max(equipes.indexOf(j.equipe), 0) % COULEURS.length];
+      const m = new THREE.Mesh(new THREE.SphereGeometry(2.2, 14, 10), new THREE.MeshBasicMaterial({ color: couleur }));
+      const y = hauteurSol(j.position.x, j.position.z) + 3;
+      m.position.set(j.position.x, y, j.position.z);
+      const s = etiquette(`${j.nom} (${j.equipe})`, couleur); s.position.set(j.position.x, y + 9, j.position.z);
+      joueursGroupe.add(m, s);
+    }
+    $("msg").textContent = `Partie ${e.code} : ${e.joueurs.filter((j) => j.position).length} joueur(s) localisé(s)` + (e.terminee ? " — terminée" : "");
+  } catch (_) {}
+}
+if (CODE_PISTE) { suivrePiste(); setInterval(suivrePiste, 3000); }
+
 await charger();
 if (selection) { const r = await api(`/jumeaux/${selection}`); if (r.ok) { const j = await r.json(); fiche(j); if (j.statut === "pret") afficher(j.id); } }
 </script>

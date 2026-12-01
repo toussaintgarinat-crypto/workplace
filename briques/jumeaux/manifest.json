@@ -1,7 +1,7 @@
 {
   "nom": "jumeaux",
   "famille": "generation",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Jumeaux numériques GÉOMÉTRIQUES. Construit le jumeau 3D d'une zone de ville (terrain, bâtiments extrudés à la hauteur LiDAR, végétation) à partir de données IGN ouvertes (LiDAR HD + BD TOPO, Licence Ouverte 2.0), le catalogue, le sert en GLB et l'affiche dans un viewer web. Construction en tâche de fond (quelques secondes). Jamais de modèle fictif : source indisponible → échec expliqué. Les jumeaux par vidéo (Gaussian Splatting) viendront dans une tranche ultérieure.",
   "role": "jumeaux",
   "couche": "backend",

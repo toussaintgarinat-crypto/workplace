@@ -1,0 +1,55 @@
+{
+  "nom": "game-studio",
+  "famille": "generation",
+  "version": "0.1.0",
+  "description": "Pont en lecture seule vers Game Studio (atelier indépendant de mondes de jeu multijoueurs). Permet à l'assistant de savoir s'il est lancé, de lister les mondes et de les valider. Ne modifie pas Game Studio ; le jeu de piste GPS (brique jumeaux) ne passe pas par lui.",
+  "role": "game-studio",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/game-studio",
+  "port": 6270,
+  "url_sante": "http://host.docker.internal:6270/sante",
+  "depends_on": [],
+  "offre": [
+    "game_studio_pont_lecture"
+  ],
+  "taches": [],
+  "capacites": [
+    {
+      "nom": "game_studio_statut",
+      "description": "Dit si Game Studio (atelier de création de mondes de jeu, projet indépendant sur le Mac, port 6240) est lancé et quelle version. Si injoignable, la réponse l'explique : il faut le lancer (« Lancer Game Studio.command »). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/studio/statut",
+      "params": {},
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    },
+    {
+      "nom": "game_studio_mondes_lister",
+      "description": "Liste les mondes (univers) créés dans Game Studio : identifiant, nom, dates. Sert « quels mondes de jeu ai-je ? ». Lecture seule ; ne crée ni ne modifie rien.",
+      "methode": "GET",
+      "chemin": "/studio/mondes",
+      "params": {},
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    },
+    {
+      "nom": "game_studio_monde_valider",
+      "description": "Vérifie qu'un monde Game Studio est valide (liste des erreurs de validation, vide si tout va bien). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/studio/mondes/{monde_id}/validation",
+      "params": {
+        "monde_id": {
+          "type": "string",
+          "description": "Identifiant du monde (voir game_studio_mondes_lister).",
+          "requis": true
+        }
+      },
+      "action": false,
+      "niveau": 0,
+      "socle": false
+    }
+  ]
+}

@@ -26,7 +26,7 @@ import stockage
 import ville
 
 logger = logging.getLogger("jumeaux")
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 MAX_EN_COURS = int(os.getenv("JUMEAUX_MAX_EN_COURS", "2"))
 
 app = FastAPI(title="Jumeaux — jumeaux numériques géométriques", version=VERSION)
@@ -274,6 +274,7 @@ def piste_creer(corps: PisteEntree, tenant: str = Depends(tenant_actuel)):
             p.centre_l93 = tuple(ville.zone_depuis(meta["centre_lat"], meta["centre_lon"], meta["rayon_m"])["centre_l93"])
     return {"code": p.code, "parcours": p.parcours["nom"], "etapes": len(p.parcours["etapes"]),
             "lien": f"{montrer.URL_PUBLIQUE}/jouer?code={p.code}",
+            "lien_suivi": (f"{montrer.URL_PUBLIQUE}/?id={corps.jumeau_id}&suivre={p.code}" if p.centre_l93 else None),
             "vie_privee": "Les positions restent en mémoire, ne sont montrées qu'aux joueurs de la partie "
                           "et sont effacées à la fin (ou après 6 h d'inactivité)."}
 
