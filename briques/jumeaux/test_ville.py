@@ -371,3 +371,67 @@ def test_requete_orthophoto_demande_la_bonne_couche_et_emprise():
         ville.fetch_orthophoto(c, ZONE)
     assert vu["LAYERS"] == "ORTHOIMAGERY.ORTHOPHOTOS" and vu["CRS"] == "EPSG:2154"
     assert vu["BBOX"] == f"{ZONE['x0']},{ZONE['y0']},{ZONE['x1']},{ZONE['y1']}" and vu["FORMAT"] == "image/jpeg"
+
+
+# ── S257 tranche 2 : toits en pente (MNS au mètre) ──────────────────────────
+def _toit_deux_pans(mns):
+    """Bâtiment 20×20, faîtage nord-sud au milieu : 106 m aux gouttières (x=30/49), 112 m au faîte (x≈40)."""
+    for c in range(30, 50):
+        mns[30:50, c] = 106.0 + 6.0 * (1 - abs(c + 0.5 - 40.0) / 10.0)
+
+
+def test_toit_deux_pans_suit_le_mns_et_pas_un_plat():
+    mns, mnt = rasters(_toit_deux_pans)
+    m, fiches = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    assert fiches[0]["toit"] == "pente"
+    p, nr = m["positions"], m["normales"]
+    toits = np.asarray(m["est_toit"])
+    y = p[toits][:, 1]
+    assert y.max() == pytest.approx(11.5, abs=0.8) and y.min() < 8.5          # faîte haut, gouttière basse
+    # les pans sont inclinés : normales à composante X non nulle, et toujours tournées vers le ciel
+    assert (nr[toits][:, 1] > 0).all() and np.abs(nr[toits][:, 0]).max() > 0.3
+    # le sommet du plus haut point est au-dessus de l'axe du faîte (X local ≈ 40 - N/2)
+    xs = p[toits][:, 0]
+    assert abs(xs[np.argmax(y)] - (40 - N / 2)) < 2.5
+
+
+def test_toit_en_pente_ne_laisse_pas_de_trou_ni_de_chevauchement():
+    mns, mnt = rasters(_toit_deux_pans)
+    m, _ = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    p, ix, toits = m["positions"], m["indices"].reshape(-1, 3), np.asarray(m["est_toit"])
+    aire_plan = 0.0
+    for a, b, c in ix:
+        if toits[a] and toits[b] and toits[c]:
+            aire_plan += 0.5 * abs((p[b][0] - p[a][0]) * (p[c][2] - p[a][2]) - (p[c][0] - p[a][0]) * (p[b][2] - p[a][2]))
+    assert aire_plan == pytest.approx(400.0, abs=1e-2)                          # projection = emprise exacte
+    assert np.isfinite(p).all() and ix.max() < len(p)
+
+
+def test_murs_suivent_la_ligne_de_toit_pignon():
+    mns, mnt = rasters(_toit_deux_pans)
+    m, _ = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    p, toits = m["positions"], np.asarray(m["est_toit"])
+    murs_y = p[~toits][:, 1]
+    assert murs_y.max() > 10.0 and (murs_y[murs_y > -0.2]).min() < 8.5          # le haut des murs varie (pignon)
+
+
+def test_mns_trouble_ou_plat_garde_le_toit_plat():
+    def bruit(mns): mns[30:50, 30:50] = np.nan                                   # aucune mesure sous le bâtiment
+    mns, mnt = rasters(bruit)
+    _, fiches = ville.maillage_batiments([bati([rect(30, 50, 30, 50)], hauteur=8.0)], mns, mnt, ZONE, 100.0)
+    assert fiches[0]["toit"] == "plat" and fiches[0]["source_hauteur"] == "bdtopo"
+    mns, mnt = rasters(lambda m: m.__setitem__((slice(30, 50), slice(30, 50)), 112.0))
+    _, fiches = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    assert fiches[0]["toit"] == "plat"                                           # relief < 0,8 m
+    mns, mnt = rasters(_toit_deux_pans)
+    mns[30:50, 30:50][::2, ::2] = np.nan                                        # 25 % de trous : encore accepté
+    mns[30:50, 30:50][1::2, ::2] = np.nan                                       # 50 % de trous : refusé
+    _, fiches = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    assert fiches[0]["toit"] == "plat"
+
+
+def test_budget_de_triangles_borne_par_batiment():
+    mns, mnt = rasters(_toit_deux_pans)
+    m, _ = ville.maillage_batiments([bati([rect(30, 50, 30, 50)])], mns, mnt, ZONE, 100.0)
+    nb_toit = int(np.asarray(m["est_toit"]).sum()) // 3
+    assert 0 < nb_toit <= ville.TRIANGLES_TOIT_MAX

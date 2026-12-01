@@ -1,6 +1,6 @@
 # S257 — « Montre-moi une ville » : promenade, toits en pente, jeu de piste
 
-Statut : **spécifié, rien de codé** (2026-11-30). À reprendre plus tard sur demande de l'utilisateur. Part de S251c/d (photo aérienne + vues de rue Panoramax, déjà codées et prouvées en local, branche `s251a-donnees-ouvertes`). Contexte et recherches : `S256-jumeau-interactif-jeu-de-piste.md`.
+Statut (2026-12-01) : **tranche 1 FAITE + prouvée LIVE HP** (capacité `jumeau_montrer`, brique 0.3.0 : vraie conversation Cœur de prod → approbation Telegram → jumeau + lien vue rue) ; **tranche 2 FAITE** (toits en pente, brique 0.4.0) ; tranche 3 (jeu de piste) à faire. Rappel piège : un appel `/assistant/chat` sans `utilisateur` n'atteint aucun approbateur Telegram (perdu en silence). Part de S251c/d (photo aérienne + vues de rue Panoramax, déjà codées et prouvées en local, branche `s251a-donnees-ouvertes`). Contexte et recherches : `S256-jumeau-interactif-jeu-de-piste.md`.
 
 ## Les trois tranches
 
@@ -10,7 +10,9 @@ Statut : **spécifié, rien de codé** (2026-11-30). À reprendre plus tard sur 
 - À faire : capacité (ou procédure du Cœur) qui enchaîne, annonce durée et limites (≈ 500 m, vues de rue seulement là où elles existent), donne le lien `?id=…&mode=rue`, et ouvre sur la vue la plus proche du lieu demandé. Zone sans couverture : le dire.
 - **Preuve exigée** : une vraie conversation avec le Cœur et un modèle branché (jamais prouvée jusqu'ici), pas seulement le contrat du manifeste.
 
-### 2. Toits en pente
+### 2. Toits en pente — FAIT (0.4.0)
+Réalisé : chaque emprise est triangulée (earcut) puis subdivisée (≤ 3 m, k ≤ 3, budget 600 triangles/bâtiment et 120 000 pour la scène) ; hauteur des sommets = MNS interpolé au mètre, prolongé depuis l'intérieur de l'emprise (érosion 1 px) pour ne pas mélanger sol voisin ; murs subdivisés pour suivre la ligne de toit (pignons). Repli toit plat si hauteur non-LiDAR, > 30 % de trous MNS, ou relief < 0,8 m. Mesuré sur le Capitole : 543/646 toits en pente (84 %), construction ≈ 10-14 s, GLB ≈ 25 Mo (88 Mo / 75 s sans budget). Les jumeaux déjà construits restent plats (non reconstruits ; `jumeau_montrer` reprend l'existant).
+Spec d'origine :
 - Remplacer le toit plat par un maillage tiré du MNS (grille 1 m) dans l'emprise du bâtiment, texturé par la photo aérienne. Données déjà récupérées.
 - Mesure : comparer à la photo (formes de toits) ; garder le repli toit plat si le MNS est trouble.
 

@@ -1,7 +1,7 @@
 {
   "nom": "jumeaux",
   "famille": "generation",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Jumeaux numériques GÉOMÉTRIQUES. Construit le jumeau 3D d'une zone de ville (terrain, bâtiments extrudés à la hauteur LiDAR, végétation) à partir de données IGN ouvertes (LiDAR HD + BD TOPO, Licence Ouverte 2.0), le catalogue, le sert en GLB et l'affiche dans un viewer web. Construction en tâche de fond (quelques secondes). Jamais de modèle fictif : source indisponible → échec expliqué. Les jumeaux par vidéo (Gaussian Splatting) viendront dans une tranche ultérieure.",
   "role": "jumeaux",
   "couche": "backend",
@@ -54,7 +54,7 @@
     },
     {
       "nom": "jumeau_ville_creer",
-      "description": "CRÉE le jumeau numérique 3D d'une zone de ville (terrain + bâtiments + végétation) à partir des données ouvertes de l'IGN. À n'appeler qu'APRÈS avoir vérifié que c'est possible avec donnees_ouvertes_verifier (verdict « oui »), et après accord de l'utilisateur. Donne soit un lieu en France (« place du Capitole, Toulouse »), soit latitude + longitude ; rayon_m entre 50 et 500 (défaut 250 = zone de 500 m de côté). Renvoie tout de suite un id : la construction prend quelques secondes en tâche de fond → relire l'état avec jumeau_lire jusqu'à « pret ». Jumeau GÉOMÉTRIQUE (toits plats, pas de textures de façade). Écrit un fichier : action.",
+      "description": "CRÉE le jumeau numérique 3D d'une zone de ville (terrain + bâtiments + végétation) à partir des données ouvertes de l'IGN. À n'appeler qu'APRÈS avoir vérifié que c'est possible avec donnees_ouvertes_verifier (verdict « oui »), et après accord de l'utilisateur. Donne soit un lieu en France (« place du Capitole, Toulouse »), soit latitude + longitude ; rayon_m entre 50 et 500 (défaut 250 = zone de 500 m de côté). Renvoie tout de suite un id : la construction prend quelques secondes en tâche de fond → relire l'état avec jumeau_lire jusqu'à « pret ». Jumeau GÉOMÉTRIQUE (toits en pente relevés du MNS, pas de textures de façade). Écrit un fichier : action.",
       "methode": "POST",
       "chemin": "/jumeaux/ville",
       "params": {

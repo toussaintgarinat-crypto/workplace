@@ -8,7 +8,7 @@ percentile du MNS dans l'emprise — repli sur la hauteur BD TOPO) ; végétatio
 là où le MNS dépasse le sol de plus de 2,5 m hors bâtiment. Sortie : un GLB (Y vers le haut,
 X est, -Z nord), en mètres, origine au centre de la zone.
 
-Honnêteté : c'est une reconstruction GÉOMÉTRIQUE — toits plats, pas de façades texturées,
+Honnêteté : c'est une reconstruction GÉOMÉTRIQUE — toits relevés du MNS (repli plat), pas de façades texturées,
 pas d'intérieurs, classification « végétation » déduite de la hauteur (pas du LiDAR classé).
 Aucune réponse inventée : source indisponible → ErreurSource, jamais un modèle fictif."""
 from __future__ import annotations
@@ -42,12 +42,18 @@ CELLULE_VEGETATION_M = 3
 SEUIL_VEGETATION_M = 2.5
 HAUTEUR_MIN_M = 1.5
 MAX_BATIMENTS = 6000
+PAS_TOIT_M = 3.0               # S257 : maille cible des toits en pente (le MNS est au mètre)
+K_TOIT_MAX = 3                 # au plus 2^3 = 8 subdivisions par arête
+TRIANGLES_TOIT_MAX = 600       # par bâtiment : au-delà on réduit la finesse
+TRIANGLES_TOITS_TOTAL = 120_000  # budget de toute la scène (taille du GLB, fluidité du viewer)
+RELIEF_TOIT_MIN_M = 0.8        # sous ce relief (p95-p5) le toit est traité plat
+NAN_TOIT_MAX = 0.3             # plus de 30 % de trous MNS sous l'emprise → repli plat
 TIMEOUT_S = 90.0
 
 LICENCE = "Licence Ouverte 2.0 (Etalab)"
 ATTRIBUTION = "© IGN — LiDAR HD (MNS, MNT), BD TOPO et Orthophotographies, Licence Ouverte 2.0"
 LIMITES = [
-    "Jumeau GÉOMÉTRIQUE : toits plats, pas de façades texturées ni d'intérieurs.",
+    "Jumeau GÉOMÉTRIQUE : toits en pente relevés du MNS au mètre (formes simplifiées, ni lucarnes ni cheminées fines ; toit plat quand le MNS est trouble), pas de façades texturées ni d'intérieurs.",
     "Végétation déduite de la hauteur du MNS hors bâtiments (pas de classification LiDAR).",
     "Données LiDAR de 2022-2023 : le bâti a pu changer depuis.",
 ]
@@ -260,6 +266,108 @@ def _couleur_murs(roi: np.ndarray) -> tuple[int, int, int]:
     return tuple(int(v) for v in c.clip(0, 255))
 
 
+def _eroder(m: np.ndarray) -> np.ndarray:
+    """Masque érodé d'un pixel : les pixels de bord mêlent toit, mur et sol voisin."""
+    p = np.pad(m, 1)
+    return p[1:-1, 1:-1] & p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:]
+
+
+def _prolonger(fen: np.ndarray, valide: np.ndarray) -> np.ndarray:
+    """Remplace les pixels hors `valide` (bord du bâtiment, sol voisin) par la moyenne des voisins
+    valides, de proche en proche : la ligne de toit se prolonge jusqu'à l'emprise, sans mélange avec le sol."""
+    sortie = np.where(valide, fen, 0.0)
+    ok = valide.copy()
+    for _ in range(3):                          # le bord ne déborde que d'1 à 2 pixels
+        if ok.all():
+            break
+        p_v, p_o = np.pad(sortie, 1), np.pad(ok, 1)
+        somme = sum(np.where(p_o[a, b], p_v[a, b], 0.0) for a, b in (
+            (slice(0, -2), slice(1, -1)), (slice(2, None), slice(1, -1)),
+            (slice(1, -1), slice(0, -2)), (slice(1, -1), slice(2, None))))
+        nombre = sum(p_o[a, b].astype(int) for a, b in (
+            (slice(0, -2), slice(1, -1)), (slice(2, None), slice(1, -1)),
+            (slice(1, -1), slice(0, -2)), (slice(1, -1), slice(2, None))))
+        nouveau = ~ok & (nombre > 0)
+        if not nouveau.any():
+            break
+        sortie[nouveau] = somme[nouveau] / nombre[nouveau]
+        ok |= nouveau
+    return sortie
+
+
+def _echantillonneur_toit(mns: np.ndarray, r0: int, r1: int, c0: int, c1: int, zone: dict,
+                          bas: float, haut: float, defaut: float, valide: Optional[np.ndarray] = None):
+    """h(X, Z) → altitude du toit (m, absolue) par interpolation bilinéaire du MNS, bornée à
+    [bas, haut] (le MNS déborde sur le sol voisin et les cheminées). Trous MNS → `defaut`."""
+    fen = mns[r0:r1, c0:c1].astype(np.float64)
+    if valide is not None:
+        valide = valide & ~np.isnan(fen)
+        fen = _prolonger(fen, valide) if valide.any() else fen
+    fen = np.where(np.isnan(fen), defaut, fen)
+    nl, nc = fen.shape
+    cx, cy = zone["centre_l93"]
+
+    def h(X, Z):
+        col = (X + cx - zone["x0"]) / RESOLUTION_M - 0.5 - c0      # centre de pixel = +0.5
+        lig = (zone["y1"] - cy + Z) / RESOLUTION_M - 0.5 - r0
+        col = np.clip(col, 0, nc - 1); lig = np.clip(lig, 0, nl - 1)
+        i0 = np.minimum(np.floor(lig).astype(int), max(nl - 2, 0)); j0 = np.minimum(np.floor(col).astype(int), max(nc - 2, 0))
+        i1 = np.minimum(i0 + 1, nl - 1); j1 = np.minimum(j0 + 1, nc - 1)
+        fi, fj = lig - i0, col - j0
+        v = (fen[i0, j0] * (1 - fi) * (1 - fj) + fen[i0, j1] * (1 - fi) * fj
+             + fen[i1, j0] * fi * (1 - fj) + fen[i1, j1] * fi * fj)
+        return np.clip(v, bas, haut)
+    return h
+
+
+def _niveau_subdivision(sommets: np.ndarray, tris: np.ndarray, budget: int = TRIANGLES_TOIT_MAX) -> int:
+    """k tel que les arêtes (2^k segments) approchent PAS_TOIT_M, borné par le budget de triangles."""
+    t = sommets[tris.reshape(-1, 3)]
+    longueur = max(float(np.linalg.norm(t[:, i] - t[:, (i + 1) % 3], axis=1).max()) for i in range(3))
+    k = min(max(int(np.ceil(np.log2(max(longueur / PAS_TOIT_M, 1.0)))), 0), K_TOIT_MAX)
+    while k > 0 and len(tris) // 3 * 4 ** k > budget:
+        k -= 1
+    return k
+
+
+def _petits_triangles(N: int) -> tuple[np.ndarray, np.ndarray]:
+    """Grille barycentrique d'un triangle coupé en N×N : (points (i, j), triangles en indices)."""
+    ij = [(i, j) for i in range(N + 1) for j in range(N + 1 - i)]
+    rang = {q: n for n, q in enumerate(ij)}
+    tri = []
+    for i in range(N):
+        for j in range(N - i):
+            tri.append((rang[(i, j)], rang[(i + 1, j)], rang[(i, j + 1)]))
+            if i + j < N - 1:
+                tri.append((rang[(i + 1, j)], rang[(i + 1, j + 1)], rang[(i, j + 1)]))
+    return np.array(ij, dtype=np.float64), np.array(tri, dtype=np.int64)
+
+
+def _toit_en_pente(sommets: list, tris: np.ndarray, k: int, h, alt_ref: float, couleur: tuple):
+    """Maillage du toit : chaque triangle de l'emprise est coupé en 4^k, les sommets prennent la
+    hauteur du MNS. Ombrage à plat (une normale par triangle), normale toujours vers le ciel.
+    Tout est vectorisé (numpy) : ~10 ms par bâtiment. → (positions, normales, couleurs)."""
+    P = np.asarray(sommets, dtype=np.float64)
+    N = 2 ** k
+    ij, pt = _petits_triangles(N)
+    T = np.asarray(tris).reshape(-1, 3)
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    coords = (A[:, None, :] + (B - A)[:, None, :] * ij[None, :, 0:1] / N
+              + (C - A)[:, None, :] * ij[None, :, 1:2] / N)                   # (nt, M, 2) en (X, Z)
+    y = h(coords[..., 0].ravel(), coords[..., 1].ravel()).reshape(coords.shape[:2]) - alt_ref
+    V = np.concatenate([coords[..., :1], y[..., None], coords[..., 1:]], axis=-1)      # (nt, M, 3) (X, Y, Z)
+    # earcut sort en (X, Z=-nord) : on permute 2 sommets par triangle (comme le toit plat)
+    v0, v1, v2 = V[:, pt[:, 0]], V[:, pt[:, 2]], V[:, pt[:, 1]]
+    n = np.cross(v1 - v0, v2 - v0)
+    retourne = n[..., 1] < 0
+    v1, v2 = np.where(retourne[..., None], v2, v1), np.where(retourne[..., None], v1, v2)
+    n = np.where(retourne[..., None], -n, n)
+    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+    pos = np.stack([v0, v1, v2], axis=2).reshape(-1, 3)                      # 3 sommets par triangle
+    nor = np.repeat(n.reshape(-1, 3), 3, axis=0)
+    return pos.tolist(), nor.tolist(), [tuple(int(x * 0.85) for x in couleur)] * len(pos)
+
+
 def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, zone: dict,
                        alt_ref: float, photo: Optional[np.ndarray] = None) -> tuple[dict, list[dict]]:
     """(maillage, fiches). Fiche : cleabs, nature, usage, hauteur_m, sol_m, toit_m, source_hauteur."""
@@ -267,11 +375,13 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
     n, cx, cy = zone["n"], zone["centre_l93"][0], zone["centre_l93"][1]
     pos, nor, col, idx, fiches, est_toit = [], [], [], [], [], []
     base = 0
+    tris_toits, nb_traites = 0, 0
 
     def vers_local(p):  # Lambert-93 → (X est, Z sud) locaux
         return (p[0] - cx, -(p[1] - cy))
 
     for b in batiments:
+        nb_traites += 1
         for poly in b["polygones"]:
             if not poly or len(poly[0]) < 4:
                 continue
@@ -290,6 +400,7 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
             r1 = min(int(np.ceil(max(p[1] for p in ext_px))) + 1, n)
             sol_m = toit_m = None
             couleur_photo = None
+            relief = None            # (bas, haut, part de trous) du MNS sous l'emprise
             if c1 > c0 and r1 > r0:
                 anneaux = [[(x - c0, y - r0) for x, y in ext_px]] + [
                     [(px(p)[0] - c0, px(p)[1] - r0) for p in t] for t in trous]
@@ -297,9 +408,15 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                 vm, vt = mns[r0:r1, c0:c1][m], mnt[r0:r1, c0:c1][m]
                 if photo is not None and m.any():
                     couleur_photo = _couleur_murs(photo[r0:r1, c0:c1][m])
+                part_trous = float(np.isnan(vm).mean()) if len(vm) else 1.0
                 vm, vt = vm[~np.isnan(vm)], vt[~np.isnan(vt)]
                 if len(vm) and len(vt):
                     sol_m, toit_m = float(vt.min()), float(np.percentile(vm, 90))
+                    coeur = mns[r0:r1, c0:c1][_eroder(m)]            # intérieur du toit seulement
+                    coeur = coeur[~np.isnan(coeur)]
+                    if len(coeur) >= 9:
+                        relief = (float(np.percentile(coeur, 5)), float(np.percentile(coeur, 99)) + 0.5, part_trous,
+                                  float(np.percentile(coeur, 95) - np.percentile(coeur, 5)))
             source = "lidar"
             if sol_m is None or toit_m - sol_m < HAUTEUR_MIN_M:
                 h_decl = b.get("hauteur")
@@ -312,7 +429,23 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
             y_sol, y_toit = sol_m - alt_ref - 0.3, toit_m - alt_ref
             couleur = couleur_photo or _couleur_batiment(toit_m - sol_m)
             anneaux_l = [[vers_local(p) for p in ext]] + [[vers_local(p) for p in t] for t in trous]
-            # murs
+            # toit : triangulation de l'emprise ; en pente si le MNS le justifie, sinon plat (repli)
+            sommets = [p for a in anneaux_l for p in a]
+            fins = np.cumsum([len(a) for a in anneaux_l]).astype(np.uint32)
+            tris = earcut.triangulate_float64(np.array(sommets, dtype=np.float64).reshape(-1, 2), fins)
+            h_toit, k = None, 0
+            if (len(tris) and source == "lidar" and relief is not None and relief[2] <= NAN_TOIT_MAX
+                    and relief[3] >= RELIEF_TOIT_MIN_M):
+                bas = max(relief[0], sol_m + HAUTEUR_MIN_M)
+                h_toit = _echantillonneur_toit(mns, r0, r1, c0, c1, zone, bas, max(relief[1], bas + 0.1), toit_m,
+                                                valide=_eroder(m))
+                reste = max(TRIANGLES_TOITS_TOTAL - tris_toits, 0)
+                part = reste // max(len(batiments) - nb_traites, 1) * 2      # budget global réparti
+                k = _niveau_subdivision(np.array(sommets, dtype=np.float64), np.asarray(tris),
+                                        min(TRIANGLES_TOIT_MAX, max(part, len(tris) // 3)))
+                tris_toits += len(tris) // 3 * 4 ** k
+            # murs (le haut suit la ligne de toit quand elle est en pente : pignons)
+            seg = 2 ** k
             for anneau in anneaux_l:
                 for (x1, z1), (x2, z2) in zip(anneau, anneau[1:] + anneau[:1]):
                     dx, dz = x2 - x1, z2 - z1
@@ -322,17 +455,27 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                     # Anneau ext. CCW en (est, nord) ; en local (X=est, Z=-nord) la normale extérieure
                     # d'une arête (dX, dZ) est (-dZ, dX). Même formule pour les trous (orientés CW).
                     nx, nz = -dz / long, dx / long
-                    pos += [(x1, y_sol, z1), (x2, y_sol, z2), (x2, y_toit, z2), (x1, y_toit, z1)]
-                    nor += [(nx, 0, nz)] * 4
-                    col += [couleur] * 4
-                    est_toit += [False] * 4
-                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
-                    base += 4
-            # toit
-            sommets = [p for a in anneaux_l for p in a]
-            fins = np.cumsum([len(a) for a in anneaux_l]).astype(np.uint32)
-            tris = earcut.triangulate_float64(np.array(sommets, dtype=np.float64).reshape(-1, 2), fins)
-            if len(tris):
+                    if h_toit is None:
+                        hauts = [y_toit, y_toit]
+                        xs, zs = [x1, x2], [z1, z2]
+                    else:
+                        t = np.arange(seg + 1) / seg
+                        xs, zs = list(x1 + dx * t), list(z1 + dz * t)
+                        hauts = list(h_toit(np.array(xs), np.array(zs)) - alt_ref)
+                    for (xa, za, ha), (xb, zb, hb) in zip(zip(xs, zs, hauts), zip(xs[1:], zs[1:], hauts[1:])):
+                        pos += [(xa, y_sol, za), (xb, y_sol, zb), (xb, hb, zb), (xa, ha, za)]
+                        nor += [(nx, 0, nz)] * 4
+                        col += [couleur] * 4
+                        est_toit += [False] * 4
+                        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                        base += 4
+            if len(tris) and h_toit is not None:
+                p_t, n_t, c_t = _toit_en_pente(sommets, np.asarray(tris), k, h_toit, alt_ref, couleur)
+                pos += p_t; nor += n_t; col += c_t
+                est_toit += [True] * len(p_t)
+                idx += list(range(base, base + len(p_t)))
+                base += len(p_t)
+            elif len(tris):
                 pos += [(x, y_toit, z) for x, z in sommets]
                 nor += [(0, 1, 0)] * len(sommets)
                 col += [tuple(int(c * 0.85) for c in couleur)] * len(sommets)
@@ -343,7 +486,8 @@ def maillage_batiments(batiments: list[dict], mns: np.ndarray, mnt: np.ndarray, 
                 base += len(sommets)
             fiches.append({"cleabs": b.get("cleabs"), "nature": b.get("nature"), "usage": b.get("usage"),
                            "hauteur_m": round(toit_m - sol_m, 1), "sol_m": round(sol_m, 1),
-                           "toit_m": round(toit_m, 1), "source_hauteur": source})
+                           "toit_m": round(toit_m, 1), "source_hauteur": source,
+                           "toit": "pente" if h_toit is not None else "plat"})
     maillage = {"nom": "batiments",
                 "positions": np.array(pos, dtype=np.float32).reshape(-1, 3),
                 "normales": np.array(nor, dtype=np.float32).reshape(-1, 3),
@@ -442,12 +586,13 @@ def construire(zone: dict, *, mns: np.ndarray, mnt: np.ndarray, batiments: list[
         "cellules_vegetation": cellules, "licence": LICENCE, "attribution": ATTRIBUTION, "limites": LIMITES,
         "sources": ["IGN LiDAR HD MNS", "IGN LiDAR HD MNT", "IGN BD TOPO bâtiments"],
     }
+    meta["toits_en_pente"] = sum(1 for f in fiches if f.get("toit") == "pente")
     meta["photo_aerienne"] = texture is not None
     if texture is not None:
         meta["sources"].append("IGN Orthophotographies (20 cm)")
         meta["limites"] = [l for l in meta["limites"] if "textur" not in l.lower()] + [
             "Photo aérienne plaquée vue de dessus : les toits et le sol sont réels, mais les façades "
-            "n'ont pas de texture (couleur de mur INFÉRÉE de la couleur du toit) et les toits restent plats.",
+            "n'ont pas de texture (couleur de mur INFÉRÉE de la couleur du toit) et les toits suivent le MNS au mètre (approximation).",
             "La photo date de la dernière campagne IGN : elle peut montrer des ombres, des véhicules "
             "et des chantiers d'un autre moment que le LiDAR."]
     octets = glb.ecrire_glb(maillages, texture_jpeg=texture, extras={

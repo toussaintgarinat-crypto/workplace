@@ -23,7 +23,7 @@ DISTANCE_RUE_MAX_M = 60.0     # au-delà, la vue de rue ne montre plus « ce lie
 LIMITES = [
     "Zone d'environ 500 m de côté autour du lieu (rayon 250 m par défaut), pas la ville entière.",
     "Vues de rue 360° uniquement là où des contributeurs Panoramax ont roulé ; ailleurs, vue 3D seule.",
-    "Modèle géométrique : volumes des bâtiments + photo aérienne ; les toits sont plats, les façades sans texture.",
+    "Modèle géométrique : volumes des bâtiments + photo aérienne ; les toits suivent le relief du MNS (au mètre, formes simplifiées), les façades sont sans texture.",
 ]
 
 

@@ -25,7 +25,7 @@ import stockage
 import ville
 
 logger = logging.getLogger("jumeaux")
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 MAX_EN_COURS = int(os.getenv("JUMEAUX_MAX_EN_COURS", "2"))
 
 app = FastAPI(title="Jumeaux — jumeaux numériques géométriques", version=VERSION)
