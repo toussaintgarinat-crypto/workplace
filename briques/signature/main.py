@@ -65,7 +65,9 @@ class Signataire(BaseModel):
 class PreparationEntree(BaseModel):
     titre: str
     signataires: list[Signataire]
-    pdf_base64: str
+    pdf_base64: str = ""          # soit un PDF en base64 (appels programmatiques)…
+    contenu_markdown: str = ""    # …soit le texte du document (l'assistant) : rendu en PDF par la brique export
+    theme: str = "rapport"
     reference_dossier: str = ""
 
 
@@ -116,6 +118,30 @@ def _pdf_depuis_base64(brut: str) -> tuple[bytes, int]:
         raise HTTPException(422, "PDF illisible ou corrompu.")
 
 
+def _pdf_depuis_markdown(titre: str, markdown: str, theme: str) -> bytes:
+    """Rend le texte en PDF via la brique `export` (WeasyPrint, déterministe, sans IA)."""
+    base = os.getenv("EXPORT_URL", "http://host.docker.internal:6150").rstrip("/")
+    entetes = {"X-API-Key": os.getenv("EXPORT_KEY", "")} if os.getenv("EXPORT_KEY") else {}
+    try:
+        r = httpx.post(f"{base}/pdf", headers=entetes, timeout=60,
+                       json={"titre": titre, "markdown": markdown, "theme": theme})
+        r.raise_for_status()
+        f = httpx.get(f"{base}{r.json()['url']}", headers=entetes, timeout=60)
+        f.raise_for_status()
+        return f.content
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Rendu du PDF impossible (brique export) : {masque.masquer(str(e))}")
+
+
+def _pdf_de_la_demande(e: "PreparationEntree") -> tuple[bytes, int]:
+    if bool(e.pdf_base64.strip()) == bool(e.contenu_markdown.strip()):
+        raise HTTPException(422, "Fournir exactement un des deux : pdf_base64 ou contenu_markdown.")
+    if e.contenu_markdown.strip():
+        pdf = _pdf_depuis_markdown(e.titre.strip(), e.contenu_markdown, e.theme)
+        return _pdf_depuis_base64(base64.b64encode(pdf).decode())
+    return _pdf_depuis_base64(e.pdf_base64)
+
+
 @app.get("/sante")
 def sante():
     return {"ok": True, "mode": fournisseurs.mode(), "fournisseur": fournisseurs.fournisseur().nom}
@@ -138,9 +164,12 @@ def preparer(e: PreparationEntree, tenant: str = Depends(tenant_actuel)):
         erreurs.append("titre requis")
     if erreurs:
         raise HTTPException(422, {"erreurs": erreurs})
-    pdf, nb_pages = _pdf_depuis_base64(e.pdf_base64)
+    pdf, nb_pages = _pdf_de_la_demande(e)
     emp = domaine.empreinte(pdf)
-    cle = domaine.cle_idempotence(tenant, e.titre, emp, sig)
+    # Un rendu PDF n'est pas octet-identique d'un appel à l'autre (dates) : pour un texte, l'idempotence
+    # porte sur le TEXTE, sinon deux « préparer » du même contrat feraient deux demandes.
+    base_idem = domaine.empreinte(e.contenu_markdown.encode()) if e.contenu_markdown.strip() else emp
+    cle = domaine.cle_idempotence(tenant, e.titre, base_idem, sig)
     s, cree = stockage.creer(tenant, cle, e.titre.strip(), sig, e.reference_dossier, nb_pages, emp)
     if s["statut"] == "draft":
         cle_arch = archive.deposer(s["id"], "document", pdf)

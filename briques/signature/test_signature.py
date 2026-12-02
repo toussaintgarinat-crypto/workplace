@@ -322,3 +322,59 @@ def test_signe_archive_via_webhook_avec_prestataire_reel(monkeypatch):
 def test_memoire_injoignable_ne_bloque_pas_l_envoi():
     s = _prep("Mémoire KO")           # MEMOIRE_URL pointe vers un port fermé (conftest)
     assert client.post(f"/signatures/{s['id']}/envoyer", json={"confirme": True}).status_code == 200
+
+
+# ── contenu_markdown (rendu via la brique export) ────────────────
+def _faux_export(monkeypatch, pdf=None, panne=False):
+    appels = []
+    contenu = pdf or _pdf(2, marque=7)
+
+    def post(url, **kw):
+        appels.append(("POST", url, kw.get("json")))
+        if panne:
+            raise httpx.ConnectError("export injoignable")
+        return httpx.Response(200, json={"url": "/fichiers/x.pdf", "fichier": "x.pdf"},
+                              request=httpx.Request("POST", url))
+
+    def get(url, **kw):
+        appels.append(("GET", url, None))
+        return httpx.Response(200, content=contenu, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(main.httpx, "post", post)
+    monkeypatch.setattr(main.httpx, "get", get)
+    return appels
+
+
+def _prep_md(**kw):
+    corps = {"titre": "Contrat MD", "signataires": SIG, "contenu_markdown": "# Contrat\n\nTexte."}
+    corps.update(kw)
+    return client.post("/signatures/preparer", json=corps)
+
+
+def test_preparer_depuis_markdown_rend_le_pdf_via_export(monkeypatch):
+    appels = _faux_export(monkeypatch)
+    r = _prep_md()
+    assert r.status_code == 200 and r.json()["statut"] == "pending_approval" and r.json()["nb_pages"] == 2
+    assert appels[0][0] == "POST" and appels[0][1].endswith("/pdf")
+    assert appels[0][2]["markdown"].startswith("# Contrat")
+    assert client.get(r.json()["apercu_pdf"]).content.startswith(b"%PDF")
+
+
+def test_markdown_est_idempotent_sur_le_texte_pas_sur_le_pdf(monkeypatch):
+    _faux_export(monkeypatch, pdf=_pdf(1, marque=1))
+    a = _prep_md().json()
+    _faux_export(monkeypatch, pdf=_pdf(1, marque=2))      # rendu différent octet à octet
+    b = _prep_md().json()
+    assert a["id"] == b["id"] and b["deja_prepare"] is True
+
+
+def test_exactement_une_source_de_document(monkeypatch):
+    _faux_export(monkeypatch)
+    assert _prep_md(contenu_markdown="").status_code == 422
+    assert _prep_md(pdf_base64=_b64(_pdf())).status_code == 422
+
+
+def test_export_injoignable_donne_502_propre(monkeypatch):
+    _faux_export(monkeypatch, panne=True)
+    r = _prep_md()
+    assert r.status_code == 502 and "export" in r.text

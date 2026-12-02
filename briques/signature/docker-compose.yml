@@ -63,6 +63,8 @@ services:
     env_file:
       - path: ../../.env
         required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # joindre export (6150) et mémoire (5600) sous Linux
     ports:
       - "6290:6290"
     environment:

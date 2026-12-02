@@ -22,13 +22,14 @@
   "capacites": [
     {
       "nom": "signature_preparer",
-      "description": "Prépare une DEMANDE DE SIGNATURE ÉLECTRONIQUE d'un PDF : valide les signataires (nom + e-mail), contrôle le PDF et le met en attente d'approbation. N'ENVOIE RIEN. À utiliser avant tout envoi ; présenter ensuite à l'utilisateur le titre, les signataires et le niveau de signature (simple, pas qualifiée).",
+      "description": "Prépare une DEMANDE DE SIGNATURE ÉLECTRONIQUE d'un document (texte Markdown rendu en PDF, ou PDF fourni) : valide les signataires (nom + e-mail), contrôle le PDF et le met en attente d'approbation. N'ENVOIE RIEN. À utiliser avant tout envoi ; présenter ensuite à l'utilisateur le titre, les signataires et le niveau de signature (simple, pas qualifiée).",
       "methode": "POST",
       "chemin": "/signatures/preparer",
       "params": {
         "titre": {"type": "string", "description": "Titre du document à signer.", "requis": true},
         "signataires": {"type": "array", "description": "Liste d'objets {nom, email} : un par signataire (e-mails distincts).", "requis": true},
-        "pdf_base64": {"type": "string", "description": "Contenu du PDF encodé en base64.", "requis": true},
+        "contenu_markdown": {"type": "string", "description": "TEXTE du document à faire signer, en Markdown (titres #, paragraphes, listes) : la brique en fait le PDF. À utiliser quand l'utilisateur dicte ou fait rédiger le document. Exactement un de contenu_markdown ou pdf_base64."},
+        "pdf_base64": {"type": "string", "description": "PDF déjà existant, encodé en base64 (appels programmatiques seulement). Exactement un de contenu_markdown ou pdf_base64."},
         "reference_dossier": {"type": "string", "description": "Référence du dossier (optionnel)."}
       },
       "action": false,
