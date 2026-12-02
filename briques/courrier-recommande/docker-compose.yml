@@ -1,0 +1,30 @@
+services:
+  courrier-recommande:
+    build: .
+    container_name: workplace_courrier_recommande
+    image: workplace/courrier-recommande:0.1.0   # tag épinglé
+    env_file:
+      - path: ../../.env
+        required: false
+    ports:
+      - "6280:6280"
+    environment:
+      - PORT=6280
+      - COURRIER_DB=/data/courrier.db
+      - COURRIER_ARCHIVE_DIR=/data/archive
+      # COURRIER_MODE / COURRIER_API_KEYS / LAPOSTE_API_KEY / COURRIER_WEBHOOK_SECRET /
+      # COURRIER_PLAFOND_CENTS / MEMOIRE_URL / CORS_ORIGINS : volontairement ABSENTS d'`environment`
+      # (ils viennent du .env racine via env_file — piège « env shadow », cf. paiements).
+      # Défaut du code : COURRIER_MODE=dry_run (rien n'est envoyé pour de vrai).
+    volumes:
+      - courrier_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6280/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  courrier_data:

@@ -81,6 +81,7 @@ BRIQUES=(
   "studio|$RACINE/briques/studio|http://localhost:6060/sante"
   "restaurant|$RACINE/briques/restaurant|http://localhost:6010/sante"
   "paiements|$RACINE/briques/paiements|http://localhost:6020/sante"
+"courrier-recommande|$RACINE/briques/courrier-recommande|http://localhost:6280/sante"
   "mail|$RACINE/briques/mail|http://localhost:6030/sante"
   "recherche|$RACINE/briques/recherche|http://localhost:6040/sante"
   "telephonie|$RACINE/briques/telephonie|http://localhost:6050/sante"
