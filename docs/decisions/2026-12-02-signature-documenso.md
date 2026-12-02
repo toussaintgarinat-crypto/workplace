@@ -49,6 +49,14 @@ qualifié. La brique l'indique dans chaque réponse (`niveau_eidas`, `avertissem
    briques), peu pratique pour un LLM seul. Un chargement par id d'une autre brique (export, courrier) est une suite.
 8. Archive des PDF : volume local (sha256 vérifié) ; stockage objet chiffré = décision ouverte (comme `courrier-recommande`).
 
-## Preuve live différée (régime Docker différé)
+## Preuve live obtenue (2026-12-02, HP)
+VM 103 passée en CPU `host` (Documenso exige AVX). Parcours réel : préparer → envoyer (SMTP Gmail) → e-mail reçu →
+signature → webhook `DOCUMENT_COMPLETED` (200) → statut `signed` → PDF signé archivé (sceau `/Sig`, 3 pages dont
+le certificat d'achèvement), le téléchargement binaire fonctionne. Les limites 1 et 3 ci-dessus sont donc levées ;
+la 2 aussi (le certificat est dans le PDF). Piège trouvé : garde anti-SSRF des webhooks de Documenso →
+`NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS=signature`. Non prouvé : envoi passant par l'approbation Telegram du Cœur
+(test fait en appelant le wrapper avec `confirme=true`), signataire externe (URL publique HTTPS).
+
+## Preuve live différée (ancien régime, conservé pour mémoire)
 Sur le HP : créer `briques/signature/.env`, générer le `.p12`, `docker compose up -d`, créer le compte admin et le
 jeton d'API, créer le webhook, passer `SIGNATURE_MODE=reel`, puis un envoi réel de test à une adresse du propriétaire.
