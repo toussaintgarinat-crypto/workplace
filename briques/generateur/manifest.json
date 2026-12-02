@@ -1,6 +1,7 @@
 {
   "nom": "generateur",
   "famille": "generation",
+  "carte": "coder",
   "version": "0.2.0",
   "description": "Générateur d'applications sur-mesure — lit un audit et génère une app HTML (Bootstrap 5) adaptée à l'entreprise via LLM, puis l'empaquette en bundle Docker reproductible livrable",
   "role": "generateur",

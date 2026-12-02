@@ -1,6 +1,7 @@
 {
   "nom": "courrier-recommande",
   "famille": "metier",
+  "carte": "courrier-officiel",
   "version": "0.1.0",
   "description": "Lettres recommandées avec accusé de réception : génère le courrier PDF normalisé (fenêtre d'enveloppe), contrôle les adresses, estime le coût, puis l'envoie via un prestataire derrière une interface abstraite (La Poste visée ; simulé dry_run par défaut — aucun envoi réel tant que le mode prod et la clé ne sont pas activés). Cycle strict draft→pending_approval→sending→sent/failed, suivi postal (printed, in_transit, delivered, returned), idempotence anti double envoi, archivage des preuves (courrier, dépôt, AR).",
   "role": "courrier-recommande",

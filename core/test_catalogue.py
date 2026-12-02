@@ -138,6 +138,21 @@ def test_capacite_async_propage_async_et_poll_chemin():
     assert cap["video_sync"]["poll_chemin"] is None
 
 
+def test_carte_defaut_brique_et_surcharge_capacite():
+    """S259 — `carte` : défaut posé sur la brique, surchargeable par capacité, None sinon."""
+    reg = _Registre({
+        "mail": {"nom": "mail", "port": 6030, "carte": "courriel", "capacites": [
+            {"nom": "mail_lire", "chemin": "/lire"},
+            {"nom": "mail_poster", "chemin": "/poster", "carte": "courrier-officiel"},
+        ]},
+        "calcul": {"nom": "calcul", "port": 5990, "capacites": [{"nom": "calcul_x", "chemin": "/x"}]},
+    })
+    cap = {c["nom"]: c for c in catalogue.collecter_capacites(reg)}
+    assert cap["mail_lire"]["carte"] == "courriel"
+    assert cap["mail_poster"]["carte"] == "courrier-officiel"
+    assert cap["calcul_x"]["carte"] is None
+
+
 if __name__ == "__main__":
     for nom, fn in list(globals().items()):
         if nom.startswith("test_") and callable(fn):

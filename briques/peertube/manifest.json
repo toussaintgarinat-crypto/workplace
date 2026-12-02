@@ -1,6 +1,7 @@
 {
   "nom": "peertube",
   "famille": "media",
+  "carte": "video",
   "version": "0.1.0",
   "description": "Hébergement vidéo souverain (PeerTube) : archive, recherche, upload et live RTMP. Aucune dépendance cloud — tout reste sur le HP. Synergie avec le studio (upload post-session) et la mémoire (nœuds vidéo).",
   "role": "media",

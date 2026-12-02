@@ -1,6 +1,7 @@
 {
   "nom": "export",
   "famille": "media",
+  "carte": "exports",
   "version": "0.1.0",
   "description": "Rendu PDF et PPTX déterministe (WeasyPrint + python-pptx), sans IA ni coût : convertit du contenu structuré (Markdown thémé pour le PDF, diapositives pour le PPTX) en fichier téléchargeable. Service générique appelé par Studio (export livre), Forge (deck client) et les rapports internes — pas absorbé par un consommateur particulier (S194).",
   "role": "export",

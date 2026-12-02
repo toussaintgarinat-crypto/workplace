@@ -1,6 +1,7 @@
 {
   "nom": "images",
   "famille": "media",
+  "carte": "images",
   "version": "0.1.0",
   "description": "Moteur de génération d'images en API, PROVIDER-AGNOSTIQUE (fal, Replicate, Stable Diffusion local, ou la Gateway Workplace), avec repli placeholder honnête (jamais de fausse image silencieuse). Primitif texte→image + deux synergies : portrait de personnage (depuis une fiche) et couverture de série/épisode. Produit autonome, miroir des briques video/vision, composé par le Studio et l'assistant sans être absorbé.",
   "role": "images",

@@ -1,6 +1,7 @@
 {
   "nom": "ingestion",
   "famille": "ingestion",
+  "carte": "documents",
   "version": "0.1.0",
   "description": "Ingestion de documents — extraction de texte (PDF, Word, images, Excel, HTML…) et stockage pour l'Audit",
   "role": "ingestion",

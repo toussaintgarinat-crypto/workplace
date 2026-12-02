@@ -1,6 +1,7 @@
 {
   "nom": "game-studio",
   "famille": "generation",
+  "carte": "jeux",
   "version": "0.1.0",
   "description": "Pont en lecture seule vers Game Studio (atelier indépendant de mondes de jeu multijoueurs). Permet à l'assistant de savoir s'il est lancé, de lister les mondes et de les valider. Ne modifie pas Game Studio ; le jeu de piste GPS (brique jumeaux) ne passe pas par lui.",
   "role": "game-studio",

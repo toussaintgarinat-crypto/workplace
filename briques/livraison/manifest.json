@@ -1,6 +1,7 @@
 {
   "nom": "livraison",
   "famille": "infra",
+  "carte": "livrer",
   "version": "0.1.0",
   "description": "Exploitation des apps déployées sur Dokploy : état, logs, et actions réversibles gardées par approbation Telegram (redémarrer, déployer, revenir en arrière).",
   "role": "livraison",

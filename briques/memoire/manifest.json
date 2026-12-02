@@ -1,6 +1,7 @@
 {
   "nom": "memoire",
   "famille": "ia",
+  "carte": "memoire",
   "version": "0.3.0",
   "description": "Mémoire de la solution — souvenirs en graphe (projet Memory : nœuds/arêtes, stages IPCRa, tiers, recherche hybride). Brique adaptatrice exposant un contrat simple retenir/rappeler/taxonomy/supprimer (rangements wing/room natifs). Consommée par le Cœur, Forge et Oria.",
   "role": "memoire",

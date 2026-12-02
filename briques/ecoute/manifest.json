@@ -1,6 +1,7 @@
 {
   "nom": "ecoute",
   "famille": "collaboration",
+  "carte": "transcrire",
   "version": "0.2.0",
   "description": "Mot-clé « comme Siri » (openWakeWord, ONNX/CPU) en flux WebSocket + paliers commerciaux : noms gratuits embarqués (catalogue) et noms de marque sur mesure (commande Stripe one-off + file d'entraînement pilotée par l'horloge). POC S41, brique S42, paliers S43.",
   "role": "ecoute",

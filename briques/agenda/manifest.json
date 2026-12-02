@@ -1,6 +1,7 @@
 {
   "nom": "agenda",
   "famille": "metier",
+  "carte": "agenda",
   "version": "1.4.0",
   "description": "Agenda personnel auto-hébergé — calendriers, événements, invitations (repris de workspace/calendar)",
   "role": "agenda",

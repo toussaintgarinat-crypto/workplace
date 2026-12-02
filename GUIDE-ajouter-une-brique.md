@@ -86,6 +86,17 @@ C'est **le** mécanisme déclaratif (le plus simple, **zéro code Cœur**). Chaq
 > Convention de nommage : préfixe les capacités par le nom de la brique (`ma_brique_*`) pour éviter
 > les collisions — `collecter_capacites` + `doublons()` détectent les noms partagés.
 
+### Champs optionnels du manifest et des capacités
+- **`famille`** (brique) : rangement dans `/briques?grouper=famille` (slugs de `core/familles.py`).
+- **`carte`** (brique **ou** capacité, S259) : l'**intention** couverte, id d'une carte de
+  `core/intentions.json` (ex. `"carte": "courrier-officiel"`). Défaut posé sur la brique,
+  surchargeable par capacité. Sans `carte`, la capacité est « non classée » (aucune erreur).
+  Un id inconnu fait échouer `make smoke`. Une carte de la taxonomie sans aucune capacité
+  est un **manque** (visible via `GET /intentions` et l'outil `mes_intentions`) : ajouter une
+  brique qui la couvre la fait disparaître des manques.
+- **`socle`**, **`sensibilite`** (`reversible|donnees|destructif`, déclenche l'approbation
+  Telegram), **`niveau`**, **`async`** : voir `core/catalogue.py`.
+
 ## 3. Dockerfile & shared/ — si la brique a besoin des libs partagées
 Le monorepo a une **lib partagée** `shared/` (client Gateway `llm_client`, auth `workplace_auth`,
 schémas). **Si** ta brique l'importe (`import shared.llm_client`), le **build-context** doit être la
