@@ -22,7 +22,7 @@ CSS_BRIQUES=(synopsis voix personnages studio transcription atelier-veille ateli
 # Consommateurs de la bibliothèque du contrat de données (S248) — stdlib pure.
 CONTRAT_BRIQUES=(studio livraison)
 # Consommateurs du masquage des secrets (S249a) — stdlib pure.
-MASQUE_BRIQUES=(livraison support)
+MASQUE_BRIQUES=(livraison support courrier-recommande)
 
 n=0
 for b in "${SOCLE_BRIQUES[@]}"; do

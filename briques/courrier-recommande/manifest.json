@@ -1,0 +1,81 @@
+{
+  "nom": "courrier-recommande",
+  "famille": "metier",
+  "version": "0.1.0",
+  "description": "Lettres recommandées avec accusé de réception : génère le courrier PDF normalisé (fenêtre d'enveloppe), contrôle les adresses, estime le coût, puis l'envoie via un prestataire derrière une interface abstraite (La Poste visée ; simulé dry_run par défaut — aucun envoi réel tant que le mode prod et la clé ne sont pas activés). Cycle strict draft→pending_approval→sending→sent/failed, suivi postal (printed, in_transit, delivered, returned), idempotence anti double envoi, archivage des preuves (courrier, dépôt, AR).",
+  "role": "courrier-recommande",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/courrier-recommande",
+  "port": 6280,
+  "url_sante": "http://host.docker.internal:6280/sante",
+  "depends_on": [],
+  "offre": [
+    "lettre_recommandee_ar",
+    "dry_run_par_defaut",
+    "approbation_humaine_obligatoire",
+    "idempotence",
+    "archivage_preuves",
+    "multi_tenant_par_cle"
+  ],
+  "capacites": [
+    {
+      "nom": "courrier_preparer",
+      "description": "Prépare un COURRIER RECOMMANDÉ avec AR : valide les adresses, génère le PDF normalisé, estime le coût et renvoie un aperçu. N'ENVOIE RIEN. À utiliser avant tout envoi, puis présenter l'aperçu (PDF, destinataire, coût) à l'utilisateur.",
+      "methode": "POST",
+      "chemin": "/courriers/preparer",
+      "params": {
+        "expediteur": {
+          "type": "object",
+          "description": "Adresse expéditeur : nom, ligne1, ligne2 (optionnel), code_postal (5 chiffres), ville, pays (FR).",
+          "requis": true
+        },
+        "destinataire": {
+          "type": "object",
+          "description": "Adresse destinataire : nom, ligne1, ligne2 (optionnel), code_postal (5 chiffres), ville, pays (FR).",
+          "requis": true
+        },
+        "objet": {"type": "string", "description": "Objet du courrier.", "requis": true},
+        "corps": {"type": "string", "description": "Texte du courrier (paragraphes séparés par une ligne vide).", "requis": true},
+        "reference_dossier": {"type": "string", "description": "Référence du dossier (optionnel)."}
+      },
+      "action": false,
+      "niveau": 0
+    },
+    {
+      "nom": "courrier_envoyer",
+      "description": "ENVOIE un recommandé préparé (coût réel, irréversible en mode prod). Exige l'approbation humaine explicite ; passer confirme=true uniquement après accord. En dry_run rien n'est posté (résultat SIMULÉ).",
+      "methode": "POST",
+      "chemin": "/courriers/{courrier_id}/envoyer",
+      "params": {
+        "courrier_id": {"type": "string", "description": "Id du courrier préparé.", "requis": true},
+        "confirme": {"type": "boolean", "description": "true après validation humaine."}
+      },
+      "action": true,
+      "niveau": 0,
+      "socle": false,
+      "sensibilite": "destructif"
+    },
+    {
+      "nom": "courrier_lister",
+      "description": "Liste les courriers recommandés (statut d'envoi, statut postal, coût). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/courriers",
+      "params": {},
+      "action": false,
+      "niveau": 0
+    },
+    {
+      "nom": "courrier_statut",
+      "description": "Détail et historique d'un courrier recommandé : « où en est mon recommandé ? » (envoi, suivi postal, journal des étapes). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/courriers/{courrier_id}",
+      "params": {
+        "courrier_id": {"type": "string", "description": "Id du courrier.", "requis": true}
+      },
+      "action": false,
+      "niveau": 0
+    }
+  ],
+  "taches": []
+}
