@@ -25,15 +25,7 @@
             {
               "id": "signature-electronique",
               "label": "Faire signer un document",
-              "description": "Envoyer un document à signer électroniquement et conserver la preuve de signature.",
-              "pistes": [
-                {
-                  "nom": "Documenso"
-                },
-                {
-                  "nom": "DocuSeal"
-                }
-              ]
+              "description": "Faire signer un PDF par e-mail à un ou plusieurs signataires (signature électronique simple, eIDAS), avec approbation humaine et archivage du PDF signé."
             }
           ]
         },

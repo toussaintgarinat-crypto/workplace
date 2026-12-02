@@ -1,0 +1,85 @@
+# Brique signature : Documenso (NON modifié, AGPL-3.0) + PostgreSQL dédié + wrapper Workplace.
+# Secrets : dans briques/signature/.env (ignoré par git ; modèle : .env.example). Le wrapper est la
+# SEULE porte vers Documenso : le jeton d'API Documenso ne sort jamais du wrapper.
+services:
+  documenso:
+    image: documenso/documenso:v2.22.0     # tag épinglé (jamais :latest)
+    container_name: workplace_documenso
+    depends_on:
+      documenso-db:
+        condition: service_healthy
+    ports:
+      - "6291:3000"                        # interface web Documenso (signataires + admin)
+    environment:
+      - PORT=3000
+      - NEXTAUTH_SECRET=${DOCUMENSO_NEXTAUTH_SECRET:?définir dans .env (>= 32 caractères)}
+      - NEXT_PRIVATE_ENCRYPTION_KEY=${DOCUMENSO_ENCRYPTION_KEY:?définir dans .env (>= 32 caractères)}
+      - NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY=${DOCUMENSO_ENCRYPTION_SECONDARY_KEY:?définir dans .env (>= 32 caractères)}
+      - NEXT_PUBLIC_WEBAPP_URL=${DOCUMENSO_PUBLIC_URL:-http://localhost:6291}
+      - NEXT_PRIVATE_DATABASE_URL=postgres://documenso:${DOCUMENSO_DB_PASSWORD:?définir dans .env}@documenso-db:5432/documenso
+      - NEXT_PRIVATE_DIRECT_DATABASE_URL=postgres://documenso:${DOCUMENSO_DB_PASSWORD:?définir dans .env}@documenso-db:5432/documenso
+      - NEXT_PRIVATE_SMTP_TRANSPORT=smtp-auth
+      - NEXT_PRIVATE_SMTP_HOST=${DOCUMENSO_SMTP_HOST:-127.0.0.1}
+      - NEXT_PRIVATE_SMTP_PORT=${DOCUMENSO_SMTP_PORT:-587}
+      - NEXT_PRIVATE_SMTP_USERNAME=${DOCUMENSO_SMTP_USER:-}
+      - NEXT_PRIVATE_SMTP_PASSWORD=${DOCUMENSO_SMTP_PASSWORD:-}
+      - NEXT_PRIVATE_SMTP_FROM_NAME=${DOCUMENSO_SMTP_FROM_NAME:-Workplace Signature}
+      - NEXT_PRIVATE_SMTP_FROM_ADDRESS=${DOCUMENSO_SMTP_FROM:-signature@localhost}
+      # Certificat de signature (.p12) : Documenso n'en fournit PAS, sans lui toute signature échoue.
+      # Le générer sur l'hôte (cf. README) : /opt/documenso/cert.p12, chown 1001:1001, chmod 400.
+      - NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH=/opt/documenso/cert.p12
+      - NEXT_PRIVATE_SIGNING_PASSPHRASE=${DOCUMENSO_CERT_PASSPHRASE:-}
+      # Pas d'inscription publique : les comptes sont créés par l'admin.
+      - NEXT_PUBLIC_DISABLE_SIGNUP=true
+    volumes:
+      - ${DOCUMENSO_CERT_PATH:-/opt/documenso/cert.p12}:/opt/documenso/cert.p12:ro
+    restart: unless-stopped
+
+  documenso-db:
+    image: postgres:15.10
+    container_name: workplace_documenso_db
+    environment:
+      - POSTGRES_USER=documenso
+      - POSTGRES_PASSWORD=${DOCUMENSO_DB_PASSWORD:?définir dans .env}
+      - POSTGRES_DB=documenso
+    volumes:
+      - documenso_db:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U documenso -d documenso"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  signature:
+    build: .
+    container_name: workplace_signature
+    image: workplace/signature:0.1.0       # tag épinglé
+    env_file:
+      - path: ../../.env
+        required: false
+    ports:
+      - "6290:6290"
+    environment:
+      - PORT=6290
+      - SIGNATURE_DB=/data/signature.db
+      - SIGNATURE_ARCHIVE_DIR=/data/archive
+      - DOCUMENSO_URL=http://documenso:3000
+      # SIGNATURE_MODE / SIGNATURE_API_KEYS / DOCUMENSO_API_TOKEN / DOCUMENSO_WEBHOOK_SECRET /
+      # MEMOIRE_URL / CORS_ORIGINS : ABSENTS d'`environment` exprès (ils viennent du .env racine via
+      # env_file — piège « env shadow », cf. paiements). Défaut du code : SIGNATURE_MODE=dry_run.
+    volumes:
+      - signature_data:/data
+    depends_on:
+      - documenso
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6290/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  documenso_db:
+  signature_data:

@@ -1,0 +1,96 @@
+{
+  "nom": "signature",
+  "famille": "metier",
+  "carte": "signature-electronique",
+  "version": "0.1.0",
+  "description": "Signature électronique de documents PDF : prépare une demande (signataires, aperçu), la soumet à approbation humaine, l'envoie par e-mail aux signataires via Documenso (open source AGPL-3.0, utilisé non modifié par son API), suit le cycle draft→pending_approval→sending→sent→viewed→signed (ou declined/expired/cancelled/failed), archive le PDF signé avec empreinte vérifiée. Niveau eIDAS : signature SIMPLE (pas qualifiée — dit explicitement dans chaque réponse). Simulé dry_run par défaut : aucun e-mail n'est envoyé tant que le mode reel, le jeton Documenso et le SMTP ne sont pas configurés.",
+  "role": "signature",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/signature",
+  "port": 6290,
+  "url_sante": "http://host.docker.internal:6290/sante",
+  "depends_on": [],
+  "offre": [
+    "signature_electronique_simple",
+    "dry_run_par_defaut",
+    "approbation_humaine_obligatoire",
+    "idempotence",
+    "archivage_pdf_signe",
+    "multi_tenant_par_cle"
+  ],
+  "capacites": [
+    {
+      "nom": "signature_preparer",
+      "description": "Prépare une DEMANDE DE SIGNATURE ÉLECTRONIQUE d'un PDF : valide les signataires (nom + e-mail), contrôle le PDF et le met en attente d'approbation. N'ENVOIE RIEN. À utiliser avant tout envoi ; présenter ensuite à l'utilisateur le titre, les signataires et le niveau de signature (simple, pas qualifiée).",
+      "methode": "POST",
+      "chemin": "/signatures/preparer",
+      "params": {
+        "titre": {"type": "string", "description": "Titre du document à signer.", "requis": true},
+        "signataires": {"type": "array", "description": "Liste d'objets {nom, email} : un par signataire (e-mails distincts).", "requis": true},
+        "pdf_base64": {"type": "string", "description": "Contenu du PDF encodé en base64.", "requis": true},
+        "reference_dossier": {"type": "string", "description": "Référence du dossier (optionnel)."}
+      },
+      "action": false,
+      "niveau": 0
+    },
+    {
+      "nom": "signature_envoyer",
+      "description": "ENVOIE aux signataires, par e-mail, un document préparé pour signature : il part chez des tiers. Exige l'approbation humaine explicite ; passer confirme=true uniquement après accord. En dry_run rien n'est envoyé (résultat SIMULÉ).",
+      "methode": "POST",
+      "chemin": "/signatures/{signature_id}/envoyer",
+      "params": {
+        "signature_id": {"type": "string", "description": "Id de la demande préparée.", "requis": true},
+        "confirme": {"type": "boolean", "description": "true après validation humaine."}
+      },
+      "action": true,
+      "niveau": 0,
+      "socle": false,
+      "sensibilite": "donnees"
+    },
+    {
+      "nom": "signature_annuler",
+      "description": "Annule une demande de signature (avant ou après envoi) : les signataires ne pourront plus signer. Sans effet si elle est déjà terminée.",
+      "methode": "POST",
+      "chemin": "/signatures/{signature_id}/annuler",
+      "params": {
+        "signature_id": {"type": "string", "description": "Id de la demande.", "requis": true}
+      },
+      "action": true,
+      "niveau": 0,
+      "sensibilite": "reversible"
+    },
+    {
+      "nom": "signature_lister",
+      "description": "Liste les demandes de signature électronique (statut, signataires, titre). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/signatures",
+      "params": {},
+      "action": false,
+      "niveau": 0
+    },
+    {
+      "nom": "signature_statut",
+      "description": "Détail et historique d'une demande de signature : « qui a signé mon document ? » (statut, signataires, journal des étapes). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/signatures/{signature_id}",
+      "params": {
+        "signature_id": {"type": "string", "description": "Id de la demande.", "requis": true}
+      },
+      "action": false,
+      "niveau": 0
+    },
+    {
+      "nom": "signature_telecharger_signe",
+      "description": "Vérifie que le document est signé par tous et archive le PDF signé ; renvoie son empreinte et le lien de téléchargement. Lecture/archivage seulement.",
+      "methode": "GET",
+      "chemin": "/signatures/{signature_id}/signe",
+      "params": {
+        "signature_id": {"type": "string", "description": "Id de la demande.", "requis": true}
+      },
+      "action": false,
+      "niveau": 0
+    }
+  ],
+  "taches": []
+}
