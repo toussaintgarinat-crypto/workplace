@@ -31,6 +31,11 @@ services:
       - NEXT_PRIVATE_SIGNING_PASSPHRASE=${DOCUMENSO_CERT_PASSPHRASE:-}
       # Pas d'inscription publique : les comptes sont créés par l'admin.
       - NEXT_PUBLIC_DISABLE_SIGNUP=true
+      # Documenso refuse par défaut les webhooks vers une adresse privée (garde anti-SSRF). On n'autorise
+      # QUE le wrapper de la brique (nom de service Docker), pas tout le réseau interne.
+      - NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS=signature
+      # Pas de télémétrie sortante.
+      - DOCUMENSO_DISABLE_TELEMETRY=true
     volumes:
       - ${DOCUMENSO_CERT_PATH:-/opt/documenso/cert.p12}:/opt/documenso/cert.p12:ro
     restart: unless-stopped

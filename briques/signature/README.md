@@ -20,6 +20,7 @@ Sans configuration, `SIGNATURE_MODE=dry_run` : le fournisseur simulé n'envoie *
 3. `docker compose up -d`, ouvrir `http://<hôte>:6291`, créer le compte admin (inscription publique désactivée :
    `NEXT_PUBLIC_DISABLE_SIGNUP=true`, à lever le temps de créer le premier compte si besoin).
 4. Dans Documenso : créer un **jeton d'API d'équipe** (`api_…`) → `DOCUMENSO_API_TOKEN` du `.env` racine.
-5. Dans Documenso : **Team settings > Webhooks** → URL `http://<hôte>:6290/webhook/documenso`, événements
+5. Dans Documenso : **Team settings > Webhooks** → URL `http://signature:6290/webhook/documenso` (nom de service Docker : Documenso refuse les adresses privées sauf
+   hôte listé dans `NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS`, déjà réglé à `signature` dans le compose), événements
    (OPENED, COMPLETED, REJECTED, CANCELLED, EXPIRED), secret = `DOCUMENSO_WEBHOOK_SECRET`.
 6. `SIGNATURE_MODE=reel`, recréer le wrapper, puis un envoi de test à une adresse que vous contrôlez.
