@@ -1,0 +1,319 @@
+{
+  "version": 1,
+  "note": "Taxonomie d'intentions de Workplace (structure inspirée de l'annuaire Kompa : domaine > sous-domaine > carte). Contenu propre à Workplace. Une carte = une tâche humaine ; les briques s'y rattachent via `carte` dans leur manifest.json. Une carte sans capacité = un manque détecté ; `pistes` = candidats à vérifier (jamais intégrés sans validation).",
+  "domaines": [
+    {
+      "id": "communiquer",
+      "label": "Communiquer",
+      "icone": "💬",
+      "sous_domaines": [
+        {
+          "id": "ecrire-et-envoyer",
+          "label": "Écrire et envoyer",
+          "icone": "✉️",
+          "cartes": [
+            {
+              "id": "courrier-officiel",
+              "label": "Envoyer un courrier officiel",
+              "description": "Générer un courrier PDF, le faire valider, l'envoyer en recommandé avec accusé de réception et archiver les preuves."
+            },
+            {
+              "id": "courriel",
+              "label": "Gérer sa boîte mail",
+              "description": "Lire, trier, rédiger et envoyer des e-mails, prospecter par courrier."
+            },
+            {
+              "id": "signature-electronique",
+              "label": "Faire signer un document",
+              "description": "Envoyer un document à signer électroniquement et conserver la preuve de signature.",
+              "pistes": [
+                {
+                  "nom": "Documenso"
+                },
+                {
+                  "nom": "DocuSeal"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "parler-et-ecouter",
+          "label": "Parler et écouter",
+          "icone": "🎙️",
+          "cartes": [
+            {
+              "id": "telephoner",
+              "label": "Téléphoner et envoyer des SMS",
+              "description": "Appels, SMS et standard téléphonique."
+            },
+            {
+              "id": "transcrire",
+              "label": "Transcrire de l'audio",
+              "description": "Transformer la parole en texte et écouter en continu."
+            },
+            {
+              "id": "voix",
+              "label": "Donner une voix",
+              "description": "Synthèse vocale et voix des personnages."
+            },
+            {
+              "id": "messagerie",
+              "label": "Échanger par messagerie",
+              "description": "Telegram, Mini App et canaux de conversation."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "argent",
+      "label": "Argent et vente",
+      "icone": "💶",
+      "sous_domaines": [
+        {
+          "id": "encaisser",
+          "label": "Vendre et encaisser",
+          "icone": "🧾",
+          "cartes": [
+            {
+              "id": "encaisser",
+              "label": "Encaisser un paiement",
+              "description": "Paiements, commissions, remboursements et cagnottes."
+            },
+            {
+              "id": "restaurant",
+              "label": "Tenir un restaurant",
+              "description": "Commandes à table par QR, addition partagée et paiement."
+            },
+            {
+              "id": "facturation",
+              "label": "Émettre des factures",
+              "description": "Créer, envoyer et suivre des factures et devis.",
+              "pistes": [
+                {
+                  "nom": "Invoice Ninja"
+                },
+                {
+                  "nom": "Dolibarr"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gerer",
+          "label": "Gérer l'entreprise",
+          "icone": "📒",
+          "cartes": [
+            {
+              "id": "crm",
+              "label": "Suivre ses clients (CRM)",
+              "description": "Fiches clients, import de prospects, relances."
+            },
+            {
+              "id": "comptabilite",
+              "label": "Tenir sa comptabilité",
+              "description": "Écritures, TVA, bilan.",
+              "pistes": [
+                {
+                  "nom": "Dolibarr"
+                },
+                {
+                  "nom": "Akaunting"
+                }
+              ]
+            },
+            {
+              "id": "paie",
+              "label": "Établir la paie",
+              "description": "Bulletins de paie et déclarations sociales."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "creer",
+      "label": "Créer",
+      "icone": "🎨",
+      "sous_domaines": [
+        {
+          "id": "images-video",
+          "label": "Images et vidéo",
+          "icone": "🎬",
+          "cartes": [
+            {
+              "id": "images",
+              "label": "Créer des images",
+              "description": "Générer et retoucher des images."
+            },
+            {
+              "id": "video",
+              "label": "Créer et publier des vidéos",
+              "description": "Générer, résumer, héberger et diffuser des vidéos."
+            },
+            {
+              "id": "musique",
+              "label": "Composer de la musique",
+              "description": "Créer des morceaux et des ambiances sonores.",
+              "pistes": []
+            }
+          ]
+        },
+        {
+          "id": "histoires",
+          "label": "Histoires et personnages",
+          "icone": "📖",
+          "cartes": [
+            {
+              "id": "histoires",
+              "label": "Écrire des histoires",
+              "description": "Séries audio, tomes, sagas et livres."
+            },
+            {
+              "id": "personnages",
+              "label": "Créer des personnages",
+              "description": "Casting, voix et registre de personnages."
+            }
+          ]
+        },
+        {
+          "id": "mondes",
+          "label": "Mondes et jeux",
+          "icone": "🌍",
+          "cartes": [
+            {
+              "id": "mondes-simules",
+              "label": "Simuler des mondes vivants",
+              "description": "Génomes, lignées, maillage spatial et horloge de simulation."
+            },
+            {
+              "id": "jeux",
+              "label": "Créer et jouer à des jeux",
+              "description": "Jeux de factions, jeux de piste, studio de jeu."
+            },
+            {
+              "id": "jumeaux-3d",
+              "label": "Montrer un lieu en 3D",
+              "description": "Jumeaux numériques de lieux à partir de données ouvertes."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "savoir",
+      "label": "Savoir et veille",
+      "icone": "🔭",
+      "sous_domaines": [
+        {
+          "id": "memoire-et-recherche",
+          "label": "Mémoire et recherche",
+          "icone": "🧠",
+          "cartes": [
+            {
+              "id": "memoire",
+              "label": "Retenir et se souvenir",
+              "description": "Mémoire durable en graphe, recherche unifiée."
+            },
+            {
+              "id": "documents",
+              "label": "Analyser des documents",
+              "description": "Ingérer, lire (OCR, vision) et auditer des fichiers."
+            }
+          ]
+        },
+        {
+          "id": "veille",
+          "label": "Veille et prospection",
+          "icone": "📡",
+          "cartes": [
+            {
+              "id": "veille",
+              "label": "Suivre l'actualité",
+              "description": "Veille d'information et sources."
+            },
+            {
+              "id": "prospection",
+              "label": "Trouver des prospects",
+              "description": "Prospection géo-scrapée, cartes et zones."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "organiser",
+      "label": "Organiser",
+      "icone": "🗓️",
+      "sous_domaines": [
+        {
+          "id": "temps-et-fichiers",
+          "label": "Temps et fichiers",
+          "icone": "📅",
+          "cartes": [
+            {
+              "id": "agenda",
+              "label": "Gérer son agenda",
+              "description": "Événements, rappels, invitations."
+            },
+            {
+              "id": "exports",
+              "label": "Produire PDF et présentations",
+              "description": "Exporter en PDF ou PPTX, transférer des fichiers."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "developper",
+      "label": "Développer et automatiser",
+      "icone": "🛠️",
+      "sous_domaines": [
+        {
+          "id": "atelier",
+          "label": "Atelier technique",
+          "icone": "💻",
+          "cartes": [
+            {
+              "id": "coder",
+              "label": "Écrire et tester du code",
+              "description": "Atelier de développement, Forge, calculs."
+            },
+            {
+              "id": "connecter",
+              "label": "Connecter des services",
+              "description": "Connecteurs, données et ETL vers des services externes."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exploiter",
+      "label": "Exploiter la plateforme",
+      "icone": "⚙️",
+      "sous_domaines": [
+        {
+          "id": "livrer-et-surveiller",
+          "label": "Livrer et surveiller",
+          "icone": "🚚",
+          "cartes": [
+            {
+              "id": "livrer",
+              "label": "Déployer une application",
+              "description": "Livraison, déploiement et retour arrière."
+            },
+            {
+              "id": "support",
+              "label": "Suivre les incidents",
+              "description": "Signalement, triage et support."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

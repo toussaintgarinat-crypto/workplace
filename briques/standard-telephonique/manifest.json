@@ -1,6 +1,7 @@
 {
   "nom": "standard-telephonique",
   "famille": "collaboration",
+  "carte": "telephoner",
   "version": "0.1.0",
   "description": "Standard vocal téléphonique : un agent (livekit-agents) décroche les appels SIP entrants (pont sip-stack/roomkit-visio, S197), joue un menu à 7 options, et — le temps que chaque usage réel soit construit — enregistre un message vocal, le transcrit (briques/transcription) et notifie Telegram (briques/connexion). Fondation commune réutilisable par les usages futurs (rendez-vous, écoute réunion, support produit, journal vocal, rappel prospect, assistant collaborateurs, standard familial).",
   "role": "telephonie",

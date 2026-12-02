@@ -120,6 +120,17 @@ def lister_capacites():
     }
 
 
+@router.get("/intentions", tags=["briques"])
+def lister_intentions():
+    """Arbre d'intentions (S259) : domaine > sous-domaine > carte, avec les capacités rattachées.
+
+    `manques` = cartes sans aucune capacité (ce que Workplace ne sait pas encore faire) ;
+    `non_classees` = capacités sans `carte` dans leur manifest (migration progressive)."""
+    import intentions
+    vue = intentions.arbre(intentions.charger_taxonomie(), catalogue.collecter_capacites(registre))
+    return {**vue, "manques": intentions.manques(vue)}
+
+
 @router.get("/metrics", tags=["système"], include_in_schema=False)
 def metrics():
     """Exposition Prometheus (S225) — une dizaine de métriques MÉTIER.

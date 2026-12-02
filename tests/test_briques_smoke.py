@@ -93,6 +93,21 @@ def test_capacites_et_taches_bien_formees(path):
                 f"{path.parent.name} : tâche sans '{cle}' : {tache}")
 
 
+def _cartes_connues():
+    tax = json.loads((RACINE / "core" / "intentions.json").read_text(encoding="utf-8"))
+    return {c["id"] for d in tax["domaines"] for sd in d["sous_domaines"] for c in sd["cartes"]}
+
+
+@pytest.mark.parametrize("path", _manifests(), ids=lambda p: p.parent.name)
+def test_carte_d_intention_existe_dans_la_taxonomie(path):
+    """S259 — `carte` (brique ou capacité) doit référencer une carte de core/intentions.json."""
+    data = _charger(path)
+    connues = _cartes_connues()
+    refs = [data.get("carte")] + [c.get("carte") for c in data.get("capacites", [])]
+    inconnues = sorted({r for r in refs if r and r not in connues})
+    assert not inconnues, f"{path.parent.name} : carte(s) inconnue(s) {inconnues} (core/intentions.json)"
+
+
 def test_noms_de_briques_uniques():
     noms = [_charger(p).get("nom") for p in _manifests()]
     doublons = sorted({n for n in noms if noms.count(n) > 1})

@@ -13,6 +13,8 @@ FAMILLES: list[dict] = [
     {"slug": "veille",        "label": "Veille",                      "icone": "🔭", "ordre": 6},
     {"slug": "metier",        "label": "Applications Métier",          "icone": "🏢", "ordre": 7},
     {"slug": "dev",           "label": "Persistance & Dev",            "icone": "🛠️", "ordre": 8},
+    {"slug": "securite",      "label": "Sécurité",                     "icone": "🛡️", "ordre": 9},
+    {"slug": "infra",         "label": "Infrastructure & Exploitation", "icone": "⚙️", "ordre": 10},
 ]
 
 # Index slug → métadonnées (accès O(1))

@@ -1,6 +1,7 @@
 {
   "nom": "transferts",
   "famille": "media",
+  "carte": "exports",
   "version": "0.1.0",
   "description": "Transfert de gros fichiers (jusqu'à ~20 Gio) via un lien à expiration, chiffré bout-en-bout dans le navigateur (AES-256-GCM/WebCrypto) : la clé ne transite jamais par le serveur (fragment d'URL), le Service Worker du destinataire déchiffre en streaming direct vers le téléchargement. Vendoring léger du design crypto de suitenumerique/transfers (S196), pas de fork Django.",
   "role": "transferts",

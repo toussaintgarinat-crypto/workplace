@@ -1,6 +1,7 @@
 {
   "nom": "vision",
   "famille": "ingestion",
+  "carte": "documents",
   "version": "0.1.0",
   "description": "Brique OCR / lecture de documents en API (« les yeux » du Cœur), SOUVERAINE par défaut : cascade MarkItDown (documents nés numériques) → Tesseract (OCR d'images, local) en tête, puis fournisseurs hébergés en repli optionnel (Mistral OCR, Google Cloud Vision). Repli honnête : jamais de faux texte. Produit autonome, miroir des briques images/transcription, composable par l'assistant et le Studio.",
   "role": "vision",

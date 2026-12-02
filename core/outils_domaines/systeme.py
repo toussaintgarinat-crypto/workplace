@@ -44,6 +44,13 @@ async def dispatch(nom: str, args: dict, registre, client) -> str | None:
                                 lambda n: outils.est_action(n, registre)),
             ensure_ascii=False)
 
+    if nom == "mes_intentions":
+        # Couche d'intentions (S259) : arbre généré depuis la taxonomie + les capacités réelles.
+        import catalogue
+        import intentions
+        vue = intentions.arbre(intentions.charger_taxonomie(), catalogue.collecter_capacites(registre))
+        return json.dumps(intentions.resume(vue, (args or {}).get("domaine")), ensure_ascii=False)
+
     if nom == "graphe_rafraichir":
         import graphe_apprentissage
         import routage_outils

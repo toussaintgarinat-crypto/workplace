@@ -1,6 +1,7 @@
 {
   "nom": "telephonie",
   "famille": "collaboration",
+  "carte": "telephoner",
   "version": "0.1.0",
   "description": "Canal téléphonique multi-tenant et provider-agnostique (SMS + voix). Donne à l'assistant un vrai téléphone : acheter un numéro, envoyer/recevoir des SMS, passer des appels vocaux. Chaque solution est isolée par sa clé API. Fournisseur MOCK honnête par défaut (rien ne part sur le réseau), Twilio réel dès qu'une clé est fournie (envois facturés). Brique Workplace native inspirée du pattern AgentPhone-MCP : capacités au manifest → outils du Cœur, plutôt qu'un serveur MCP externe.",
   "role": "telephonie",

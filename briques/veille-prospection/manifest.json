@@ -1,6 +1,7 @@
 {
   "nom": "veille-prospection",
   "famille": "veille",
+  "carte": "prospection",
   "version": "0.1.0",
   "description": "Prospection géo-scrapée : campagnes automatisées qui référencent une zone geo existante, enrichissent (site, coordonnées, dirigeants, effectifs, réseaux sociaux) et poussent au CRM Forge, avec un résumé mémorisé par personne. Isolé par personne (X-User-Id, motif mail S185/veille-info).",
   "role": "veille-prospection",

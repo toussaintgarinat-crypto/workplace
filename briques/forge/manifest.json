@@ -40,6 +40,7 @@
   "capacites": [
     {
       "nom": "forge_rag_chercher",
+      "carte": "documents",
       "description": "Cherche dans les documents ingérés dans le RAG de Forge (recherche sémantique) et renvoie les passages pertinents. À utiliser pour « que dit le doc sur X ? » ou « cherche X dans Forge ». Lecture seule.",
       "methode": "GET",
       "chemin": "/rag/chercher",
@@ -54,6 +55,7 @@
     },
     {
       "nom": "forge_factures_lister",
+      "carte": "facturation",
       "description": "Liste les devis et factures de Forge avec le chiffre d'affaires (encaissé, en attente). Pour les impayés, utilise statut='envoyée'. Lecture seule.",
       "methode": "GET",
       "chemin": "/facturation",
@@ -81,6 +83,7 @@
     },
     {
       "nom": "forge_crm_lister",
+      "carte": "crm",
       "description": "Liste les prospects/clients du CRM de Forge avec le pipeline commercial. Filtre 'statut' optionnel. Lecture seule.",
       "methode": "GET",
       "chemin": "/crm",
@@ -94,6 +97,7 @@
     },
     {
       "nom": "forge_paiement_etat",
+      "carte": "encaisser",
       "description": "État du paiement en ligne Stripe : encaissement réel ou simulé, abonnement courant, historique. Lecture seule.",
       "methode": "GET",
       "chemin": "/paiement/etat",
@@ -102,6 +106,7 @@
     },
     {
       "nom": "forge_relances_apercu",
+      "carte": "facturation",
       "description": "Aperçu des relances de factures impayées qui seraient envoyées (J+7/15/30). N'envoie RIEN. Lecture seule.",
       "methode": "GET",
       "chemin": "/relances/apercu",
@@ -110,6 +115,7 @@
     },
     {
       "nom": "forge_rag_ingerer",
+      "carte": "documents",
       "description": "Ingère un document dans la base RAG de Forge (vectorisation) pour pouvoir l'interroger ensuite. ACTION.",
       "methode": "POST",
       "chemin": "/rag/ingerer",
@@ -147,6 +153,7 @@
     },
     {
       "nom": "forge_facture_creer",
+      "carte": "facturation",
       "description": "Crée un devis ou une facture dans Forge (numérotation et calcul HT/TVA/TTC automatiques). ACTION.",
       "methode": "POST",
       "chemin": "/facturation",
@@ -189,6 +196,7 @@
     },
     {
       "nom": "forge_facture_statut",
+      "carte": "facturation",
       "description": "Change le statut d'une facture/devis ('payée', 'envoyée', 'annulée'). Récupère l'id via forge_factures_lister. ACTION.",
       "methode": "POST",
       "chemin": "/facturation/{id}/statut",
@@ -213,6 +221,7 @@
     },
     {
       "nom": "forge_facture_transformer",
+      "carte": "facturation",
       "description": "Transforme un devis accepté en facture. Récupère l'id du devis via forge_factures_lister. ACTION.",
       "methode": "POST",
       "chemin": "/facturation/{id}/transformer",
@@ -227,6 +236,7 @@
     },
     {
       "nom": "forge_crm_creer",
+      "carte": "crm",
       "description": "Ajoute un prospect/client dans le CRM de Forge. ACTION.",
       "methode": "POST",
       "chemin": "/crm",
@@ -261,6 +271,7 @@
     },
     {
       "nom": "forge_crm_importer_lot",
+      "carte": "crm",
       "description": "Verse EN LOT une liste de prospects dans le CRM — typiquement le résultat de geo_prospecter_lot (démarchage). Dé-doublonne contre l'existant ET dans le lot (par email, sinon nom d'entreprise) : ré-exécutable sans doublons. statut par défaut « à contacter ». Sert « mets ces prospects dans mon CRM ». ACTION.",
       "methode": "POST",
       "chemin": "/crm/import-lot",
@@ -279,6 +290,7 @@
     },
     {
       "nom": "forge_crm_modifier",
+      "carte": "crm",
       "description": "Met à jour un prospect (statut, valeur, coordonnées). Récupère l'id via forge_crm_lister. Ne passe que les champs à changer. ACTION.",
       "methode": "POST",
       "chemin": "/crm/{id}",
@@ -314,6 +326,7 @@
     },
     {
       "nom": "forge_paiement_lien",
+      "carte": "encaisser",
       "description": "Crée un lien de paiement Stripe pour un plan d'abonnement. Si Stripe est configuré le lien est réel, sinon simulé. ACTION.",
       "methode": "POST",
       "chemin": "/paiement/lien",
@@ -333,6 +346,7 @@
     },
     {
       "nom": "forge_relances_envoyer",
+      "carte": "facturation",
       "description": "Lance l'envoi des relances dues pour les factures impayées (J+7/15/30). Vérifie d'abord avec forge_relances_apercu. ACTION.",
       "methode": "POST",
       "chemin": "/relances/executer",
@@ -341,6 +355,7 @@
     },
     {
       "nom": "forge_facture_envoyer",
+      "carte": "facturation",
       "description": "Envoie une facture au client par email et la passe au statut 'envoyée'. Récupère l'id via forge_factures_lister. ACTION.",
       "methode": "POST",
       "chemin": "/facturation/{id}/envoyer",

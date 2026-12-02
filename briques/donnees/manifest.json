@@ -1,6 +1,7 @@
 {
   "nom": "donnees",
   "famille": "dev",
+  "carte": "connecter",
   "version": "0.1.0",
   "description": "Persistance serveur générique multi-tenant — magasin CRUD (app × entité → enregistrements avec identifiants serveur) qui remplace le localStorage des apps générées",
   "role": "persistance",

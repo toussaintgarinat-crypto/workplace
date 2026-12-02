@@ -1,6 +1,7 @@
 {
   "nom": "connecteurs",
   "famille": "ingestion",
+  "carte": "connecter",
   "version": "0.1.0",
   "description": "Va chercher de la donnée structurée chez un tiers, de façon planifiée et reprenable : les connecteurs Airbyte (600+, catalogue PyPI) pilotés en librairie, sans la plateforme Airbyte. Une source = un connecteur + une configuration chiffrée ; la synchro est incrémentale (curseur persisté) et reprend après interruption. Les données atterrissent dans le cache local de la brique — ce n'est PAS un entrepôt analytique (décision assumée, cf. ADR).",
   "role": "connecteurs",

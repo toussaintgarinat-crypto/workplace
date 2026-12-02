@@ -1,6 +1,7 @@
 {
   "nom": "veille-info",
   "famille": "veille",
+  "carte": "veille",
   "version": "0.1.0",
   "description": "Veille informationnelle : suit des sources RSS par personne, fetch quotidien automatique, résumé consolidé par IA (Gateway) des nouveaux articles. Isolé par personne (X-User-Id, motif mail S185). Pas de génération audio dans cette version (spec séparé prévu, appellera la brique voix).",
   "role": "veille-info",

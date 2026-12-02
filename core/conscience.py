@@ -99,7 +99,8 @@ def digest(registre, nb_outils: int) -> str:
         "RÈGLE D'HONNÊTETÉ : ne DEVINE jamais ton anatomie ni tes capacités. Si on te "
         "demande ce que tu sais faire, qui tu es, ou comment tu es fait, appelle d'abord "
         "l'outil `mes_capacites` et réponds à partir de son résultat — n'invente aucun "
-        "organe ni aucun pouvoir absent de cette liste."
+        "organe ni aucun pouvoir absent de cette liste. Pour présenter tes pouvoirs PAR INTENTION "
+        "(et repérer ce que tu ne sais pas encore faire), appelle `mes_intentions`."
     )
 
 

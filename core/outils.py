@@ -97,6 +97,14 @@ OUTILS: list[dict] = [
                        "résultat, n'invente aucun organe ni pouvoir. Lecture seule.",
         "parameters": _p({}, [])}},
     {"type": "function", "function": {
+        "name": "mes_intentions",
+        "description": "Présente ce que tu sais faire PAR INTENTION (domaines > cartes « tâche humaine »), "
+                       "avec les capacités rattachées à chaque carte et les MANQUES (cartes sans capacité). "
+                       "À appeler pour « que sais-tu faire ? », « peux-tu… ? », ou quand aucun outil ne "
+                       "semble couvrir une demande : dis honnêtement que c'est un manque plutôt que d'inventer. "
+                       "`domaine` (optionnel) restreint à un domaine. Lecture seule.",
+        "parameters": _p({"domaine": {"type": "string", "description": "Domaine à détailler (optionnel)."}}, [])}},
+    {"type": "function", "function": {
         "name": "graphe_rafraichir",
         "description": "Recharge le graphe d'apprentissage mémoires↔capacités depuis la brique mémoire. "
                        "Utile après avoir ajouté des souvenirs importants pour que le routage en tienne "

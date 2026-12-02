@@ -1,6 +1,7 @@
 {
   "nom": "personnages",
   "famille": "metier",
+  "carte": "personnages",
   "version": "0.13.0",
   "description": "Génération de personnages : distributions structurées (LLM) + casting vocal STABLE agnostique au TTS + moteur HOLISTIQUE multi-traditions (numérologie, astro occidentale/chinoise/védique, égyptien, celte, amérindien, maya Tzolkin) avec synthèse tags→stats→archétype→pierre d'équilibrage (descendant) et recherche inverse description→signes/date (montant), en français ou en anglais (`langue_sortie`, S194). Carte astro complète (10 corps, maisons, aspects, dominantes) synchronisée depuis le standalone Portrait Cosmique et exposée en `personnage_theme_complet` + intégrée au portrait. Produit autonome vendable seul : stateless ET stateful (cloisonné par clé API). LLM Gateway par défaut ou Bring-Your-Own-Key. Extrait du Studio Oria (S47), étendu en S49.",
   "role": "personnages",

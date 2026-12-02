@@ -1,6 +1,7 @@
 {
   "nom": "audit",
   "famille": "ingestion",
+  "carte": "documents",
   "version": "0.2.0",
   "description": "Audit d'entreprise IA — 5 couches : Territoire (DDD/Canvas/Stakeholders), Flux (VSM/SIPOC/EventStorming), Problèmes (Ishikawa/Pareto/TOC/5Pourquoi), Priorités (CPM/PERT/SWOT/OKRs/MoSCoW), ROI (chiffrage euros/heures des problèmes, à la demande)",
   "role": "audit",

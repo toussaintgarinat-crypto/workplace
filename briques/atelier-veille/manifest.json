@@ -1,6 +1,7 @@
 {
   "nom": "atelier-veille",
   "famille": "veille",
+  "carte": "veille",
   "version": "0.1.0",
   "description": "Atelier Veille : front unique de la famille veille — réunit la carte de geo (iframe) et les sources RSS/digests/audio de veille-info (proxy HTTP), sans dupliquer leur code. Aucune capacité LLM : surface humaine, pas un outil de l'assistant.",
   "role": "atelier-veille",
