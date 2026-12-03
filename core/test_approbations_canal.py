@@ -138,3 +138,35 @@ def test_charge_notification_porte_l_utilisateur():
     demande = {"id": "a" * 32, "resume": "r", "sensibilite": "reversible", "prerequis": {},
                "expire_a": 1.0, "utilisateur": "alice"}
     assert canal.charge_notification(demande)["utilisateur"] == "alice"
+
+
+def _charges(monkeypatch, tmp_path, sensibilite):
+    monkeypatch.setattr(approbations, "DB", str(tmp_path / "a.db"))
+    approbations.init_db()
+    a = approbations.creer("c", {}, "r", sensibilite)
+    charges, mails = [], []
+
+    async def faux(registre, chemin, corps):
+        charges.append(corps)
+        return {}
+
+    async def faux_mail(demande, code):
+        mails.append(code)
+        return True
+    monkeypatch.setattr(canal, "_poster", faux)
+    monkeypatch.setattr(canal.approbations_mail, "envoyer_code", faux_mail)
+    return a, charges, mails
+
+
+def test_destructif_envoie_le_code_par_mail_et_le_signale_sans_le_poster(monkeypatch, tmp_path):
+    a, charges, mails = _charges(monkeypatch, tmp_path, "destructif")
+    asyncio.run(canal.notifier(object(), a))
+    assert mails == [approbations.lire(a["id"])["code"]]
+    assert charges[0]["code_par_mail"] is True
+    assert mails[0] not in str(charges[0])
+
+
+def test_non_destructif_n_envoie_pas_de_mail(monkeypatch, tmp_path):
+    a, charges, mails = _charges(monkeypatch, tmp_path, "donnees")
+    asyncio.run(canal.notifier(object(), a))
+    assert mails == [] and charges[0]["code_par_mail"] is False

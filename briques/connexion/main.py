@@ -107,6 +107,7 @@ class NotifApprobation(BaseModel):
     prerequis_ok: bool = True
     relance: bool = False
     expire_a: float = 0
+    code_par_mail: bool = False   # S261 : le Cœur a envoyé le code par e-mail
 
 
 class MajApprobation(BaseModel):
@@ -324,8 +325,14 @@ async def approbation_notifier(body: NotifApprobation, _cle: str = Depends(cle_a
                 texte = f"{entete}{ico} Approbation en attente de preuves\n{body.resume}"
                 clavier = []
             else:
-                suffixe = ("\n🔐 Après avoir appuyé, saisis le code à 6 chiffres affiché dans "
-                           "l'app." if body.sensibilite == "destructif" else "")
+                if body.sensibilite != "destructif":
+                    suffixe = ""
+                elif body.code_par_mail:
+                    suffixe = ("\n🔐 Après avoir appuyé, saisis ici le code à 6 chiffres reçu "
+                               "par e-mail.")
+                else:
+                    suffixe = ("\n⚠️ Le code n'a pas pu être envoyé par e-mail : validation "
+                               "impossible pour l'instant.")
                 texte = (f"{entete}{ico} Approbation demandée ({body.sensibilite})\n"
                          f"{body.resume}{suffixe}")
                 clavier = [[{"text": "✅ Approuver", "callback_data": f"ap:{body.id}:ok"},

@@ -198,7 +198,7 @@ async def traiter_callback(reseau: str, cb) -> dict:
     if code_demande:
         await _tg(ad.repondre_callback(cb.callback_id, "Code requis"))
         await _tg(ad.envoyer(cb.chat_id, "🔐 Action destructive : saisis ici le code à "
-                                         "6 chiffres affiché dans l'app Workplace "
+                                         "6 chiffres reçu par e-mail "
                                          "(3 essais, 5 min)."))
         return {"ok": True, "raison": "code_demande"}
     raison = rep.get("raison")

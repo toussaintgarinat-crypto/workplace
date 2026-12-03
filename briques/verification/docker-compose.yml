@@ -1,0 +1,31 @@
+services:
+  verification:
+    build: .
+    container_name: workplace_verification
+    image: workplace/verification:0.1.0   # tag épinglé
+    env_file:
+      - path: ../../.env
+        required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # joindre la brique telephonie (SMS) sous Linux
+    ports:
+      - "6300:6300"
+    environment:
+      - PORT=6300
+      - VERIFICATION_DB=/data/verification.db
+      # VERIFICATION_MODE / VERIFICATION_API_KEYS / VERIFICATION_SMTP_* / TELEPHONIE_URL / TELEPHONIE_KEY /
+      # VERIFICATION_SMS_DE / VERIFICATION_DESTINATAIRES_AUTORISES / CORS_ORIGINS : ABSENTS d'`environment`
+      # exprès (ils viennent du .env racine via env_file — piège « env shadow »).
+      # Défaut du code : VERIFICATION_MODE=dry_run (rien n'est envoyé).
+    volumes:
+      - verification_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6300/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  verification_data:

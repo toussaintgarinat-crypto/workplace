@@ -198,12 +198,20 @@ def test_notifier_prerequis_non_reunis_sans_bouton_approuver(tg):
     assert "ap:" not in str(tg.boutons)
 
 
-def test_notifier_destructif_dit_que_le_code_est_dans_l_app(tg):
+def test_notifier_destructif_dit_que_le_code_est_envoye_par_mail(tg):
     _approb("n5")
+    client.post("/approbation/notifier",
+                json=_notif(sensibilite="destructif", code_par_mail=True), headers=_H)
+    texte = tg.boutons[0][1]
+    assert "e-mail" in texte and "6 chiffres" in texte
+    assert not re.search(r"\d{6}", texte)
+
+
+def test_notifier_destructif_sans_mail_previent_que_la_validation_est_impossible(tg):
+    _approb("n5b")
     client.post("/approbation/notifier", json=_notif(sensibilite="destructif"), headers=_H)
     texte = tg.boutons[0][1]
-    assert "app" in texte.lower() and "6 chiffres" in texte
-    assert not re.search(r"\d{6}", texte)
+    assert "pas pu" in texte and "e-mail" in texte
 
 
 def test_notifier_relance_est_marque(tg):

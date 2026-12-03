@@ -640,7 +640,7 @@ def test_callback_destructif_arme_le_code_sans_jamais_l_afficher(monkeypatch):
     assert coeur.armements == [(ID_AP, "faux:cb-7")]
     assert len(faux.envoyes) == 1 and faux.envoyes[0][0] == "cb-7"
     texte = faux.envoyes[0][1]
-    assert "app" in texte.lower() and "6 chiffres" in texte
+    assert "e-mail" in texte and "6 chiffres" in texte
     assert not re.search(r"\d{6}", texte)
     assert "654321" not in texte and not any("654321" in str(x) for x in faux.reponses_cb)
 
