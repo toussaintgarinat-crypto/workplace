@@ -1,0 +1,15 @@
+# PRÊT POUR LE JOUR OÙ UN NOM DE DOMAINE EXISTE (cf. docs/runbooks/domaine-documenso.md). NON utilisé tant que
+# CLOUDFLARE_TUNNEL_TOKEN n'est pas défini dans briques/signature/.env.
+# Tunnel Cloudflare NOMMÉ (gratuit, domaine requis) : l'adresse publique de Documenso devient stable et ne dépend
+# plus du Mac. Aucun port n'est ouvert sur la box : cloudflared sort vers Cloudflare.
+# Lancer :  docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d cloudflared
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2     # tag épinglé (vérifié sur Docker Hub le 2026-12-03)
+    container_name: workplace_signature_tunnel
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?définir CLOUDFLARE_TUNNEL_TOKEN dans briques/signature/.env}
+    depends_on:
+      - documenso
+    restart: unless-stopped
