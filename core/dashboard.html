@@ -1042,8 +1042,18 @@
       <p style="font-size:0.85rem;color:#94a3b8;line-height:1.5">Ce que tu peux demander à l'assistant, classé par besoin.
          Généré à partir des manifestes des briques : il se met à jour seul quand une brique ajoute une capacité.
          <b>Un outil listé prouve qu'il existe, pas que son résultat est bon.</b></p>
-      <div id="besoins-resume" style="margin:10px 0;font-size:0.85rem;color:#e2e8f0"></div>
-      <div id="besoins-arbre"></div>
+      <div style="position:relative">
+        <div id="besoins-arbre" style="height:72vh;min-height:460px;border:1px solid #2d3148;border-radius:14px;background:radial-gradient(ellipse at 62% 35%,#241a45 0%,#120f26 55%,#0a0816 100%);overflow:hidden;touch-action:none"></div>
+        <div style="position:absolute;bottom:14px;right:14px;display:flex;flex-direction:column;gap:8px">
+          <button class="btn ghost" style="border-radius:50%;width:38px;height:38px;padding:0" onclick="besoinsZoom(1.25)" title="Zoom avant">+</button>
+          <button class="btn ghost" style="border-radius:50%;width:38px;height:38px;padding:0" onclick="besoinsZoom(0.8)" title="Zoom arrière">−</button>
+          <button class="btn ghost" style="border-radius:50%;width:38px;height:38px;padding:0" onclick="besoinsReset()" title="Recentrer">⟲</button>
+        </div>
+        <div style="position:absolute;bottom:14px;left:50%;transform:translateX(-50%);max-width:70%;padding:8px 16px;border-radius:999px;background:#141026e6;border:1px solid #3a2f66;font-size:.78rem;color:#cbd5e1;pointer-events:none;text-align:center">
+          <b id="besoins-resume" style="color:#f1f5f9"></b> · Cliquez sur une bulle pour explorer · glissez pour vous déplacer · molette pour zoomer
+        </div>
+        <div id="besoins-detail" style="position:absolute;left:12px;top:12px;max-width:340px;display:none;padding:12px;border-radius:12px;background:#141026f2;border:1px solid #3a2f66;font-size:.8rem;line-height:1.45"></div>
+      </div>
     </div>
   </div>
 
@@ -1265,59 +1275,217 @@ async function inviterProche() {
 }
 
 // ── Déclencheurs entrants (S263) : webhooks vers l'assistant ────────────────────────
+const BESOINS_TEINTES = ['#b9a4ff', '#ffb38a', '#8fe3c0', '#f2cf6b', '#ff9bb8', '#8cc8ff', '#7fe0e6'];
+let BESOINS_VB = null, BESOINS_VB0 = null;
+
+function besoinsSvg(nom, attrs) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', nom);
+  for (const k in (attrs || {})) e.setAttribute(k, attrs[k]);
+  return e;
+}
+function besoinsApplique() {
+  const svg = document.querySelector('#besoins-arbre svg');
+  if (svg && BESOINS_VB) svg.setAttribute('viewBox', BESOINS_VB.join(' '));
+}
+function besoinsZoom(f, cx, cy) {
+  if (!BESOINS_VB) return;
+  const [x, y, w, h] = BESOINS_VB;
+  const px = cx === undefined ? x + w / 2 : cx, py = cy === undefined ? y + h / 2 : cy;
+  const nw = w / f, nh = h / f;
+  if (nw < 250 || nw > 9000) return;
+  BESOINS_VB = [px - (px - x) / f, py - (py - y) / f, nw, nh];
+  besoinsApplique();
+}
+function besoinsReset() { if (BESOINS_VB0) { BESOINS_VB = BESOINS_VB0.slice(); besoinsApplique(); } }
+
+function besoinsDetail(n, teinte) {
+  const box = document.getElementById('besoins-detail');
+  box.replaceChildren();
+  const t = document.createElement('div');
+  t.style.cssText = 'font-weight:700;font-size:.9rem;color:' + teinte;
+  t.textContent = n.label;
+  box.appendChild(t);
+  if (n.description) {
+    const d = document.createElement('div'); d.style.color = '#cbd5e1'; d.textContent = n.description; box.appendChild(d);
+  }
+  if (n.carte) {
+    const c = n.carte, l = document.createElement('div');
+    l.style.marginTop = '6px';
+    l.textContent = c.manque
+      ? 'Pas encore pris en charge.' + ((c.pistes || []).length ? ' Pistes : ' + c.pistes.map(x => (x && x.nom) || String(x)).join(' ; ') : '')
+      : c.capacites.length + ' outil(s) : ' + c.capacites.join(', ') + ' — briques : ' + c.briques.join(', ');
+    box.appendChild(l);
+  }
+  box.style.display = 'block';
+}
+
+function besoinsLignes(t, max) {
+  const out = []; let cur = '';
+  for (const m of String(t).split(/\s+/)) {
+    if (cur && (cur + ' ' + m).length > max) { out.push(cur); cur = m; } else cur = cur ? cur + ' ' + m : m;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 async function chargerBesoins() {
-  const arbre = document.getElementById('besoins-arbre');
+  const zone = document.getElementById('besoins-arbre');
   const resume = document.getElementById('besoins-resume');
-  if (!arbre) return;
+  if (!zone) return;
   try {
     const r = await fetch('/intentions');
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
-    arbre.replaceChildren();
+
+    const arbre = (d.domaines || []).map((dm, i) => ({
+      id: dm.id, label: dm.label, icone: dm.icone || '', niveau: 1, teinte: BESOINS_TEINTES[i % BESOINS_TEINTES.length],
+      enfants: (dm.sous_domaines || []).map(sd => ({
+        id: dm.id + '/' + sd.id, label: sd.label, icone: sd.icone || '', niveau: 2,
+        enfants: (sd.cartes || []).map(c => ({ id: c.id, label: c.label, description: c.description, carte: c, niveau: 3 })),
+      })),
+    }));
+    for (const dm of arbre) for (const sd of dm.enfants) { sd.teinte = dm.teinte; for (const c of sd.enfants) c.teinte = dm.teinte; }
+    const racine = { id: 'racine', label: 'Workplace', niveau: 0, teinte: '#8b8cf8', enfants: arbre };
+    const feuilles = n => n.enfants ? n.enfants.reduce((t, e) => t + feuilles(e), 0) : 1;
     let total = 0, couvertes = 0;
-    for (const dom of (d.domaines || [])) {
-      const titre = document.createElement('h3');
-      titre.style.cssText = 'margin:18px 0 6px;font-size:1rem';
-      titre.textContent = (dom.icone || '') + ' ' + dom.label;
-      arbre.appendChild(titre);
-      for (const sd of (dom.sous_domaines || [])) {
-        const st = document.createElement('div');
-        st.style.cssText = 'font-size:.78rem;color:#94a3b8;margin:8px 0 4px';
-        st.textContent = (sd.icone || '') + ' ' + sd.label;
-        arbre.appendChild(st);
-        const grille = document.createElement('div');
-        grille.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px';
-        for (const c of (sd.cartes || [])) {
-          total++;
-          if (!c.manque) couvertes++;
-          const carte = document.createElement('div');
-          carte.style.cssText = 'border:1px solid ' + (c.manque ? '#7f1d1d' : '#2d3148')
-            + ';border-radius:8px;padding:10px;background:#0f1117;cursor:pointer';
-          const t = document.createElement('div');
-          t.style.cssText = 'font-size:.88rem;font-weight:600';
-          t.textContent = (c.manque ? '❌ ' : '✅ ') + c.label;
-          const desc = document.createElement('div');
-          desc.style.cssText = 'font-size:.75rem;color:#94a3b8;margin-top:3px';
-          desc.textContent = c.description;
-          const det = document.createElement('div');
-          det.style.cssText = 'display:none;font-size:.75rem;margin-top:8px;color:#e2e8f0';
-          if (c.manque) {
-            det.textContent = 'Pas encore pris en charge.' + ((c.pistes || []).length ? ' Pistes : ' + c.pistes.join(' ; ') : '');
-          } else {
-            det.textContent = c.capacites.length + ' outil(s) — ' + c.capacites.join(', ') + ' · briques : ' + c.briques.join(', ');
-          }
-          carte.onclick = () => { det.style.display = det.style.display === 'none' ? 'block' : 'none'; };
-          carte.append(t, desc, det);
-          grille.appendChild(carte);
-        }
-        arbre.appendChild(grille);
+    for (const dm of arbre) for (const sd of dm.enfants) for (const c of sd.enfants) { total++; if (!c.carte.manque) couvertes++; }
+
+    const ouverts = new Set(['racine']);
+    const RAYON = { 0: 86, 1: 78, 2: 60, 3: 92 };
+    const BASE = { 1: 440, 2: 280, 3: 300 };   // distance parent → enfants, par niveau d'enfant
+    const ECART_MAX = 2.4;                      // éventail maximal (rad) autour de la direction « vers l'extérieur »
+
+    zone.replaceChildren();
+    const svg = besoinsSvg('svg', { width: '100%', height: '100%', style: 'cursor:grab;display:block' });
+    const gLiens = besoinsSvg('g'), gNoeuds = besoinsSvg('g');
+    svg.append(gLiens, gNoeuds);
+    zone.appendChild(svg);
+
+    // Disposition : les enfants d'une bulle ouverte s'étalent en éventail vers l'extérieur.
+    function placer(n) {
+      if (!n.enfants || !ouverts.has(n.id)) return;
+      const k = n.enfants.length, rc = RAYON[n.enfants[0].niveau], gap = 26;
+      if (n.niveau === 0) {
+        n.enfants.forEach((e, i) => {
+          e.ang = -Math.PI / 2 + i * 2 * Math.PI / k;
+          e.x = BASE[1] * Math.cos(e.ang); e.y = BASE[1] * Math.sin(e.ang);
+        });
+      } else {
+        let dist = BASE[n.enfants[0].niveau], pas = k > 1 ? (2 * rc + gap) / dist : 0;
+        if (k > 1 && (k - 1) * pas > ECART_MAX) { pas = ECART_MAX / (k - 1); dist = (2 * rc + gap) / pas; }
+        n.enfants.forEach((e, i) => {
+          e.ang = n.ang + (i - (k - 1) / 2) * pas;
+          e.x = n.x + dist * Math.cos(e.ang); e.y = n.y + dist * Math.sin(e.ang);
+        });
       }
+      n.enfants.forEach(placer);
     }
-    resume.textContent = couvertes + ' besoins sur ' + total + ' ont au moins un outil'
-      + ((d.non_classees && d.non_classees.total) ? ' · ' + d.non_classees.total + ' outil(s) pas encore classés' : '') + '.';
+
+    function lien(p, n) {
+      const mx = (p.x + n.x) / 2, my = (p.y + n.y) / 2;
+      const nx = -(n.y - p.y) * 0.12, ny = (n.x - p.x) * 0.12;   // courbure douce
+      gLiens.appendChild(besoinsSvg('path', {
+        d: 'M' + p.x + ',' + p.y + ' Q' + (mx + nx) + ',' + (my + ny) + ' ' + n.x + ',' + n.y,
+        fill: 'none', stroke: n.teinte, 'stroke-opacity': 0.5, 'stroke-width': n.niveau === 1 ? 2.4 : 1.8,
+      }));
+    }
+
+    function noeud(n) {
+      const g = besoinsSvg('g', { style: 'cursor:pointer;filter:drop-shadow(0 0 12px ' + n.teinte + '55)' });
+      const manque = n.carte && n.carte.manque;
+      const ouvert = ouverts.has(n.id);
+      let bas;   // ordonnée du bas du nœud (pour la pastille)
+      if (n.niveau === 3) {
+        const w = 196, h = 76;
+        g.appendChild(besoinsSvg('rect', { x: n.x - w / 2, y: n.y - h / 2, width: w, height: h, rx: 20, fill: '#161229' }));
+        g.appendChild(besoinsSvg('rect', {
+          x: n.x - w / 2, y: n.y - h / 2, width: w, height: h, rx: 20, fill: manque ? '#ef4444' : n.teinte, 'fill-opacity': manque ? 0.06 : 0.16,
+          stroke: manque ? '#ef4444' : n.teinte, 'stroke-opacity': manque ? 0.9 : 0.6, 'stroke-width': 2, 'stroke-dasharray': manque ? '6 4' : '',
+        }));
+        const lignes = besoinsLignes(n.label, 22).slice(0, 3);
+        lignes.forEach((l, i) => {
+          const t = besoinsSvg('text', { x: n.x, y: n.y - 4 + (i - (lignes.length - 1) / 2) * 18, 'text-anchor': 'middle', 'font-size': 14.5, 'font-weight': 600, fill: manque ? '#fca5a5' : '#f1f5f9' });
+          t.textContent = l; g.appendChild(t);
+        });
+        bas = n.y + h / 2;
+      } else {
+        const R = RAYON[n.niveau];
+        g.appendChild(besoinsSvg('circle', { cx: n.x, cy: n.y, r: R, fill: '#161229' }));
+        g.appendChild(besoinsSvg('circle', { cx: n.x, cy: n.y, r: R, fill: n.teinte, 'fill-opacity': n.niveau === 0 ? 0.2 : 0.14, stroke: n.teinte, 'stroke-opacity': 0.55, 'stroke-width': n.niveau === 0 ? 3 : 2 }));
+        if (n.niveau > 0 && n.icone) {
+          g.appendChild(besoinsSvg('circle', { cx: n.x, cy: n.y - R * 0.42, r: R * 0.3, fill: n.teinte, 'fill-opacity': 0.22 }));
+          const ic = besoinsSvg('text', { x: n.x, y: n.y - R * 0.42 + R * 0.11, 'text-anchor': 'middle', 'font-size': R * 0.32 });
+          ic.textContent = n.icone; g.appendChild(ic);
+        }
+        const lignes = besoinsLignes(n.label, n.niveau === 2 ? 12 : 14).slice(0, 3);
+        const y0 = n.niveau === 0 ? n.y - 2 : n.y + R * 0.22;
+        lignes.forEach((l, i) => {
+          const t = besoinsSvg('text', { x: n.x, y: y0 + i * (n.niveau === 0 ? 26 : 18), 'text-anchor': 'middle', 'font-size': n.niveau === 0 ? 24 : n.niveau === 1 ? 16 : 14, 'font-weight': n.niveau === 2 ? 600 : 700, fill: '#f8fafc' });
+          t.textContent = l; g.appendChild(t);
+        });
+        if (n.niveau === 0) {
+          const st = besoinsSvg('text', { x: n.x, y: n.y + 24, 'text-anchor': 'middle', 'font-size': 11, fill: '#a5a6d6' });
+          st.textContent = 'Ce que tu peux demander'; g.appendChild(st);
+        }
+        bas = n.y + R;
+      }
+      // Pastille : nombre de besoins sous une bulle fermée, « – » quand elle est ouverte ; outils / « ! » pour une carte.
+      const pastille = n.niveau === 3 ? (manque ? '!' : String(n.carte.capacites.length)) : (ouvert ? '–' : String(feuilles(n)));
+      g.appendChild(besoinsSvg('circle', { cx: n.x, cy: bas, r: 12, fill: (manque || (n.niveau < 3 && ouvert)) ? (manque ? '#ef4444' : '#64748b') : n.teinte }));
+      const pt = besoinsSvg('text', { x: n.x, y: bas + 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: '#0b0d14' });
+      pt.textContent = pastille; g.appendChild(pt);
+
+      g.onclick = (ev) => {
+        ev.stopPropagation();
+        if (bouge) return;
+        if (n.niveau === 3) { besoinsDetail(n, n.teinte); return; }
+        if (n.niveau > 0) { if (ouverts.has(n.id)) ouverts.delete(n.id); else ouverts.add(n.id); }
+        else if (ouverts.has('racine')) { ouverts.clear(); ouverts.add('racine'); }
+        document.getElementById('besoins-detail').style.display = 'none';
+        dessiner();
+      };
+      gNoeuds.appendChild(g);
+    }
+
+    function dessiner() {
+      gLiens.replaceChildren(); gNoeuds.replaceChildren();
+      racine.x = 0; racine.y = 0; racine.ang = 0;
+      placer(racine);
+      const rec = (n) => { if (!n.enfants || !ouverts.has(n.id)) return; for (const e of n.enfants) { lien(n, e); rec(e); } };
+      rec(racine);
+      const dessiner_noeuds = (n) => { noeud(n); if (n.enfants && ouverts.has(n.id)) n.enfants.forEach(dessiner_noeuds); };
+      dessiner_noeuds(racine);
+    }
+
+    let drag = null, bouge = false;
+    const asp = Math.max(0.6, zone.clientWidth / Math.max(1, zone.clientHeight));
+    const H = 1180;
+    BESOINS_VB0 = [-(H * asp) / 2, -H / 2, H * asp, H];
+    BESOINS_VB = BESOINS_VB0.slice();
+    besoinsApplique();
+    dessiner();
+
+    const pt = (ev) => {
+      const b = svg.getBoundingClientRect();
+      return [BESOINS_VB[0] + (ev.clientX - b.left) / b.width * BESOINS_VB[2], BESOINS_VB[1] + (ev.clientY - b.top) / b.height * BESOINS_VB[3]];
+    };
+    svg.onpointerdown = (ev) => { drag = { x: ev.clientX, y: ev.clientY, vb: BESOINS_VB.slice() }; bouge = false; svg.style.cursor = 'grabbing'; };
+    svg.onpointermove = (ev) => {
+      if (!drag) return;
+      if (Math.abs(ev.clientX - drag.x) + Math.abs(ev.clientY - drag.y) > 5) bouge = true;
+      const b = svg.getBoundingClientRect();
+      BESOINS_VB = [drag.vb[0] - (ev.clientX - drag.x) / b.width * drag.vb[2], drag.vb[1] - (ev.clientY - drag.y) / b.height * drag.vb[3], drag.vb[2], drag.vb[3]];
+      besoinsApplique();
+    };
+    svg.onpointerup = svg.onpointerleave = () => { drag = null; svg.style.cursor = 'grab'; };
+    svg.onclick = () => { document.getElementById('besoins-detail').style.display = 'none'; };
+    svg.addEventListener('wheel', (ev) => { ev.preventDefault(); const [px, py] = pt(ev); besoinsZoom(ev.deltaY < 0 ? 1.15 : 1 / 1.15, px, py); }, { passive: false });
+
+    resume.textContent = total + ' besoins · ' + couvertes + ' pris en charge · ' + (total - couvertes) + ' à faire'
+      + ((d.non_classees && d.non_classees.total) ? ' · ' + d.non_classees.total + ' outil(s) non classés' : '');
   } catch (e) {
-    arbre.replaceChildren();
-    resume.textContent = 'Impossible de charger la carte (' + e.message + ').';
+    zone.replaceChildren();
+    resume.textContent = 'Impossible de charger la carte (' + e.message + ')';
   }
 }
 

@@ -59,3 +59,15 @@ def test_onglet_besoins_present_et_branche_sur_intentions():
     assert 'id="vue-besoins"' in page
     assert "fetch('/intentions')" in page
     assert "if (v === 'besoins') chargerBesoins();" in page
+
+
+def test_onglet_besoins_est_une_toile_svg_zoomable():
+    page = client.get("/dashboard").text
+    assert 'id="besoins-arbre"' in page and 'id="besoins-detail"' in page
+    assert "besoinsZoom" in page and "createElementNS" in page
+
+
+def test_besoins_affiche_le_nom_des_pistes_pas_un_objet():
+    """Les pistes de /intentions sont des objets {nom} : `join` direct afficherait « [object Object] »."""
+    page = client.get("/dashboard").text
+    assert "c.pistes.map(x => (x && x.nom) || String(x))" in page
