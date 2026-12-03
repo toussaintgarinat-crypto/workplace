@@ -153,3 +153,77 @@ def test_okr_resultat_cle_maj_passe_la_valeur(http, faux_core):
     rep[("PATCH", "/api/kr/k1")] = _Rep(200, {"id": "k1", "valeurActuelle": 40})
     assert http.post("/resultats-cles/k1/modifier", json={"valeurActuelle": 40}).status_code == 200
     assert ("PATCH", "/api/kr/k1", {"valeurActuelle": 40}) in appels
+
+
+# ── lot 3 : calendrier, sprints/tâches, veille, webhooks, automatisations ────────
+
+def test_lot3_suppressions_destructives():
+    for nom in ("forge_evenement_supprimer", "forge_sprint_supprimer", "forge_tache_supprimer",
+                "forge_veille_source_supprimer", "forge_webhook_supprimer",
+                "forge_automatisation_supprimer"):
+        assert CAPS[nom]["sensibilite"] == "destructif" and CAPS[nom]["methode"] == "DELETE"
+
+
+def test_webhooks_sont_un_canal_de_sortie_sensible():
+    for nom in ("forge_webhook_creer", "forge_webhook_modifier"):
+        assert CAPS[nom]["sensibilite"] in ("donnees", "destructif")
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1/x", "http://localhost/x", "http://gateway:5100/", "http://169.254.169.254/",
+    "http://192.168.1.89/", "http://10.0.0.5/", "http://[::1]/", "file:///etc/passwd", "ftp://x.fr/",
+])
+def test_veille_refuse_les_cibles_internes(http, faux_core, url):
+    appels, _ = faux_core
+    r = http.post("/veille/sources", json={"nom": "x", "url": url})
+    assert r.status_code == 422 and not appels
+
+
+def test_webhook_exige_https_et_cible_publique(http, faux_core):
+    appels, _ = faux_core
+    assert http.post("/webhooks", json={"nom": "x", "url": "http://example.com/h"}).status_code == 422
+    assert http.post("/webhooks", json={"nom": "x", "url": "https://127.0.0.1/h"}).status_code == 422
+    assert not appels
+
+
+def test_url_publique_acceptee(http, faux_core, monkeypatch):
+    appels, rep = faux_core
+
+    async def fausse_resolution(self, hote, port, **kw):
+        return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr("asyncio.BaseEventLoop.getaddrinfo", fausse_resolution)
+    rep[("POST", "/api/webhooks")] = _Rep(200, {"id": "w1", "nom": "x", "secret": "s3cr3t"})
+    r = http.post("/webhooks", json={"nom": "x", "url": "https://example.com/h", "secret": "x"})
+    assert r.status_code == 200 and "secret" not in r.json()
+    assert appels[-1][2] == {"nom": "x", "url": "https://example.com/h"}  # secret du corps non transmis
+
+
+def test_webhooks_lister_masque_le_secret(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", "/api/webhooks")] = _Rep(200, [{"id": "w1", "nom": "x", "secret": "s3cr3t"}])
+    assert "secret" not in http.get("/webhooks").json()["webhooks"][0]
+
+
+def test_tache_renomme_les_champs_snake_vers_camel(http, faux_core):
+    appels, rep = faux_core
+    rep[("PATCH", "/api/tasks/t1")] = _Rep(200, {"id": "t1", "titre": "T"})
+    http.post("/taches/t1/modifier", json={"statut": "termine", "assigne_a": "Zoé", "sprint_id": "s1"})
+    assert ("PATCH", "/api/tasks/t1", {"statut": "termine", "assigneA": "Zoé", "sprintId": "s1"}) in appels
+
+
+def test_evenement_exige_titre_et_date(http, faux_core):
+    assert http.post("/calendrier", json={"titre": "x"}).status_code == 422
+    assert http.post("/calendrier", json={"dateDebut": "2027-01-01"}).status_code == 422
+
+
+def test_gestion_avancee_differee_derriere_competence_charger():
+    """~60 outils d'un coup noieraient le contexte du LLM : tout ce que S265 ajoute est de
+    niveau 1 (chargé à la demande, S90) ; les capacités historiques restent au niveau 0."""
+    historiques = {"forge_rag_chercher", "forge_factures_lister", "forge_crm_lister",
+                   "forge_paiement_etat", "forge_relances_apercu", "forge_rag_ingerer",
+                   "forge_lancer_agent", "forge_facture_creer", "forge_crm_creer"}
+    for nom in historiques:
+        assert CAPS[nom].get("niveau", 0) == 0
+    s265 = [c for n, c in CAPS.items() if n.startswith("forge_") and c.get("niveau") == 1]
+    assert len(s265) >= 60

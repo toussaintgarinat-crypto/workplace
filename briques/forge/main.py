@@ -1409,3 +1409,276 @@ async def okr_resultat_cle_modifier(kid: str, corps: dict = Body(...)):
     if not k:
         raise HTTPException(404, "Résultat clé introuvable.")
     return {"ok": True, **k, "message": "Résultat clé mis à jour."}
+
+
+# ── S265 lot 3 — calendrier, sprints & tâches, veille, webhooks, automatisations ─
+
+import ipaddress
+import socket
+from urllib.parse import urlsplit
+
+
+async def _exiger_url_publique(url: str, *, https: bool = False) -> None:
+    """Refuse toute URL qui vise le réseau interne (SSRF) : le core ira chercher (veille) ou
+    POSTer (webhook) cette adresse depuis le réseau Docker, où `gateway`, `127.0.0.1` ou le
+    HP sont joignables. Toutes les adresses résolues doivent être publiques (même règle que
+    `briques/ingestion/reseau.py`, S211 — recopiée : l'adaptateur est une image minimale)."""
+    morceaux = urlsplit(url or "")
+    if morceaux.scheme not in (("https",) if https else ("http", "https")) or not morceaux.hostname:
+        raise HTTPException(422, "URL invalide : " + ("https" if https else "http(s)") + " requis.")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            morceaux.hostname, morceaux.port or (443 if morceaux.scheme == "https" else 80),
+            type=socket.SOCK_STREAM)
+    except OSError:
+        raise HTTPException(422, "URL invalide : nom d'hôte introuvable.")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
+                or ip.is_reserved or ip.is_unspecified):
+            raise HTTPException(422, "URL refusée : elle vise une adresse non publique.")
+
+
+# ── Calendrier ────────────────────────────────────────────────────────────────────
+
+_CHAMPS_EVT = ("titre", "description", "dateDebut", "dateFin", "pole")
+
+
+@app.get("/calendrier", summary="Lister les événements du calendrier Forge (lecture)")
+async def calendrier_lister(debut: str | None = None, fin: str | None = None):
+    params = {k: v for k, v in (("debut", debut), ("fin", fin)) if v}
+    data = await _passer("GET", "/api/calendar/events", params=params)
+    return {"total": len(data), "evenements": data}
+
+
+@app.post("/calendrier", summary="Créer un événement du calendrier Forge (action)")
+async def calendrier_creer(corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip() or not corps.get("dateDebut"):
+        raise HTTPException(422, "Champs requis : 'titre' et 'dateDebut' (ISO 8601).")
+    e = await _passer("POST", "/api/calendar/events", json=_filtrer(corps, _CHAMPS_EVT))
+    return {"ok": True, **e, "message": f"Événement « {e.get('titre')} » créé."}
+
+
+@app.post("/calendrier/{eid}/modifier", summary="Modifier un événement (action)")
+async def calendrier_modifier(eid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_EVT)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_EVT)}.")
+    e = await _passer("PATCH", f"/api/calendar/events/{eid}", json=champs)
+    if not e:
+        raise HTTPException(404, "Événement introuvable.")
+    return {"ok": True, **e, "message": f"Événement « {e.get('titre')} » mis à jour."}
+
+
+@app.delete("/calendrier/{eid}", summary="Supprimer un événement (action destructive)")
+async def calendrier_supprimer(eid: str):
+    await _passer("DELETE", f"/api/calendar/events/{eid}")
+    return {"ok": True, "message": "Événement supprimé."}
+
+
+# ── Sprints & tâches (par pôle) ───────────────────────────────────────────────────
+
+@app.get("/poles/{pole_id}/sprints", summary="Lister les sprints d'un pôle (lecture)")
+async def sprints_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/sprints")
+    return {"total": len(data), "sprints": data}
+
+
+@app.post("/poles/{pole_id}/sprints", summary="Créer un sprint (action)")
+async def sprints_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("nom") or "").strip():
+        raise HTTPException(422, "Champ requis : 'nom'.")
+    s = await _passer("POST", f"/api/poles/{pole_id}/sprints", json=_filtrer(corps, ("nom", "objectif", "dateFin")))
+    return {"ok": True, **s, "message": f"Sprint « {s.get('nom')} » créé."}
+
+
+@app.post("/sprints/{sid}/modifier", summary="Modifier un sprint (action)")
+async def sprints_modifier(sid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "objectif", "statut", "dateFin"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, objectif, statut, dateFin.")
+    s = await _passer("PATCH", f"/api/sprints/{sid}", json=champs)
+    if not s:
+        raise HTTPException(404, "Sprint introuvable.")
+    return {"ok": True, **s, "message": f"Sprint « {s.get('nom')} » mis à jour."}
+
+
+@app.delete("/sprints/{sid}", summary="Supprimer un sprint (action destructive)")
+async def sprints_supprimer(sid: str):
+    await _passer("DELETE", f"/api/sprints/{sid}")
+    return {"ok": True, "message": "Sprint supprimé."}
+
+
+@app.get("/poles/{pole_id}/taches", summary="Lister les tâches d'un pôle (lecture)")
+async def taches_lister(pole_id: str, sprint_id: str | None = None):
+    data = await _passer("GET", f"/api/poles/{pole_id}/tasks",
+                         params={"sprintId": sprint_id} if sprint_id else None)
+    return {"total": len(data), "taches": data}
+
+
+@app.post("/poles/{pole_id}/taches", summary="Créer une tâche (action)")
+async def taches_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    charge = _filtrer(corps, ("titre", "description", "priorite"))
+    if corps.get("sprint_id"):
+        charge["sprintId"] = corps["sprint_id"]
+    if corps.get("assigne_a"):
+        charge["assigneA"] = corps["assigne_a"]
+    t = await _passer("POST", f"/api/poles/{pole_id}/tasks", json=charge)
+    return {"ok": True, **t, "message": f"Tâche « {t.get('titre')} » créée."}
+
+
+@app.post("/taches/{tid}/modifier", summary="Modifier une tâche / la faire avancer (action)")
+async def taches_modifier(tid: str, corps: dict = Body(...)):
+    charge = _filtrer(corps, ("titre", "description", "statut", "priorite"))
+    if corps.get("sprint_id"):
+        charge["sprintId"] = corps["sprint_id"]
+    if corps.get("assigne_a"):
+        charge["assigneA"] = corps["assigne_a"]
+    if not charge:
+        raise HTTPException(422, "Au moins un champ à modifier : titre, description, statut, "
+                                 "priorite, assigne_a, sprint_id.")
+    t = await _passer("PATCH", f"/api/tasks/{tid}", json=charge)
+    if not t:
+        raise HTTPException(404, "Tâche introuvable.")
+    return {"ok": True, **t, "message": f"Tâche « {t.get('titre')} » mise à jour."}
+
+
+@app.delete("/taches/{tid}", summary="Supprimer une tâche (action destructive)")
+async def taches_supprimer(tid: str):
+    await _passer("DELETE", f"/api/tasks/{tid}")
+    return {"ok": True, "message": "Tâche supprimée."}
+
+
+# ── Veille (sources RSS/web + articles) ───────────────────────────────────────────
+
+@app.get("/veille/sources", summary="Lister les sources de veille (lecture)")
+async def veille_sources_lister():
+    data = await _passer("GET", "/api/veille/sources")
+    return {"total": len(data), "sources": data}
+
+
+@app.post("/veille/sources", summary="Ajouter une source de veille (action)")
+async def veille_source_ajouter(corps: dict = Body(...)):
+    nom = (corps.get("nom") or "").strip()
+    if not nom or not corps.get("url"):
+        raise HTTPException(422, "Champs requis : 'nom' et 'url'.")
+    if corps.get("type") not in (None, "rss", "web"):
+        raise HTTPException(422, "'type' doit être 'rss' ou 'web'.")
+    await _exiger_url_publique(corps["url"])
+    s = await _passer("POST", "/api/veille/sources", json=_filtrer(corps, ("nom", "url", "type")))
+    return {"ok": True, **s, "message": f"Source « {s.get('nom')} » ajoutée."}
+
+
+@app.post("/veille/sources/{sid}/modifier", summary="Modifier une source de veille (action)")
+async def veille_source_modifier(sid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "url", "type", "enabled"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, url, type, enabled.")
+    if champs.get("type") not in (None, "rss", "web"):
+        raise HTTPException(422, "'type' doit être 'rss' ou 'web'.")
+    if "url" in champs:
+        await _exiger_url_publique(champs["url"])
+    s = await _passer("PATCH", f"/api/veille/sources/{sid}", json=champs)
+    if not s:
+        raise HTTPException(404, "Source introuvable.")
+    return {"ok": True, **s, "message": f"Source « {s.get('nom')} » mise à jour."}
+
+
+@app.delete("/veille/sources/{sid}", summary="Supprimer une source de veille (action destructive)")
+async def veille_source_supprimer(sid: str):
+    await _passer("DELETE", f"/api/veille/sources/{sid}")
+    return {"ok": True, "message": "Source supprimée."}
+
+
+@app.post("/veille/sources/{sid}/relever", summary="Relever une source maintenant (action)")
+async def veille_source_relever(sid: str):
+    """Proxy → `POST /api/veille/fetch/{id}` : le core va chercher le flux et range les
+    nouveaux articles. L'URL de la source a été contrôlée à son ajout."""
+    d = await _passer("POST", f"/api/veille/fetch/{sid}", timeout=40, introuvable="Source introuvable.")
+    return {"ok": True, **(d if isinstance(d, dict) else {"resultat": d})}
+
+
+@app.get("/veille/articles", summary="Lister les derniers articles de veille (lecture)")
+async def veille_articles_lister(source_id: str | None = None):
+    data = await _passer("GET", "/api/veille/articles",
+                         params={"sourceId": source_id} if source_id else None)
+    return {"total": len(data), "articles": data}
+
+
+# ── Webhooks sortants ─────────────────────────────────────────────────────────────
+
+@app.get("/webhooks", summary="Lister les webhooks (lecture, secret masqué)")
+async def webhooks_lister():
+    data = await _passer("GET", "/api/webhooks")
+    return {"total": len(data), "webhooks": [{k: v for k, v in w.items() if k != "secret"} for w in data]}
+
+
+@app.post("/webhooks", summary="Créer un webhook sortant (action)")
+async def webhooks_creer(corps: dict = Body(...)):
+    nom = (corps.get("nom") or "").strip()
+    if not nom or not corps.get("url"):
+        raise HTTPException(422, "Champs requis : 'nom' et 'url'.")
+    await _exiger_url_publique(corps["url"], https=True)
+    w = await _passer("POST", "/api/webhooks", json=_filtrer(corps, ("nom", "url", "events")))
+    w.pop("secret", None)
+    return {"ok": True, **w, "message": f"Webhook « {nom} » créé."}
+
+
+@app.post("/webhooks/{wid}/modifier", summary="Modifier / activer / désactiver un webhook (action)")
+async def webhooks_modifier(wid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "url", "events", "enabled"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, url, events, enabled.")
+    if "url" in champs:
+        await _exiger_url_publique(champs["url"], https=True)
+    w = await _passer("PATCH", f"/api/webhooks/{wid}", json=champs)
+    if not w:
+        raise HTTPException(404, "Webhook introuvable.")
+    w.pop("secret", None)
+    return {"ok": True, **w, "message": "Webhook mis à jour."}
+
+
+@app.delete("/webhooks/{wid}", summary="Supprimer un webhook (action destructive)")
+async def webhooks_supprimer(wid: str):
+    await _passer("DELETE", f"/api/webhooks/{wid}")
+    return {"ok": True, "message": "Webhook supprimé."}
+
+
+# ── Automatisations ───────────────────────────────────────────────────────────────
+
+_CHAMPS_AUTO = ("nom", "description", "trigger", "conditions", "actions", "actif")
+
+
+@app.get("/automatisations", summary="Lister les règles d'automatisation (lecture)")
+async def automatisations_lister():
+    data = await _passer("GET", "/api/automation")
+    return {"total": len(data), "regles": data}
+
+
+@app.post("/automatisations", summary="Créer une règle d'automatisation (action)")
+async def automatisations_creer(corps: dict = Body(...)):
+    if not (corps.get("nom") or "").strip() or not (corps.get("trigger") or "").strip():
+        raise HTTPException(422, "Champs requis : 'nom' et 'trigger'.")
+    r = await _passer("POST", "/api/automation", json=_filtrer(corps, _CHAMPS_AUTO))
+    return {"ok": True, **r, "message": f"Règle « {r.get('nom')} » créée."}
+
+
+@app.post("/automatisations/{aid}/modifier", summary="Modifier / activer / désactiver une règle (action)")
+async def automatisations_modifier(aid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, tuple(c for c in _CHAMPS_AUTO if c != "description"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, trigger, conditions, actions, actif.")
+    r = await _passer("PATCH", f"/api/automation/{aid}", json=champs)
+    if not r:
+        raise HTTPException(404, "Règle introuvable.")
+    return {"ok": True, **r, "message": f"Règle « {r.get('nom')} » mise à jour."}
+
+
+@app.delete("/automatisations/{aid}", summary="Supprimer une règle (action destructive)")
+async def automatisations_supprimer(aid: str):
+    await _passer("DELETE", f"/api/automation/{aid}")
+    return {"ok": True, "message": "Règle supprimée."}
