@@ -9,6 +9,7 @@ import os
 import httpx
 
 import approbations
+import approbations_mail
 import orchestrateur
 
 logger = logging.getLogger(__name__)
@@ -17,13 +18,14 @@ _ICONES = {"approuvee": "✅ Approuvée", "refusee": "❌ Refusée", "expiree": 
            "executee": "✅ Exécutée", "echec": "⚠️ Échec"}
 
 
-def charge_notification(demande: dict, relance: bool = False) -> dict:
+def charge_notification(demande: dict, relance: bool = False, code_par_mail: bool = False) -> dict:
     prerequis = demande.get("prerequis") or {}
     return {"id": demande["id"], "resume": demande["resume"],
             "sensibilite": demande["sensibilite"],
             "utilisateur": demande["utilisateur"],
             "prerequis_ok": all(prerequis.values()) if prerequis else True,
-            "relance": relance, "expire_a": demande["expire_a"]}
+            "relance": relance, "expire_a": demande["expire_a"],
+            "code_par_mail": bool(code_par_mail)}   # le code lui-même n'est JAMAIS dans la charge
 
 
 def texte_final(demande: dict) -> str:
@@ -61,8 +63,14 @@ def _messages_valides(brut) -> list[dict]:
 
 async def notifier(registre, demande: dict, relance: bool = False) -> None:
     try:
+        # S261 : le code d'un destructif part par E-MAIL (autre canal = double vérification).
+        code_par_mail = False
+        if demande.get("sensibilite") == "destructif" and demande.get("id"):
+            ligne = approbations.lire(demande["id"]) or {}
+            if ligne.get("statut") == "en_attente":
+                code_par_mail = await approbations_mail.envoyer_code(ligne, ligne.get("code"))
         rep = await _poster(registre, "/approbation/notifier",
-                            charge_notification(demande, relance))
+                            charge_notification(demande, relance, code_par_mail))
         messages = _messages_valides(rep.get("messages") if isinstance(rep, dict) else None)
         if messages and demande.get("id"):
             if relance:   # on garde les messages d'avant : ils restent éditables
