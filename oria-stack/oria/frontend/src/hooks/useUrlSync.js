@@ -9,7 +9,7 @@ import { useEffect, useRef } from 'react'
 //
 // Grammaire du hash :
 //   #/                         accueil (aucun monde)
-//   #/feed | #/discovery | #/network | #/conductor | #/jardin | #/mydocs
+//   #/feed | #/discovery | #/network | #/conductor | #/jardin | #/mydocs | #/settings
 //                              vues globales (indépendantes d'un monde)
 //   #/w/<worldId>              monde ouvert, aucun overlay
 //   #/w/<worldId>/<kind>       overlay lié au monde : map | agents | ipcra | members
@@ -20,7 +20,7 @@ import { useEffect, useRef } from 'react'
 // membre/conseil/scope non sérialisable) ne sont volontairement pas deep-linkées :
 // on retombe alors sur `#/w/<worldId>` (le monde reste partageable).
 
-const VUES_GLOBALES = ['feed', 'discovery', 'network', 'conductor', 'jardin', 'mydocs']
+const VUES_GLOBALES = ['feed', 'discovery', 'network', 'conductor', 'jardin', 'mydocs', 'settings']
 const VUES_MONDE    = ['map', 'agents', 'ipcra', 'members'] // overlays sérialisables liés au monde
 
 export function serializeNav({ worldActif, vue, roomsOuvertes }) {

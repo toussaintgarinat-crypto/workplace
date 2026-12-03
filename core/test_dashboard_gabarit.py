@@ -50,3 +50,12 @@ def test_la_page_est_servie_entiere():
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
     assert r.text.rstrip().endswith("</html>"), "page tronquée"
+
+
+def test_onglet_besoins_present_et_branche_sur_intentions():
+    """L'onglet « Besoins » (carte Kompa) lit /intentions : on garde le câblage onglet → vue → fetch."""
+    page = client.get("/dashboard").text
+    assert 'data-vue="besoins"' in page
+    assert 'id="vue-besoins"' in page
+    assert "fetch('/intentions')" in page
+    assert "if (v === 'besoins') chargerBesoins();" in page

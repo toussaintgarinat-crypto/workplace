@@ -243,8 +243,29 @@
     "conseilLabel": "🏛 Council {{heure}}",
     "legendConseil": "🏛 Council",
     "legendArrete": "📑 Decree",
-    "months": ["January","February","March","April","May","June","July","August","September","October","November","December"],
-    "days": ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
+    "months": [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December"
+    ],
+    "days": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun"
+    ]
   },
   "vocal": {
     "you": "(you)",
@@ -496,7 +517,13 @@
     "gdpr": "Personal data (GDPR)",
     "exportData": "📤 Export my data",
     "deleteAccount": "🗑 Delete my account",
-    "confirmDelete": "Permanently delete your account? This action is irreversible."
+    "confirmDelete": "Permanently delete your account? This action is irreversible.",
+    "profile": "Profile",
+    "interface": "Interface",
+    "hideMenu": "Hide the menu",
+    "hideMenuHint": "The ☰ button at the top left brings it back.",
+    "hideMenuShort": "Hide menu",
+    "showMenu": "Show menu"
   },
   "documents": {
     "titleSuffix": " — Documents",
