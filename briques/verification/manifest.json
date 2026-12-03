@@ -1,0 +1,23 @@
+{
+  "nom": "verification",
+  "famille": "metier",
+  "version": "0.1.0",
+  "description": "Service de vérification par code à usage unique (double vérification) pour les autres solutions : demande un code à 6 chiffres envoyé par e-mail ou SMS (via la brique telephonie), puis vérifie le code saisi (essais limités, durée courte, usage unique, cadence limitée par destinataire). Le code n'est jamais renvoyé, stocké en clair ni journalisé. Simulé dry_run par défaut. Volontairement sans capacité d'assistant : l'assistant ne doit pas pouvoir faire envoyer des codes à des tiers ; la brique est appelée par le Cœur et les solutions, pas par le LLM.",
+  "role": "verification",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/verification",
+  "port": 6300,
+  "url_sante": "http://host.docker.internal:6300/sante",
+  "depends_on": [],
+  "offre": [
+    "code_usage_unique",
+    "canaux_email_sms",
+    "essais_limites",
+    "cadence_limitee",
+    "dry_run_par_defaut",
+    "multi_tenant_par_cle"
+  ],
+  "capacites": [],
+  "taches": []
+}
