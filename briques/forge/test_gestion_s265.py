@@ -401,3 +401,123 @@ def test_tva_zero_est_une_valeur_valide(http, faux_core):
     rep[("PATCH", "/api/facturation/d1")] = _Rep(200, {"id": "d1"})
     assert http.post("/facturation/d1/modifier", json={"tva_taux": 0}).status_code == 200
     assert [j for m, c, j in appels if m == "PATCH"][0]["lignes"][0]["tva"] == 0.0
+
+
+# ── S266 : plusieurs structures (facturation, CRM, identité d'émetteur) ───────────
+
+V1, V2 = "v1", "v2"
+DEUX_STRUCTURES = [{"id": V1, "nom": "Atelier Bois"}, {"id": V2, "nom": "Studio Image"}]
+
+
+def _poles(rep, vid, pole):
+    rep[("GET", f"/api/ventures/{vid}/poles")] = _Rep(200, [{"id": pole, "type": "sales"}, {"id": "autre", "type": "ops"}])
+
+
+def test_facture_rangee_dans_sa_structure(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", f"/api/ventures/{V1}/poles")] = _Rep(200, [{"id": "pole-ops", "type": "ops"}, {"id": "pole-v1", "type": "sales"}])
+    rep[("POST", "/api/facturation")] = _Rep(200, {"id": "f1", "numero": "FACT-AB-2026-0001", "clientNom": "C", "totalTtc": 12})
+    r = http.post("/facturation", json={"client": "C", "lignes": [{"description": "x", "prix_unitaire": 10}], "venture_id": V1})
+    assert r.status_code == 200
+    envoye = [j for m, c, j in appels if (m, c) == ("POST", "/api/facturation")][0]
+    assert envoye["poleId"] == "pole-v1" and "venture_id" not in envoye
+
+
+def test_plusieurs_structures_sans_venture_id_refuse_de_deviner(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/ventures")] = _Rep(200, DEUX_STRUCTURES)
+    r = http.post("/facturation", json={"client": "C", "lignes": [{"description": "x", "prix_unitaire": 1}]})
+    assert r.status_code == 422 and "venture_id" in r.json()["detail"] and "Atelier Bois" in r.json()["detail"]
+    assert http.post("/crm", json={"nom": "P"}).status_code == 422
+    assert http.get("/crm").status_code == 422
+    assert not [1 for m, *_ in appels if m == "POST"]
+
+
+def test_une_seule_structure_garde_le_comportement_historique(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/ventures")] = _Rep(200, [{"id": V1, "nom": "Workplace"}])
+    rep[("POST", "/api/facturation")] = _Rep(200, {"id": "f1", "numero": "FACT-2026-0001", "clientNom": "C"})
+    assert http.post("/facturation", json={"client": "C", "lignes": [{"description": "x", "prix_unitaire": 1}]}).status_code == 200
+    envoye = [j for m, c, j in appels if (m, c) == ("POST", "/api/facturation")][0]
+    assert "poleId" not in envoye
+
+
+def test_venture_id_invalide_refuse(http, faux_core):
+    assert http.post("/facturation", json={"client": "C", "lignes": [{"description": "x"}], "venture_id": "../x"}).status_code == 422
+    assert http.get("/facturation", params={"venture_id": "a b"}).status_code == 422
+
+
+def test_lister_par_structure_recalcule_le_ca(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", "/api/facturation")] = _Rep(200, {"items": [
+        {"id": "1", "numero": "A", "type": "facture", "statut": "payée", "totalTtc": 100, "poleId": "p1"},
+        {"id": "2", "numero": "B", "type": "facture", "statut": "envoyée", "totalTtc": 50, "poleId": "p1"},
+        {"id": "3", "numero": "C", "type": "facture", "statut": "payée", "totalTtc": 999, "poleId": "p2"},
+        {"id": "4", "numero": "D", "type": "devis", "statut": "brouillon", "totalTtc": 7, "poleId": None}],
+        "stats": {"caTotal": 1099, "caEnAttente": 50, "nbFactures": 3, "nbDevis": 1}})
+    rep[("GET", "/api/poles")] = _Rep(200, [{"id": "p1", "ventureId": V1}, {"id": "p2", "ventureId": V2}])
+    d = http.get("/facturation", params={"venture_id": V1}).json()
+    assert [x["numero"] for x in d["documents"]] == ["A", "B"]
+    assert d["ca"] == {"encaisse": 100, "en_attente": 50, "nb_factures": 2, "nb_devis": 0}
+    tout = http.get("/facturation").json()
+    assert tout["total"] == 4 and tout["ca"]["encaisse"] == 1099          # CA global inchangé
+    par_num = {x["numero"]: x["venture_id"] for x in tout["documents"]}
+    assert par_num == {"A": V1, "B": V1, "C": V2, "D": None}
+
+
+def test_crm_range_dans_le_pole_de_la_structure(http, faux_core):
+    appels, rep = faux_core
+    _poles(rep, V2, "pole-v2")
+    rep[("POST", "/api/poles/pole-v2/crm")] = _Rep(200, {"id": "l1", "nom": "P", "statut": "prospect"})
+    assert http.post("/crm", json={"nom": "P", "venture_id": V2}).status_code == 200
+    assert ("POST", "/api/poles/pole-v2/crm", {"nom": "P"}) in appels
+
+
+def _venture(profil=None, nom="Atelier Bois"):
+    return _Rep(200, {"id": V1, "nom": nom, "profilEntreprise": profil or {}})
+
+
+def test_emetteur_definir_fusionne_sans_toucher_au_reste_du_profil(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", f"/api/ventures/{V1}")] = _venture({"organisation": "x", "clients": ["a"], "emetteur": {"ville": "Toulouse", "iban": "FR7630006000011234567890189"}})
+    rep[("PATCH", f"/api/ventures/{V1}")] = _Rep(200, {"id": V1})
+    r = http.post(f"/gestion/ventures/{V1}/emetteur", json={
+        "siret": "123 456 789 01234", "adresse": "1 rue X", "iban": "", "inconnu": "ignoré"})
+    assert r.status_code == 200
+    profil = [j for m, c, j in appels if m == "PATCH"][0]["profilEntreprise"]
+    assert profil["organisation"] == "x" and profil["clients"] == ["a"]           # reste intact
+    assert profil["emetteur"] == {"ville": "Toulouse", "siret": "12345678901234", "adresse": "1 rue X"}  # iban retiré
+
+
+def test_emetteur_validations(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", f"/api/ventures/{V1}")] = _venture()
+    for mauvais in ({"siret": "123"}, {"tva_intracom": "1"}, {"iban": "nimporte"}, {"prefixe_facture": "***"}, {}):
+        assert http.post(f"/gestion/ventures/{V1}/emetteur", json=mauvais).status_code == 422
+    assert not [1 for m, *_ in appels if m == "PATCH"]
+
+
+def test_emetteur_lire_dit_ce_qui_manque(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", f"/api/ventures/{V1}")] = _venture({"emetteur": {"siret": "12345678901234"}})
+    d = http.get(f"/gestion/ventures/{V1}/emetteur").json()
+    assert d["manquants"] == ["adresse"] and d["pret_a_facturer"] is False
+    assert d["emetteur"]["raison_sociale"] == "Atelier Bois"        # retombe sur le nom de la venture
+    assert "profil" not in d
+
+
+def test_facture_lire_expose_la_structure_et_son_emetteur(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", "/api/facturation/f1")] = _Rep(200, {"id": "f1", "numero": "N", "poleId": "p1", "lignes": "[]"})
+    rep[("GET", "/api/poles/p1")] = _Rep(200, {"id": "p1", "ventureId": V1})
+    rep[("GET", f"/api/ventures/{V1}")] = _venture({"emetteur": {"siret": "12345678901234", "adresse": "x"}})
+    d = http.get("/facturation/f1").json()
+    assert d["venture_id"] == V1 and d["emetteur_manquant"] == [] and d["emetteur"]["siret"] == "12345678901234"
+
+
+def test_manifeste_s266():
+    for nom in ("forge_factures_lister", "forge_facture_creer", "forge_crm_lister", "forge_crm_creer"):
+        assert "venture_id" in CAPS[nom]["params"]
+    assert CAPS["forge_venture_emetteur_definir"]["sensibilite"] == "donnees"
+    assert CAPS["forge_venture_emetteur_lire"]["action"] is False
+    assert "SIRET" in CAPS["forge_facture_envoyer"]["description"]

@@ -28,6 +28,7 @@ import asyncio
 import contextvars
 import json
 import os
+import re
 import time
 
 import httpx
@@ -412,25 +413,50 @@ def _resume_facture(d: dict) -> dict:
         "date_emission": d.get("dateEmission") or None,
         "date_echeance": d.get("dateEcheance") or None,
         "date_paiement": d.get("datePaiement") or None,
+        "pole_id": d.get("poleId") or None,
     }
 
 
 @app.get("/facturation", summary="Lister les devis/factures + chiffre d'affaires (lecture)")
-async def facturation_lister(type: str | None = None, statut: str | None = None):
+async def facturation_lister(type: str | None = None, statut: str | None = None,
+                             venture_id: str | None = None):
     """Proxy authentifié → `GET /api/facturation`. Lecture seule.
 
     `type` filtre (`facture`/`devis`) ; `statut` filtre côté adaptateur (ex.
-    « impayés » = factures `envoyée`). Renvoie les résumés + les stats de CA
-    (encaissé, en attente) calculées par le core.
+    « impayés » = factures `envoyée`). `venture_id` (S266) ne garde que les documents d'UNE
+    structure et recalcule le chiffre d'affaires sur ce périmètre ; chaque document porte son
+    `venture_id` (None = non rattaché à une structure). Renvoie les résumés + le CA.
     """
     params = {"type": type} if type in ("facture", "devis") else {}
+    if venture_id and not _RE_ID.match(str(venture_id)):
+        raise HTTPException(422, "'venture_id' invalide.")
     async with await _client(timeout=30) as client:
         r = await _appel_protege(client, "GET", "/api/facturation", params=params)
-    data = _json_ou_erreur(r)
-    items = [_resume_facture(d) for d in data.get("items", [])]
+        data = _json_ou_erreur(r)
+        poles = {}
+        try:
+            poles = {p["id"]: p.get("ventureId")
+                     for p in _json_ou_erreur(await _appel_protege(client, "GET", "/api/poles"))}
+        except (HTTPException, KeyError, TypeError):
+            pass  # sans correspondance pôle→structure : tout reste « non rattaché »
+    docs = data.get("items", [])
+    for d in docs:
+        d["_venture_id"] = poles.get(d.get("poleId"))
+    if venture_id:
+        docs = [d for d in docs if d["_venture_id"] == venture_id]
+        stats = {"caTotal": sum((d.get("totalTtc") or 0) for d in docs if d.get("statut") == "payée"),
+                 "caEnAttente": sum((d.get("totalTtc") or 0) for d in docs if d.get("statut") in ("envoyée", "envoyé")),
+                 "nbFactures": sum(1 for d in docs if d.get("type") == "facture"),
+                 "nbDevis": sum(1 for d in docs if d.get("type") == "devis")}
+    else:
+        stats = data.get("stats", {})
+    items = []
+    for d in docs:
+        resume = _resume_facture(d)
+        resume["venture_id"] = d["_venture_id"]
+        items.append(resume)
     if statut:
         items = [i for i in items if i["statut"] == statut]
-    stats = data.get("stats", {})
     return {
         "total": len(items),
         "documents": items,
@@ -481,6 +507,9 @@ async def facturation_creer(corps: dict = Body(...)):
         "dateEcheance": corps.get("echeance") or None,
     }
     async with await _client(timeout=30) as client:
+        pole_id = await _structure_cible(client, corps.get("venture_id"))
+        if pole_id:
+            charge["poleId"] = pole_id  # le core numérote alors dans la suite de la structure
         r = await _appel_protege(client, "POST", "/api/facturation", json=charge)
     doc = _json_ou_erreur(r)
     resume = _resume_facture(doc)
@@ -580,6 +609,31 @@ async def _resoudre_pole_crm(client: httpx.AsyncClient, venture_id: str | None =
     return _pole_crm_cache
 
 
+_RE_ID = re.compile(r"^[\w-]{1,64}$")
+
+
+async def _structure_cible(client: httpx.AsyncClient, venture_id: str | None) -> str | None:
+    """S266 — plusieurs structures. Renvoie l'id du pôle commercial de la structure visée.
+
+    • `venture_id` fourni → son pôle (créances et prospects rangés dans SA structure) ;
+    • absent et UNE seule structure (ou liste illisible) → None : comportement historique ;
+    • absent et PLUSIEURS structures → 422. On refuse de deviner : une facture ou un prospect
+      rangé dans la mauvaise entité, c'est une numérotation et une comptabilité faussées."""
+    if venture_id:
+        if not _RE_ID.match(str(venture_id)):
+            raise HTTPException(422, "'venture_id' invalide.")
+        return await _resoudre_pole_crm(client, venture_id)
+    try:
+        ventures = _json_ou_erreur(await _appel_protege(client, "GET", "/api/ventures"))
+    except HTTPException:
+        return None
+    if isinstance(ventures, list) and len(ventures) > 1:
+        noms = ", ".join(f"« {v.get('nom')} »" for v in ventures[:6])
+        raise HTTPException(422, f"Tu gères plusieurs structures ({noms}) : précise `venture_id` "
+                                 "(liste : forge_ventures_lister).")
+    return None
+
+
 _CHAMPS_LEAD = ("nom", "email", "telephone", "entreprise", "statut", "valeur", "notes")
 
 
@@ -620,14 +674,14 @@ def _resume_lead(d: dict) -> dict:
 
 
 @app.get("/crm", summary="Lister les prospects + pipeline commercial (lecture)")
-async def crm_lister(statut: str | None = None):
+async def crm_lister(statut: str | None = None, venture_id: str | None = None):
     """Proxy authentifié → `GET /api/poles/{pole}/crm`. Lecture seule.
 
     Renvoie les prospects (filtrés par `statut` si fourni) et un récapitulatif de
     pipeline : valeur totale estimée + ventilation par statut (nombre et valeur).
     """
     async with await _client(timeout=30) as client:
-        pole_id = await _resoudre_pole_crm(client)
+        pole_id = await _structure_cible(client, venture_id) or await _resoudre_pole_crm(client)
         params = {"statut": statut} if statut else {}
         r = await _appel_protege(client, "GET", f"/api/poles/{pole_id}/crm", params=params)
     leads = _json_ou_erreur(r)
@@ -660,7 +714,7 @@ async def crm_creer(corps: dict = Body(...)):
     charge = {k: corps[k] for k in _CHAMPS_LEAD if corps.get(k) is not None}
     charge["nom"] = nom
     async with await _client(timeout=30) as client:
-        pole_id = await _resoudre_pole_crm(client)
+        pole_id = await _structure_cible(client, corps.get("venture_id")) or await _resoudre_pole_crm(client)
         r = await _appel_protege(client, "POST", f"/api/poles/{pole_id}/crm", json=charge)
     lead = _json_ou_erreur(r)
     return {"ok": True, **_resume_lead(lead),
@@ -1151,14 +1205,26 @@ async def documents_supprimer(doc_id: str):
 
 @app.get("/facturation/{did}", summary="Détail d'un devis/facture (lecture)")
 async def facturation_lire(did: str):
-    """Proxy authentifié → `GET /api/facturation/{id}`. Lecture seule (lignes comprises)."""
+    """Proxy authentifié → `GET /api/facturation/{id}`. Lecture seule (lignes comprises).
+    Pour un document rattaché à une structure : son `venture_id` et son identité d'émetteur."""
     async with await _client(timeout=20) as client:
         r = await _appel_protege(client, "GET", f"/api/facturation/{did}")
-    if r.status_code == 404:
-        raise HTTPException(404, "Document introuvable.")
-    d = _json_ou_erreur(r)
+        if r.status_code == 404:
+            raise HTTPException(404, "Document introuvable.")
+        d = _json_ou_erreur(r)
+        structure = None
+        if d.get("poleId"):
+            try:
+                pole = _json_ou_erreur(await _appel_protege(client, "GET", f"/api/poles/{d['poleId']}"))
+                if pole.get("ventureId"):
+                    structure = await _identite_structure(client, pole["ventureId"])
+            except HTTPException:
+                structure = None
     return {**_resume_facture(d), "email": d.get("clientEmail"), "notes": d.get("notes"),
-            "conditions": d.get("conditions"), "lignes": d.get("lignes")}
+            "conditions": d.get("conditions"), "lignes": d.get("lignes"),
+            "venture_id": structure["venture_id"] if structure else None,
+            "emetteur": structure["emetteur"] if structure else None,
+            "emetteur_manquant": structure["manquants"] if structure else []}
 
 
 @app.post("/facturation/{did}/modifier", summary="Modifier un devis/facture (action)")
@@ -1710,6 +1776,92 @@ async def automatisations_modifier(aid: str, corps: dict = Body(...)):
 async def automatisations_supprimer(aid: str):
     await _passer("DELETE", f"/api/automation/{aid}")
     return {"ok": True, "message": "Règle supprimée."}
+
+
+# ── S266 — plusieurs structures : identité d'émetteur d'une venture ──────────────────
+#
+# Les mentions légales d'une structure vivent dans `profilEntreprise.emetteur` de sa venture
+# (JSONB, aucune migration). Le core PATCH remplace `profilEntreprise` EN ENTIER : on lit,
+# on fusionne le seul sous-objet `emetteur`, on réécrit — le reste du profil (entretien
+# d'audit, clients…) n'est jamais touché.
+
+_CHAMPS_EMETTEUR = ("raison_sociale", "forme_juridique", "siret", "tva_intracom", "adresse", "code_postal",
+                    "ville", "capital", "rcs", "email", "telephone", "iban", "bic", "mention_tva",
+                    "prefixe_facture")
+_OBLIGATOIRES_EMETTEUR = ("raison_sociale", "siret", "adresse")
+
+
+def _valider_emetteur(champs: dict) -> dict:
+    """Normalise et contrôle les mentions (une chaîne vide = retirer le champ)."""
+    out = {}
+    for k, v in champs.items():
+        v = "" if v is None else str(v).strip()
+        if len(v) > 300:
+            raise HTTPException(422, f"'{k}' est trop long (300 caractères max).")
+        if v and k == "siret":
+            v = re.sub(r"\s", "", v)
+            if not re.fullmatch(r"\d{14}", v):
+                raise HTTPException(422, "'siret' doit comporter 14 chiffres.")
+        elif v and k == "tva_intracom":
+            v = re.sub(r"\s", "", v).upper()
+            if not re.fullmatch(r"[A-Z]{2}[0-9A-Z]{2,12}", v):
+                raise HTTPException(422, "'tva_intracom' invalide (ex. FR12345678901).")
+        elif v and k == "iban":
+            v = re.sub(r"\s", "", v).upper()
+            if not re.fullmatch(r"[A-Z]{2}\d{2}[0-9A-Z]{10,30}", v):
+                raise HTTPException(422, "'iban' invalide.")
+        elif v and k == "prefixe_facture":
+            v = re.sub(r"[^A-Za-z0-9]", "", v).upper()
+            if not re.fullmatch(r"[A-Z0-9]{1,6}", v):
+                raise HTTPException(422, "'prefixe_facture' : 1 à 6 lettres/chiffres.")
+        out[k] = v
+    return out
+
+
+async def _identite_structure(client: httpx.AsyncClient, venture_id: str) -> dict:
+    v = _json_ou_erreur(await _appel_protege(client, "GET", f"/api/ventures/{venture_id}"))
+    em = dict((v.get("profilEntreprise") or {}).get("emetteur") or {})
+    em.setdefault("raison_sociale", v.get("nom"))
+    manquants = [k for k in _OBLIGATOIRES_EMETTEUR if not str(em.get(k) or "").strip()]
+    return {"venture_id": v.get("id"), "venture_nom": v.get("nom"), "emetteur": em,
+            "manquants": manquants, "pret_a_facturer": not manquants,
+            "profil": v.get("profilEntreprise") or {}}
+
+
+@app.get("/gestion/ventures/{vid}/emetteur", summary="Identité d'émetteur d'une structure (lecture)")
+async def venture_emetteur_lire(vid: str):
+    if not _RE_ID.match(vid):
+        raise HTTPException(422, "Identifiant invalide.")
+    async with await _client(timeout=20) as client:
+        ident = await _identite_structure(client, vid)
+    ident.pop("profil", None)
+    return ident
+
+
+@app.post("/gestion/ventures/{vid}/emetteur", summary="Définir l'identité d'émetteur d'une structure (action)")
+async def venture_emetteur_definir(vid: str, corps: dict = Body(...)):
+    if not _RE_ID.match(vid):
+        raise HTTPException(422, "Identifiant invalide.")
+    champs = _valider_emetteur({k: corps[k] for k in _CHAMPS_EMETTEUR if k in corps})
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ parmi : {', '.join(_CHAMPS_EMETTEUR)}.")
+    async with await _client(timeout=20) as client:
+        ident = await _identite_structure(client, vid)
+        profil = dict(ident["profil"])
+        em = dict(profil.get("emetteur") or {})
+        for k, v in champs.items():
+            if v == "":
+                em.pop(k, None)
+            else:
+                em[k] = v
+        profil["emetteur"] = em
+        _json_ou_erreur(await _appel_protege(client, "PATCH", f"/api/ventures/{vid}",
+                                             json={"profilEntreprise": profil}))
+        ident = await _identite_structure(client, vid)
+    ident.pop("profil", None)
+    return {"ok": True, **ident,
+            "message": ("Identité d'émetteur à jour : la structure peut facturer." if ident["pret_a_facturer"]
+                        else f"Identité enregistrée, mais il manque encore : {', '.join(ident['manquants'])}.")}
 
 
 # ── S265 lot 4 — ventures, pôles, agents (côté fin), orchestration, audit, suivi de pôle,

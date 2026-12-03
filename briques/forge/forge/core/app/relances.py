@@ -137,6 +137,7 @@ def _candidat(doc: FacturesDocs, today: datetime.date) -> dict | None:
     return {
         "ignore": False,
         "facture_id": str(doc.id),
+        "pole_id": str(doc.pole_id) if doc.pole_id else None,
         "numero": doc.numero,
         "client": doc.client_nom,
         "email": doc.client_email,
@@ -183,9 +184,11 @@ async def executer(user_id: str, today: datetime.date | None = None) -> dict:
             continue
         if _deja_envoyee(c["facture_id"], c["niveau"]):
             continue
+        from app.emetteur import emetteur_de_pole
         sujet, html = email_mod.template_relance(
             client=c["client"], numero=c["numero"],
-            montant_ttc=c["montant_ttc"], niveau=c["niveau"])
+            montant_ttc=c["montant_ttc"], niveau=c["niveau"],
+            emetteur=await emetteur_de_pole(c.get("pole_id")))
         try:
             await email_mod.send(c["email"], sujet, html)
         except Exception as e:  # noqa: BLE001 — par-facture, on continue

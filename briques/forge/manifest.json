@@ -56,7 +56,7 @@
     {
       "nom": "forge_factures_lister",
       "carte": "facturation",
-      "description": "Liste les devis et factures de Forge avec le chiffre d'affaires (encaissé, en attente). Pour les impayés, utilise statut='envoyée'. Lecture seule.",
+      "description": "Liste les devis et factures de Forge avec le chiffre d'affaires (encaissé, en attente). Pour les impayés, utilise statut='envoyée'. venture_id ne garde que ceux d'UNE structure (et recalcule le CA sur ce périmètre) ; chaque document indique sa structure. Lecture seule.",
       "methode": "GET",
       "chemin": "/facturation",
       "params": {
@@ -77,6 +77,10 @@
             "annulée"
           ],
           "description": "Filtre par statut (optionnel)."
+        },
+        "venture_id": {
+          "type": "string",
+          "description": "Filtre : id de la structure (optionnel)."
         }
       },
       "action": false
@@ -84,13 +88,17 @@
     {
       "nom": "forge_crm_lister",
       "carte": "crm",
-      "description": "Liste les prospects/clients du CRM de Forge avec le pipeline commercial. Filtre 'statut' optionnel. Lecture seule.",
+      "description": "Liste les prospects/clients du CRM de Forge avec le pipeline commercial. Filtre 'statut' optionnel. Avec plusieurs structures, venture_id est obligatoire (chaque structure a son pipeline). Lecture seule.",
       "methode": "GET",
       "chemin": "/crm",
       "params": {
         "statut": {
           "type": "string",
           "description": "Filtre par statut (ex. 'prospect', 'qualifié', 'gagné', 'perdu') (optionnel)."
+        },
+        "venture_id": {
+          "type": "string",
+          "description": "Id de la structure (venture), via forge_ventures_lister. OBLIGATOIRE dès que l'utilisateur gère plusieurs structures."
         }
       },
       "action": false
@@ -154,7 +162,7 @@
     {
       "nom": "forge_facture_creer",
       "carte": "facturation",
-      "description": "Crée un devis ou une facture dans Forge (numérotation et calcul HT/TVA/TTC automatiques). ACTION.",
+      "description": "Crée un devis ou une facture dans Forge (numérotation et calcul HT/TVA/TTC automatiques). Avec venture_id, le document est rangé dans cette structure et numéroté dans SA suite (FACT-<préfixe>-AAAA-NNNN). Si l'utilisateur gère plusieurs structures, venture_id est OBLIGATOIRE. ACTION.",
       "methode": "POST",
       "chemin": "/facturation",
       "params": {
@@ -190,6 +198,10 @@
         "echeance": {
           "type": "string",
           "description": "Date d'échéance ISO (optionnel)."
+        },
+        "venture_id": {
+          "type": "string",
+          "description": "Id de la structure (venture), via forge_ventures_lister. OBLIGATOIRE dès que l'utilisateur gère plusieurs structures."
         }
       },
       "action": true
@@ -237,7 +249,7 @@
     {
       "nom": "forge_crm_creer",
       "carte": "crm",
-      "description": "Ajoute un prospect/client dans le CRM de Forge. ACTION.",
+      "description": "Ajoute un prospect/client dans le CRM de Forge. Avec plusieurs structures, venture_id est OBLIGATOIRE (le prospect est rangé dans le pipeline de cette structure). ACTION.",
       "methode": "POST",
       "chemin": "/crm",
       "params": {
@@ -265,6 +277,10 @@
         },
         "notes": {
           "type": "string"
+        },
+        "venture_id": {
+          "type": "string",
+          "description": "Id de la structure (venture), via forge_ventures_lister. OBLIGATOIRE dès que l'utilisateur gère plusieurs structures."
         }
       },
       "action": true
@@ -356,7 +372,7 @@
     {
       "nom": "forge_facture_envoyer",
       "carte": "facturation",
-      "description": "Envoie une facture au client par email et la passe au statut 'envoyée'. Récupère l'id via forge_factures_lister. ACTION.",
+      "description": "Envoie une facture au client par email et la passe au statut 'envoyée'. Récupère l'id via forge_factures_lister. ACTION. Pour une facture rattachée à une structure, son identité d'émetteur (raison sociale, SIRET, adresse) doit être complète (forge_venture_emetteur_definir), sinon l'envoi est refusé ; l'e-mail est alors signé au nom de la structure, avec ses mentions légales.",
       "methode": "POST",
       "chemin": "/facturation/{id}/envoyer",
       "params": {
@@ -366,7 +382,8 @@
           "requis": true
         }
       },
-      "action": true, "sensibilite": "donnees"
+      "action": true,
+      "sensibilite": "donnees"
     },
     {
       "nom": "forge_entretien_demarrer",
@@ -563,6 +580,8 @@
     {"nom": "forge_memoire_lister", "description": "Souvenirs du palais de mémoire de Forge, filtrables par aile. Lecture seule.", "methode": "GET", "chemin": "/gestion/memoire", "params": {"wing": {"type": "string"}, "limite": {"type": "string"}}, "action": false, "niveau": 1},
     {"nom": "forge_memoire_chercher", "description": "Cherche dans le palais de mémoire de Forge (paramètre q requis). Lecture seule.", "methode": "GET", "chemin": "/gestion/memoire/recherche", "params": {"q": {"type": "string"}, "wing": {"type": "string"}, "limite": {"type": "string"}}, "action": false, "niveau": 1},
     {"nom": "forge_memoire_ajouter", "description": "Grave un souvenir dans le palais de mémoire de Forge. ACTION.", "methode": "POST", "chemin": "/gestion/memoire", "params": {"contenu": {"type": "string", "requis": true}, "wing": {"type": "string"}, "room": {"type": "string"}, "metadata": {"type": "object"}}, "action": true, "sensibilite": "reversible", "niveau": 1},
-    {"nom": "forge_memoire_supprimer", "description": "Efface un souvenir du palais de mémoire. Irréversible. ACTION destructive.", "methode": "DELETE", "chemin": "/gestion/memoire/{id}", "params": {"id": {"type": "string", "description": "Id du souvenir.", "requis": true}}, "action": true, "sensibilite": "destructif", "niveau": 1}
+    {"nom": "forge_memoire_supprimer", "description": "Efface un souvenir du palais de mémoire. Irréversible. ACTION destructive.", "methode": "DELETE", "chemin": "/gestion/memoire/{id}", "params": {"id": {"type": "string", "description": "Id du souvenir.", "requis": true}}, "action": true, "sensibilite": "destructif", "niveau": 1},
+    {"nom": "forge_venture_emetteur_lire", "description": "Identité d'émetteur d'une structure (raison sociale, SIRET, adresse, TVA, IBAN…) et ce qui manque pour qu'elle puisse facturer. Lecture seule.", "methode": "GET", "chemin": "/gestion/ventures/{id}/emetteur", "params": {"id": {"type": "string", "description": "Id de la structure (via forge_ventures_lister).", "requis": true}}, "action": false, "niveau": 1},
+    {"nom": "forge_venture_emetteur_definir", "description": "Renseigne l'identité légale d'une structure pour ses factures : raison sociale, forme juridique, SIRET (14 chiffres), TVA intracom, adresse, capital, RCS, IBAN, mention de TVA, préfixe de numérotation. Fusionne avec l'existant (chaîne vide = retirer un champ) sans toucher au reste du profil. Une facture d'une structure ne peut être envoyée qu'avec raison sociale + SIRET + adresse. ACTION.", "methode": "POST", "chemin": "/gestion/ventures/{id}/emetteur", "params": {"id": {"type": "string", "description": "Id de la structure (via forge_ventures_lister).", "requis": true}, "raison_sociale": {"type": "string", "description": "Dénomination légale."}, "forme_juridique": {"type": "string", "description": "SAS, SARL, EI, micro-entreprise…"}, "siret": {"type": "string", "description": "14 chiffres."}, "tva_intracom": {"type": "string", "description": "Ex. FR12345678901 (vide si non assujetti)."}, "adresse": {"type": "string", "description": "Adresse du siège."}, "code_postal": {"type": "string", "description": "Code postal."}, "ville": {"type": "string", "description": "Ville."}, "capital": {"type": "string", "description": "Ex. 1000 €."}, "rcs": {"type": "string", "description": "Ex. RCS Toulouse 123 456 789."}, "email": {"type": "string", "description": "Contact de facturation."}, "telephone": {"type": "string", "description": "Téléphone."}, "iban": {"type": "string", "description": "IBAN affiché sur les factures."}, "bic": {"type": "string", "description": "BIC."}, "mention_tva": {"type": "string", "description": "Ex. « TVA non applicable, art. 293 B du CGI » (franchise en base)."}, "prefixe_facture": {"type": "string", "description": "1 à 6 lettres/chiffres : préfixe de la suite de numéros (défaut : initiales du nom)."}}, "action": true, "sensibilite": "donnees", "niveau": 1}
   ]
 }

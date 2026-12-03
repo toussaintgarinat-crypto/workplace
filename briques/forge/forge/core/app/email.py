@@ -76,12 +76,18 @@ async def send(to: str, subject: str, html: str) -> None:
 
 # ── Gabarit commun ────────────────────────────────────────────────────────────
 
-def _enveloppe(corps_html: str) -> str:
+def _enveloppe(corps_html: str, emetteur: dict | None = None) -> str:
+    """Enveloppe d'e-mail. Avec `emetteur` (S266, structure identifiée) : l'en-tête porte le nom de
+    la structure — pas « Forge » — et le pied ses mentions légales."""
+    from app.emetteur import bloc_html
+    import html as _h
+    titre = _h.escape(str(emetteur.get("raison_sociale") or "")) if emetteur else "⚡ Forge"
     return f"""
       <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px;color:#1a1a1a">
-        <h2 style="color:#6366f1">⚡ Forge</h2>
+        <h2 style="color:#6366f1">{titre}</h2>
         {corps_html}
         <hr style="border:none;border-top:1px solid #eee;margin:24px 0">
+        {bloc_html(emetteur)}
         <p style="color:#999;font-size:12px">Cet email vous est adressé dans le cadre de votre
         relation commerciale. Pour toute question, répondez simplement à ce message.</p>
       </div>
@@ -93,7 +99,7 @@ def _eur(x: float | None) -> str:
 
 
 def template_facture_emise(*, client: str, numero: str, montant_ttc: float,
-                           echeance: str = "") -> tuple[str, str]:
+                           echeance: str = "", emetteur: dict | None = None) -> tuple[str, str]:
     """(sujet, html) de l'email d'émission d'une facture."""
     sujet = f"Votre facture {numero}"
     ech = f"<p>Échéance de paiement : <strong>{echeance}</strong>.</p>" if echeance else ""
@@ -104,7 +110,7 @@ def template_facture_emise(*, client: str, numero: str, montant_ttc: float,
       {ech}
       <p>Nous vous remercions de votre confiance.</p>
     """
-    return sujet, _enveloppe(corps)
+    return sujet, _enveloppe(corps, emetteur)
 
 
 # Niveaux de relance : J+7 courtois, J+15 ferme, J+30 mise en demeure douce.
@@ -134,7 +140,8 @@ RELANCE_NIVEAUX = {
 }
 
 
-def template_relance(*, client: str, numero: str, montant_ttc: float, niveau: int) -> tuple[str, str]:
+def template_relance(*, client: str, numero: str, montant_ttc: float, niveau: int,
+                    emetteur: dict | None = None) -> tuple[str, str]:
     """(sujet, html) d'une relance impayée pour le niveau donné (7/15/30)."""
     n = RELANCE_NIVEAUX[niveau]
     montant = _eur(montant_ttc)
@@ -144,7 +151,7 @@ def template_relance(*, client: str, numero: str, montant_ttc: float, niveau: in
       <p>{n['intro'].format(numero=numero, montant=montant)}</p>
       <p>{n['ton']}</p>
     """
-    return sujet, _enveloppe(corps)
+    return sujet, _enveloppe(corps, emetteur)
 
 
 async def send_venture_deletion_code(*, to: str, venture_name: str, code: str, expires_in: str) -> None:

@@ -47,15 +47,10 @@ def _calc_totaux(lignes: list[dict], tva_taux: float) -> tuple[float, float, flo
     return _round2(total_ht), _round2(total_tva), _round2(total_ht + total_tva)
 
 
-async def _next_numero(s, type_: str, user_id: str) -> str:
-    year = datetime.datetime.utcnow().year
-    prefix = "DEVIS" if type_ == "devis" else "FACT"
-    count = (await s.execute(
-        select(func.count()).select_from(FacturesDocs)
-        .where(and_(FacturesDocs.user_id == user_id, FacturesDocs.type == type_))
-    )).scalar_one()
-    n = (count or 0) + 1
-    return f"{prefix}-{year}-{n:04d}"
+async def _next_numero(s, type_: str, user_id: str, prefixe: str | None = None) -> str:
+    """Délègue à `app.emetteur.prochain_numero` : MAX+1 par suite (type, structure)."""
+    from app.emetteur import prochain_numero
+    return await prochain_numero(s, type_, user_id, prefixe)
 
 
 class Ligne(BaseModel):
@@ -118,8 +113,11 @@ async def get_doc(did: str, user: UserContext = Depends(get_current_user)):
 async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user)):
     lignes_arr = [l.model_dump() for l in body.lignes]
     total_ht, total_tva, total_ttc = _calc_totaux(lignes_arr, body.tvaTaux)
+    # S266 — rattaché à une structure (poleId → venture) : suite de numéros propre à la structure.
+    from app.emetteur import emetteur_de_pole, prefixe_numerotation
+    prefixe = prefixe_numerotation(await emetteur_de_pole(body.poleId)) if body.poleId else None
     async with SessionLocal() as s:
-        numero = await _next_numero(s, body.type, user.sub)
+        numero = await _next_numero(s, body.type, user.sub, prefixe)
         doc = FacturesDocs(
             user_id=user.sub, pole_id=_uuid(body.poleId), numero=numero, type=body.type,
             client_nom=body.clientNom, client_email=body.clientEmail or "",

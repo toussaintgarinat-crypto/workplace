@@ -63,6 +63,15 @@ async def envoyer_facture(did: str, user: UserContext = Depends(get_current_user
             raise HTTPException(status_code=404, detail="Facture introuvable")
         if not (doc.client_email or "").strip():
             raise HTTPException(status_code=422, detail="La facture n'a pas d'email client.")
+        # S266 — facture d'une STRUCTURE : l'identité légale de l'émetteur doit être complète
+        # (raison sociale, SIRET, adresse) avant d'écrire à un client en son nom.
+        from app.emetteur import emetteur_de_pole, manquants
+        emetteur = await emetteur_de_pole(doc.pole_id) if doc.pole_id else None
+        absent = manquants(emetteur)
+        if absent:
+            raise HTTPException(status_code=422, detail=(
+                f"Identité d'émetteur incomplète pour « {emetteur.get('venture_nom')} » : il manque "
+                f"{', '.join(absent)}. Renseigne-la avant d'envoyer la facture."))
         today = datetime.date.today()
         if not (doc.date_emission or "").strip():
             doc.date_emission = today.isoformat()
@@ -78,6 +87,6 @@ async def envoyer_facture(did: str, user: UserContext = Depends(get_current_user
         resultat = facture_doc(doc)
 
     sujet, html = email_mod.template_facture_emise(
-        client=client, numero=numero, montant_ttc=ttc, echeance=ech)
+        client=client, numero=numero, montant_ttc=ttc, echeance=ech, emetteur=emetteur)
     await email_mod.send(email, sujet, html)
     return {"ok": True, "envoye_a": email, **resultat}
