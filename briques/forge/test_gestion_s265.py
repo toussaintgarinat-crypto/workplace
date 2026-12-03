@@ -338,3 +338,11 @@ def test_liste_et_query_params(http, faux_core):
     d = http.get("/gestion/conversations", params={"poleId": "p1", "inconnu": "x"}).json()
     assert d["total"] == 1
     assert appels[-1][0] == "GET"
+
+
+def test_secret_masque_dans_un_json_serialise_en_chaine(http, faux_core):
+    """Constaté LIVE (HP, 2026-12-03) : le core renvoie `config` comme chaîne JSON."""
+    _, rep = faux_core
+    rep[("GET", "/api/poles/p1/social")] = _Rep(200, [{"id": "1", "config": '{"apiKey": "SECRET123", "page": "p"}'}])
+    cfg = http.get("/gestion/poles/p1/social").json()["resultats"][0]["config"]
+    assert "SECRET123" not in cfg and "***" in cfg and '"page": "p"' in cfg

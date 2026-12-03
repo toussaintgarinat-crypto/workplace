@@ -362,6 +362,13 @@ def masquer(valeur):
         return {k: ("***" if _SECRET.search(str(k)) and v not in (None, "") else masquer(v)) for k, v in valeur.items()}
     if isinstance(valeur, list):
         return [masquer(v) for v in valeur]
+    if isinstance(valeur, str) and valeur.lstrip()[:1] in ("{", "["):
+        # Le core stocke certains blobs (ex. `config` d'un compte social) en JSON SÉRIALISÉ dans
+        # une chaîne : constaté LIVE, `"config":"{\"apiKey\": …}"` — on regarde dedans aussi.
+        try:
+            return json.dumps(masquer(json.loads(valeur)), ensure_ascii=False)
+        except ValueError:
+            return valeur
     return valeur
 
 
