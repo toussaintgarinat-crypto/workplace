@@ -238,3 +238,103 @@ def test_kb_lister_forme_reelle_du_core(http, faux_core):
         "stats": {"total": "1", "publics": "0", "epingles": "1"}})
     d = http.get("/kb").json()
     assert d["total"] == 1 and d["articles"][0]["titre"] == "Procédure" and d["articles"][0]["epingle"] is True
+
+
+# ── lot 4 : table de gestion.py (ventures, pôles, agents fin, audit, suivi, IMAP, mémoire…) ──
+
+import gestion  # noqa: E402
+
+
+def test_table_et_manifeste_ne_divergent_pas():
+    """Une capacité sans route = 404 à chaque appel ; une route sans capacité = invisible."""
+    chemins = {(r.path, m) for r in main.app.routes if hasattr(r, "methods") for m in r.methods}
+    for sp in gestion.SPECS:
+        cap = CAPS[sp.nom]
+        assert cap == sp.entree_manifeste(), f"{sp.nom} : manifeste à régénérer (python gestion.py)"
+        assert (gestion.PREFIXE + sp.chemin, sp.m) in chemins, f"{sp.nom} : route absente"
+
+
+def test_lot4_est_differe_et_les_suppressions_destructives():
+    for sp in gestion.SPECS:
+        assert CAPS[sp.nom]["niveau"] == 1
+        if sp.m == "DELETE":
+            assert CAPS[sp.nom]["sensibilite"] == "destructif"
+        if sp.m == "GET":
+            assert CAPS[sp.nom]["action"] is False
+
+
+def test_reglages_de_securite_exigent_approbation():
+    for nom in ("forge_agent_autonomie_definir", "forge_audit_deployer", "forge_venture_supprimer", "forge_dag_importer"):
+        assert CAPS[nom]["sensibilite"] == "destructif"
+    for nom in ("forge_imap_ajouter", "forge_venture_suppression_demander", "forge_social_ajouter"):
+        assert CAPS[nom]["sensibilite"] == "donnees"
+
+
+def test_chemins_de_gestion_ne_collisionnent_pas_avec_les_routes_internes(http):
+    assert all(sp.chemin and gestion.PREFIXE + sp.chemin != "/ventures/{vid}" for sp in gestion.SPECS)
+    assert not any(c["chemin"] in ("/ventures/{vid}", "/ventures/{id}") for c in MANIFEST["capacites"])
+
+
+def test_identifiant_de_chemin_borne(http, faux_core):
+    appels, _ = faux_core
+    assert http.get("/gestion/ventures/..").status_code in (404, 422)
+    assert http.get("/gestion/ventures/a%20b/dossier").status_code == 422
+    assert not appels
+
+
+def test_venture_supprimer_exige_le_code_et_le_transmet(http, faux_core):
+    appels, rep = faux_core
+    assert http.request("DELETE", "/gestion/ventures/v1", json={}).status_code == 422
+    rep[("DELETE", "/api/ventures/v1")] = _Rep(200, {"ok": True})
+    r = http.request("DELETE", "/gestion/ventures/v1", json={"code": "123456", "x": "ignoré"})
+    assert r.status_code == 200
+    assert ("DELETE", "/api/ventures/v1", {"code": "123456"}) in appels
+
+
+def test_deploiement_force_le_mode_parc(http, faux_core):
+    """Le LLM ne peut pas imposer serverMode=custom (clé SSH brute) : l'adaptateur le fixe."""
+    appels, rep = faux_core
+    rep[("POST", "/api/audit/m1/deploy")] = _Rep(200, {"ok": True})
+    r = http.post("/gestion/audits/m1/deployer", json={
+        "serverId": "s1", "domainMode": "manual", "adminEmail": "a@b.fr", "adminPassword": "motdepasse1",
+        "serverMode": "custom", "sshKey": "-----BEGIN", "serverIp": "1.2.3.4"})
+    assert r.status_code == 200
+    envoye = [j for m, c, j in appels if c == "/api/audit/m1/deploy"][0]
+    assert envoye["serverMode"] == "parc" and "sshKey" not in envoye and "serverIp" not in envoye
+
+
+def test_chat_injecte_la_session_du_chemin(http, faux_core):
+    appels, rep = faux_core
+    rep[("POST", "/api/chat")] = _Rep(200, {"reply": "salut"})
+    http.post("/gestion/conversations/c9/envoyer", json={"content": "yo", "sessionId": "pirate"})
+    assert ("POST", "/api/chat", {"content": "yo", "sessionId": "c9"}) in appels
+
+
+def test_secrets_masques_a_toute_profondeur(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", "/api/poles/p1/social")] = _Rep(200, [{"id": "1", "nom": "x", "config": {"apiKey": "AAA", "page": "ok", "n": {"access_token": "T"}}}])
+    d = http.get("/gestion/poles/p1/social").json()["resultats"][0]
+    assert d["config"]["apiKey"] == "***" and d["config"]["n"]["access_token"] == "***" and d["config"]["page"] == "ok"
+
+
+def test_enum_requis_et_modif_vide(http, faux_core):
+    appels, _ = faux_core
+    assert http.post("/gestion/agents/a1/autonomie", json={"niveau": "N9"}).status_code == 422
+    assert http.post("/gestion/agents/a1/autonomie", json={}).status_code == 422
+    assert http.post("/gestion/poles/p1/modifier", json={}).status_code == 422
+    assert http.post("/gestion/poles/p1/modifier", json={"type": "nimporte"}).status_code == 422
+    assert not appels
+
+
+def test_patch_introuvable_renvoie_404(http, faux_core):
+    _, rep = faux_core
+    rep[("PATCH", "/api/poles/p1")] = _Rep(200, None)
+    assert http.post("/gestion/poles/p1/modifier", json={"nom": "x"}).status_code == 404
+
+
+def test_liste_et_query_params(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/sessions")] = _Rep(200, [{"id": "s1"}])
+    d = http.get("/gestion/conversations", params={"poleId": "p1", "inconnu": "x"}).json()
+    assert d["total"] == 1
+    assert appels[-1][0] == "GET"

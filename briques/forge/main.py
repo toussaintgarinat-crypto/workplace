@@ -1682,3 +1682,10 @@ async def automatisations_modifier(aid: str, corps: dict = Body(...)):
 async def automatisations_supprimer(aid: str):
     await _passer("DELETE", f"/api/automation/{aid}")
     return {"ok": True, "message": "Règle supprimée."}
+
+
+# ── S265 lot 4 — ventures, pôles, agents (côté fin), orchestration, audit, suivi de pôle,
+# équipe, IMAP, agents spécialisés, mémoire : routes générées depuis la table de gestion.py ──
+import gestion  # noqa: E402
+
+gestion.enregistrer(app, _passer)
