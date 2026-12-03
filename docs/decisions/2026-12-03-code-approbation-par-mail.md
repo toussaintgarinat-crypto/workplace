@@ -12,4 +12,8 @@ mais aucun écran ne l'affiche → les actions destructives étaient impossibles
 - Limite : si l'assistant pouvait lire cette boîte (brique `mail`), il lirait le code — il ne peut cependant pas le
   saisir dans Telegram à la place de l'humain. Utiliser une adresse/un expéditeur que la brique `mail` ne lit pas.
 - `GET /approbations/en_attente` expose toujours le code (inchangé).
-**Non prouvé en réel** : l'envoi SMTP effectif et le parcours Telegram complet (tests unitaires seulement).
+**Preuve réelle (2026-12-03, HP)** : action destructive de test `courrier_envoyer` → e-mail du code reçu → ✅ Telegram →
+code saisi → journal `creee, saisie_code_armee, approuvee (telegram+code), executee (reprise)` ; l'échec final est
+attendu (brique `courrier-recommande` non démarrée sur le HP, id bidon). Déployé : images Cœur/connexion reconstruites sur
+le Mac (piège DNS du HP), `.env` HP : `APPROBATION_MAIL_DEST/SMTP_USER/SMTP_PASSWORD` (sauvegarde `.env.avant-s261`),
+retour arrière : images `core-core:avant-s261`, `workplace/connexion:avant-s261`.

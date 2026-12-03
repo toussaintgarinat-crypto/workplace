@@ -10,3 +10,4 @@ besoin petit. Modèle `courrier-recommande` / `signature` (FastAPI, SQLite, dry_
   clientes (validation d'un numéro, paiement…).
 **À faire ensuite** : faire appeler cette brique par `core/approbations_mail.py` (S261) ; brancher un vrai fournisseur
 SMS dans `telephonie` ; preuve réelle SMTP/SMS.
+**Déployée** sur le HP (6300, `dry_run`, healthy, 17 tests hors-ligne) ; rien ne l'appelle encore, aucun canal configuré.
