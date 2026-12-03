@@ -22,7 +22,7 @@
   "capacites": [
     {
       "nom": "courrier_preparer",
-      "description": "Prépare un COURRIER RECOMMANDÉ avec AR : valide les adresses, génère le PDF normalisé, estime le coût et renvoie un aperçu. N'ENVOIE RIEN. À utiliser avant tout envoi, puis présenter l'aperçu (PDF, destinataire, coût) à l'utilisateur.",
+      "description": "Prépare un COURRIER RECOMMANDÉ avec AR : valide les adresses, génère le PDF normalisé, estime le coût et renvoie un aperçu. N'ENVOIE RIEN. À utiliser avant tout envoi, puis présenter l'aperçu (PDF, destinataire, coût) à l'utilisateur. UNIQUEMENT pour un courrier PAPIER envoyé par La Poste (recommandé avec AR). Pour faire SIGNER un document par voie électronique, utiliser signature_preparer, pas cet outil.",
       "methode": "POST",
       "chemin": "/courriers/preparer",
       "params": {
@@ -36,21 +36,39 @@
           "description": "Adresse destinataire : nom, ligne1, ligne2 (optionnel), code_postal (5 chiffres), ville, pays (FR).",
           "requis": true
         },
-        "objet": {"type": "string", "description": "Objet du courrier.", "requis": true},
-        "corps": {"type": "string", "description": "Texte du courrier (paragraphes séparés par une ligne vide).", "requis": true},
-        "reference_dossier": {"type": "string", "description": "Référence du dossier (optionnel)."}
+        "objet": {
+          "type": "string",
+          "description": "Objet du courrier.",
+          "requis": true
+        },
+        "corps": {
+          "type": "string",
+          "description": "Texte du courrier (paragraphes séparés par une ligne vide).",
+          "requis": true
+        },
+        "reference_dossier": {
+          "type": "string",
+          "description": "Référence du dossier (optionnel)."
+        }
       },
       "action": false,
       "niveau": 0
     },
     {
       "nom": "courrier_envoyer",
-      "description": "ENVOIE un recommandé préparé (coût réel, irréversible en mode prod). Exige l'approbation humaine explicite ; passer confirme=true uniquement après accord. En dry_run rien n'est posté (résultat SIMULÉ).",
+      "description": "ENVOIE un recommandé préparé (coût réel, irréversible en mode prod). Exige l'approbation humaine explicite ; passer confirme=true uniquement après accord. En dry_run rien n'est posté (résultat SIMULÉ). UNIQUEMENT pour un recommandé PAPIER : courrier_id = l'id renvoyé par courrier_preparer. Pour envoyer un document à signer par e-mail, utiliser signature_envoyer, JAMAIS cet outil.",
       "methode": "POST",
       "chemin": "/courriers/{courrier_id}/envoyer",
       "params": {
-        "courrier_id": {"type": "string", "description": "Id du courrier préparé.", "requis": true},
-        "confirme": {"type": "boolean", "description": "true après validation humaine."}
+        "courrier_id": {
+          "type": "string",
+          "description": "Id du courrier préparé.",
+          "requis": true
+        },
+        "confirme": {
+          "type": "boolean",
+          "description": "true après validation humaine."
+        }
       },
       "action": true,
       "niveau": 0,
@@ -72,7 +90,11 @@
       "methode": "GET",
       "chemin": "/courriers/{courrier_id}",
       "params": {
-        "courrier_id": {"type": "string", "description": "Id du courrier.", "requis": true}
+        "courrier_id": {
+          "type": "string",
+          "description": "Id du courrier.",
+          "requis": true
+        }
       },
       "action": false,
       "niveau": 0
