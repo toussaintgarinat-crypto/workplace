@@ -262,6 +262,11 @@ async def _appel_dynamique(client, cap: dict, args: dict) -> str:
     url = _url_dynamique(cap, args)
     charge = {k: v for k, v in args.items()
               if v is not None and ("{" + k + "}") not in cap["chemin"]}
+    # Une brique qui DÉCLARE `confirme` dans ses params (défense en profondeur : signature,
+    # courrier-recommande) doit le recevoir : sans cela le Cœur le retirait et la brique
+    # refusait (403) un envoi pourtant approuvé par l'humain.
+    if confirme and "confirme" in (cap.get("params") or {}):
+        charge["confirme"] = True
     # Identité réelle vers l'adaptateur Forge (revue finale S228, Finding C1b) : les
     # capacités DYNAMIQUES (déclarées en manifeste) n'envoyaient que `_entetes_brique`,
     # jamais `X-Forge-User-Token` — contrairement aux outils CÂBLÉS (`_forge_appel`).

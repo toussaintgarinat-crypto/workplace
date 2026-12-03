@@ -338,3 +338,21 @@ if __name__ == "__main__":
             fn()
             print(f"  ✓ {nom}")
     print("\n✅ TOUS LES TESTS PASSENT")
+
+
+def test_confirme_transmis_si_la_brique_le_declare():
+    # signature / courrier-recommande exigent `confirme` dans le corps (défense en profondeur).
+    cli = _Client(_Resp(200, {"ok": True}))
+    cap = {"nom": "x_envoyer", "brique": "x", "methode": "POST", "chemin": "/x/{id}/envoyer",
+           "url": "http://h:1/x/{id}/envoyer", "action": True,
+           "params": {"id": {"type": "string"}, "confirme": {"type": "boolean"}}}
+    asyncio.run(outils._appel_dynamique(cli, cap, {"id": "a", "confirme": True}))
+    assert cli.dernier["json"] == {"confirme": True}
+
+
+def test_confirme_non_transmis_si_non_declare():
+    cli = _Client(_Resp(200, {"ok": True}))
+    cap = {"nom": "x_agir", "brique": "x", "methode": "POST", "chemin": "/x/agir",
+           "url": "http://h:1/x/agir", "action": True, "params": {}}
+    asyncio.run(outils._appel_dynamique(cli, cap, {"confirme": True}))
+    assert "confirme" not in cli.dernier["json"]
