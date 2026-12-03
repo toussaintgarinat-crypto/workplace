@@ -346,3 +346,58 @@ def test_secret_masque_dans_un_json_serialise_en_chaine(http, faux_core):
     rep[("GET", "/api/poles/p1/social")] = _Rep(200, [{"id": "1", "config": '{"apiKey": "SECRET123", "page": "p"}'}])
     cfg = http.get("/gestion/poles/p1/social").json()["resultats"][0]["config"]
     assert "SECRET123" not in cfg and "***" in cfg and '"page": "p"' in cfg
+
+
+# ── TVA modifiable ────────────────────────────────────────────────────────────────
+
+def _devis(lignes, taux=20, statut="brouillon", type_="devis"):
+    return _Rep(200, {"type": type_, "statut": statut, "numero": "X-1", "tvaRaux": taux,
+                      "lignes": json.dumps(lignes)})
+
+
+def test_changer_la_tva_reapplique_le_taux_a_toutes_les_lignes(http, faux_core):
+    """Le core calcule les totaux d'après le `tva` de CHAQUE ligne : fixer seulement le défaut du
+    document ne recalculerait rien."""
+    appels, rep = faux_core
+    rep[("GET", "/api/facturation/d1")] = _devis([{"description": "a", "quantite": 2, "prixUnitaire": 50, "tva": 20},
+                                                 {"description": "b", "quantite": 1, "prixUnitaire": 10, "tva": 5.5}])
+    rep[("PATCH", "/api/facturation/d1")] = _Rep(200, {"id": "d1", "numero": "X-1"})
+    assert http.post("/facturation/d1/modifier", json={"tva_taux": 10}).status_code == 200
+    envoye = [j for m, c, j in appels if m == "PATCH"][0]
+    assert [l["tva"] for l in envoye["lignes"]] == [10.0, 10.0]
+    assert envoye["lignes"][0]["quantite"] == 2 and envoye["lignes"][0]["prixUnitaire"] == 50  # reste intact
+    assert envoye["tvaRaux"] == 10.0 and envoye["tvaTaux"] == 10.0  # colonne persistée, tout core
+
+
+def test_nouvelles_lignes_reprennent_le_taux_du_document_pas_20(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/facturation/d1")] = _devis([{"description": "a", "prixUnitaire": 1}], taux=5.5)
+    rep[("PATCH", "/api/facturation/d1")] = _Rep(200, {"id": "d1"})
+    http.post("/facturation/d1/modifier", json={"lignes": [{"description": "n", "prix_unitaire": 100}]})
+    envoye = [j for m, c, j in appels if m == "PATCH"][0]
+    assert envoye["lignes"][0]["tva"] == 5.5 and envoye["tvaRaux"] == 5.5
+
+
+def test_tva_validations(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/facturation/d1")] = _devis([{"description": "a", "prixUnitaire": 1}])
+    assert http.post("/facturation/d1/modifier", json={"tva_taux": 150}).status_code == 422
+    assert http.post("/facturation/d1/modifier", json={"tva_taux": "abc"}).status_code == 422
+    rep[("GET", "/api/facturation/d2")] = _devis([])
+    assert http.post("/facturation/d2/modifier", json={"tva_taux": 10}).status_code == 422
+    assert not [1 for m, *_ in appels if m == "PATCH"]
+
+
+def test_tva_d_une_facture_emise_reste_verrouillee(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/facturation/f1")] = _devis([{"description": "a", "prixUnitaire": 1}], statut="envoyée", type_="facture")
+    assert http.post("/facturation/f1/modifier", json={"tva_taux": 10}).status_code == 409
+    assert not [1 for m, *_ in appels if m == "PATCH"]
+
+
+def test_tva_zero_est_une_valeur_valide(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/facturation/d1")] = _devis([{"description": "a", "prixUnitaire": 1}])
+    rep[("PATCH", "/api/facturation/d1")] = _Rep(200, {"id": "d1"})
+    assert http.post("/facturation/d1/modifier", json={"tva_taux": 0}).status_code == 200
+    assert [j for m, c, j in appels if m == "PATCH"][0]["lignes"][0]["tva"] == 0.0

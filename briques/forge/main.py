@@ -26,6 +26,7 @@ plutôt qu'une stacktrace — le Cœur doit pouvoir afficher un état honnête.
 
 import asyncio
 import contextvars
+import json
 import os
 import time
 
@@ -1168,23 +1169,17 @@ async def facturation_modifier(did: str, corps: dict = Body(...)):
     sur le fond (client, lignes, taux) — on l'annule et on en recrée une. Restent permis
     sur tout document : notes, conditions, email, échéance. Un devis reste libre."""
     mapping = {"client": "clientNom", "email": "clientEmail", "notes": "notes",
-               "conditions": "conditions", "echeance": "dateEcheance", "tva_taux": "tvaTaux"}
+               "conditions": "conditions", "echeance": "dateEcheance"}
     charge = {mapping[k]: corps[k] for k in mapping if corps.get(k) is not None}
-    if corps.get("lignes"):
-        lignes_core = []
-        for l in corps["lignes"]:
-            desc = (l.get("description") or "").strip()
-            if not desc:
-                raise HTTPException(422, "Chaque ligne doit avoir une 'description'.")
-            lignes_core.append({
-                "description": desc,
-                "quantite": l.get("quantite", 1),
-                "prixUnitaire": l.get("prix_unitaire", l.get("prixUnitaire", 0)),
-                "tva": l.get("tva", corps.get("tva_taux", 20)),
-            })
-        charge["lignes"] = lignes_core
-        charge.setdefault("tvaTaux", corps.get("tva_taux", 20))
-    if not charge:
+    taux = corps.get("tva_taux")
+    if taux is not None:
+        try:
+            taux = float(taux)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "'tva_taux' doit être un nombre (ex. 20 ou 5.5).")
+        if not 0 <= taux <= 100:
+            raise HTTPException(422, "'tva_taux' doit être compris entre 0 et 100.")
+    if not charge and not corps.get("lignes") and taux is None:
         raise HTTPException(422, "Au moins un champ à modifier : client, email, lignes, notes, "
                                  "conditions, echeance, tva_taux.")
     async with await _client(timeout=30) as client:
@@ -1192,7 +1187,40 @@ async def facturation_modifier(did: str, corps: dict = Body(...)):
         if r0.status_code == 404:
             raise HTTPException(404, "Document introuvable.")
         actuel = _json_ou_erreur(r0)
-        fond = {"clientNom", "lignes", "tvaTaux"} & set(charge)
+        # La TVA est portée PAR LIGNE : le core calcule les totaux à partir du `tva` de chaque
+        # ligne, et la colonne `tva_taux` n'est que le défaut du document. Changer seulement
+        # ce défaut ne recalculerait donc rien : changer le taux = réappliquer le nouveau taux
+        # à toutes les lignes (et laisser le core recalculer HT/TVA/TTC). Sans nouveau taux,
+        # une ligne sans `tva` reprend le taux ACTUEL du document (et non 20 en dur).
+        taux_doc = actuel.get("tvaRaux")
+        taux_defaut = taux if taux is not None else (taux_doc if taux_doc is not None else 20)
+        if corps.get("lignes"):
+            lignes_core = []
+            for l in corps["lignes"]:
+                desc = (l.get("description") or "").strip()
+                if not desc:
+                    raise HTTPException(422, "Chaque ligne doit avoir une 'description'.")
+                lignes_core.append({
+                    "description": desc,
+                    "quantite": l.get("quantite", 1),
+                    "prixUnitaire": l.get("prix_unitaire", l.get("prixUnitaire", 0)),
+                    "tva": taux if taux is not None else l.get("tva", taux_defaut),
+                })
+            charge["lignes"] = lignes_core
+        elif taux is not None:
+            brut = actuel.get("lignes")
+            try:
+                existantes = json.loads(brut) if isinstance(brut, str) else (brut or [])
+            except ValueError:
+                existantes = []
+            if not existantes:
+                raise HTTPException(422, "Ce document n'a aucune ligne : ajoute des lignes avant de fixer la TVA.")
+            charge["lignes"] = [{**l, "tva": taux} for l in existantes]
+        if taux is not None or "lignes" in charge:
+            # `tvaRaux` (typo historique du core) est accepté par TOUTES les versions du core ;
+            # `tvaTaux` l'est depuis le correctif S265 (inoffensif avant : champ ignoré).
+            charge["tvaRaux"] = charge["tvaTaux"] = taux_defaut
+        fond = {"clientNom", "lignes", "tvaRaux"} & set(charge)
         if actuel.get("type") == "facture" and actuel.get("statut") != "brouillon" and fond:
             raise HTTPException(
                 409, f"La facture {actuel.get('numero')} est déjà émise ({actuel.get('statut')}) : "
