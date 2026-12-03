@@ -5,7 +5,7 @@ export default function WorldSidebar({
   worlds, worldActifId, moi,
   onSelectWorld, onCreerWorld, onDeconnexion, onNetwork, onSettings,
   onDiscovery, onMyDocs, onMap, onAgents, onIPCRA, onFeed, onConductor,
-  vueActive,
+  onMasquerMenu, vueActive,
 }) {
   const { t } = useTranslation()
   const jardin       = worlds.find(w => w.is_garden)
@@ -131,8 +131,17 @@ export default function WorldSidebar({
       <div className="sidebar-bottom">
         <div className="sidebar-divider" />
         <NotificationBell />
-        <button className="moi-btn" onClick={onSettings} title={t('sidebar.settings')}>
-          <span>{moi.avatar_emoji}</span>
+        <button
+          className={`world-btn nav-btn ${vueActive === 'settings' ? 'actif' : ''}`}
+          onClick={onSettings}
+          title={t('sidebar.settings')}
+        >
+          <span>⚙️</span>
+          <span className="world-btn-tooltip">{t('sidebar.settings')}</span>
+        </button>
+        <button className="world-btn nav-btn" onClick={onMasquerMenu} title={t('settings.hideMenuShort')}>
+          <span>◀</span>
+          <span className="world-btn-tooltip">{t('settings.hideMenuShort')}</span>
         </button>
       </div>
     </div>

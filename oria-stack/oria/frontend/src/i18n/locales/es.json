@@ -243,8 +243,29 @@
     "conseilLabel": "🏛 Pleno {{heure}}",
     "legendConseil": "🏛 Pleno",
     "legendArrete": "📑 Decreto",
-    "months": ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"],
-    "days": ["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"]
+    "months": [
+      "Enero",
+      "Febrero",
+      "Marzo",
+      "Abril",
+      "Mayo",
+      "Junio",
+      "Julio",
+      "Agosto",
+      "Septiembre",
+      "Octubre",
+      "Noviembre",
+      "Diciembre"
+    ],
+    "days": [
+      "Lun",
+      "Mar",
+      "Mié",
+      "Jue",
+      "Vie",
+      "Sáb",
+      "Dom"
+    ]
   },
   "vocal": {
     "you": "(tú)",
@@ -496,7 +517,13 @@
     "gdpr": "Datos personales (RGPD)",
     "exportData": "📤 Exportar mis datos",
     "deleteAccount": "🗑 Eliminar mi cuenta",
-    "confirmDelete": "¿Eliminar definitivamente tu cuenta? Esta acción es irreversible."
+    "confirmDelete": "¿Eliminar definitivamente tu cuenta? Esta acción es irreversible.",
+    "profile": "Perfil",
+    "interface": "Interfaz",
+    "hideMenu": "Ocultar el menú",
+    "hideMenuHint": "El botón ☰ arriba a la izquierda lo vuelve a mostrar.",
+    "hideMenuShort": "Ocultar menú",
+    "showMenu": "Mostrar menú"
   },
   "documents": {
     "titleSuffix": " — Documentos",

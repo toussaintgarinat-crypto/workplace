@@ -243,8 +243,29 @@
     "conseilLabel": "🏛 Conseil {{heure}}",
     "legendConseil": "🏛 Conseil",
     "legendArrete": "📑 Arrêté",
-    "months": ["Janvier","Février","Mars","Avril","Mai","Juin","Juillet","Août","Septembre","Octobre","Novembre","Décembre"],
-    "days": ["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"]
+    "months": [
+      "Janvier",
+      "Février",
+      "Mars",
+      "Avril",
+      "Mai",
+      "Juin",
+      "Juillet",
+      "Août",
+      "Septembre",
+      "Octobre",
+      "Novembre",
+      "Décembre"
+    ],
+    "days": [
+      "Lun",
+      "Mar",
+      "Mer",
+      "Jeu",
+      "Ven",
+      "Sam",
+      "Dim"
+    ]
   },
   "vocal": {
     "you": "(vous)",
@@ -496,7 +517,13 @@
     "gdpr": "Données personnelles (RGPD)",
     "exportData": "📤 Exporter mes données",
     "deleteAccount": "🗑 Supprimer mon compte",
-    "confirmDelete": "Supprimer définitivement votre compte ? Cette action est irréversible."
+    "confirmDelete": "Supprimer définitivement votre compte ? Cette action est irréversible.",
+    "profile": "Profil",
+    "interface": "Interface",
+    "hideMenu": "Masquer le menu",
+    "hideMenuHint": "Le bouton ☰ en haut à gauche le fait réapparaître.",
+    "hideMenuShort": "Masquer le menu",
+    "showMenu": "Afficher le menu"
   },
   "documents": {
     "titleSuffix": " — Documents",

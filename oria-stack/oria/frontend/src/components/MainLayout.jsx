@@ -41,7 +41,17 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
   const [roomsOuvertes, setRoomsOuvertes]   = useState([])   // [{ room, building }]
   const [largeurs, setLargeurs]             = useState([])   // flex values
   const [creerWorld, setCreerWorld]         = useState(false)
-  const [showSettings, setShowSettings]     = useState(false)
+  // Menu masquable (barre des mondes + panneau des salons), mémorisé par navigateur.
+  const [menuCache, setMenuCache] = useState(() => {
+    try { return localStorage.getItem('oria_menu_cache') === '1' } catch { return false }
+  })
+  const basculerMenu = useCallback(() => {
+    setMenuCache(v => {
+      const n = !v
+      try { localStorage.setItem('oria_menu_cache', n ? '1' : '0') } catch { /* stockage indisponible */ }
+      return n
+    })
+  }, [])
   const [worldAgents, setWorldAgents]       = useState([])
 
   // ── Vue centrale : un seul état d'overlay exclusif (S26) ──────────
@@ -113,7 +123,7 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
   const appliquerCible = useCallback(async (cible) => {
     if (!cible || !cible.kind) return
     // Vues globales (indépendantes d'un monde).
-    if (['feed', 'discovery', 'network', 'conductor', 'jardin', 'mydocs'].includes(cible.kind)) {
+    if (['feed', 'discovery', 'network', 'conductor', 'jardin', 'mydocs', 'settings'].includes(cible.kind)) {
       setVue({ kind: cible.kind })
       return
     }
@@ -258,7 +268,18 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
   const fermerVue = () => setVue(null)
 
   let contenuPrincipal
-  if (vue?.kind === 'conductor') {
+  if (vue?.kind === 'settings') {
+    contenuPrincipal = (
+      <SettingsModal
+        inline
+        moi={moi}
+        menuCache={menuCache}
+        onToggleMenu={basculerMenu}
+        onSauvegarde={user => onMoiUpdate(user)}
+        onDeconnexion={onDeconnexion}
+      />
+    )
+  } else if (vue?.kind === 'conductor') {
     contenuPrincipal = <ConductorView moi={moi} />
   } else if (vue?.kind === 'jardin') {
     contenuPrincipal = <JardinPanel moi={moi} />
@@ -411,8 +432,11 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
   }
 
   return (
-    <div className="layout">
-      <WorldSidebar
+    <div className={`layout${menuCache ? ' menu-cache' : ''}`}>
+      {menuCache && (
+        <button className="menu-reveal-btn" onClick={basculerMenu} title={t('settings.showMenu')} aria-label={t('settings.showMenu')}>☰</button>
+      )}
+      {!menuCache && <WorldSidebar
         worlds={worlds}
         worldActifId={worldActif?.id}
         moi={moi}
@@ -424,7 +448,8 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
         onCreerWorld={() => setCreerWorld(true)}
         onDeconnexion={onDeconnexion}
         onNetwork={() => setVue({ kind: 'network' })}
-        onSettings={() => setShowSettings(true)}
+        onSettings={() => setVue({ kind: 'settings' })}
+        onMasquerMenu={basculerMenu}
         onDiscovery={() => setVue({ kind: 'discovery' })}
         onMap={() => setVue({ kind: 'map' })}
         onAgents={() => setVue({ kind: 'agents' })}
@@ -433,9 +458,9 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
         onFeed={() => setVue({ kind: 'feed' })}
         onConductor={() => setVue({ kind: 'conductor' })}
         vueActive={vue?.kind}
-      />
+      />}
 
-      {vue?.kind !== 'network' && (
+      {!menuCache && vue?.kind !== 'network' && (
         <ChannelPanel
           world={worldActif}
           moi={moi}
@@ -458,15 +483,6 @@ export default function MainLayout({ moi, onMoiUpdate, onDeconnexion }) {
 
       {creerWorld && (
         <CreateWorldModal onCree={onWorldCree} onFermer={() => setCreerWorld(false)} />
-      )}
-
-      {showSettings && (
-        <SettingsModal
-          moi={moi}
-          onSauvegarde={user => { onMoiUpdate(user); setShowSettings(false) }}
-          onDeconnexion={onDeconnexion}
-          onFermer={() => setShowSettings(false)}
-        />
       )}
 
       <Toast />

@@ -5,7 +5,7 @@ import AppearanceSettings from './AppearanceSettings.jsx'
 
 const AVATARS = ['👤','🧑','👩','🧔','👨‍💻','👩‍💻','🧑‍🎨','👩‍🎤','🧑‍🚀','🦊','🐺','🐸']
 
-export default function SettingsModal({ moi, onSauvegarde, onDeconnexion, onFermer }) {
+export default function SettingsModal({ moi, onSauvegarde, onDeconnexion, onFermer, inline = false, menuCache = false, onToggleMenu }) {
   const { t } = useTranslation()
   const [nom, setNom]         = useState(moi.nom)
   const [avatar, setAvatar]   = useState(moi.avatar_emoji)
@@ -76,15 +76,29 @@ export default function SettingsModal({ moi, onSauvegarde, onDeconnexion, onFerm
     }
   }
 
-  return (
+  const Coque = ({ children }) => inline ? (
+    <div className="settings-page" data-testid="settings-page">
+      <div className="settings-page-inner">
+        <h2 className="settings-page-title">{t('settings.title')}</h2>
+        {children}
+      </div>
+    </div>
+  ) : (
     <div className="modal-overlay" onClick={onFermer}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2>{t('settings.title')}</h2>
           <button className="modal-close" onClick={onFermer}>✕</button>
         </div>
+        {children}
+      </div>
+    </div>
+  )
 
+  return (
+    <Coque>
         <form onSubmit={sauvegarder} className="modal-body">
+          <p className="settings-section-title">{t('settings.profile')}</p>
           <label className="modal-label">{t('settings.avatar')}</label>
           <div className="avatar-grid">
             {AVATARS.map(a => (
@@ -113,6 +127,18 @@ export default function SettingsModal({ moi, onSauvegarde, onDeconnexion, onFerm
               {t('settings.logout')}
             </button>
           </div>
+
+          {/* Interface : masquer le menu */}
+          {onToggleMenu && (
+            <div style={{ marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+              <p style={{ fontSize: 11, color: 'var(--text-mut)', margin: '0 0 10px' }}>{t('settings.interface')}</p>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                <input type="checkbox" checked={menuCache} onChange={onToggleMenu} />
+                {t('settings.hideMenu')}
+              </label>
+              <p style={{ fontSize: 11, color: 'var(--text-mut)', margin: '6px 0 0' }}>{t('settings.hideMenuHint')}</p>
+            </div>
+          )}
 
           {/* Apparence */}
           <div style={{ marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
@@ -185,7 +211,6 @@ export default function SettingsModal({ moi, onSauvegarde, onDeconnexion, onFerm
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Coque>
   )
 }
