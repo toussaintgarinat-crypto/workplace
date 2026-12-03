@@ -54,8 +54,19 @@ VM 103 passée en CPU `host` (Documenso exige AVX). Parcours réel : préparer �
 signature → webhook `DOCUMENT_COMPLETED` (200) → statut `signed` → PDF signé archivé (sceau `/Sig`, 3 pages dont
 le certificat d'achèvement), le téléchargement binaire fonctionne. Les limites 1 et 3 ci-dessus sont donc levées ;
 la 2 aussi (le certificat est dans le PDF). Piège trouvé : garde anti-SSRF des webhooks de Documenso →
-`NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS=signature`. Non prouvé : envoi passant par l'approbation Telegram du Cœur
-(test fait en appelant le wrapper avec `confirme=true`), signataire externe (URL publique HTTPS).
+`NEXT_PRIVATE_WEBHOOK_SSRF_BYPASS_HOSTS=signature`. Signataire externe (URL publique HTTPS) : non prouvé.
+
+### Chaîne Cœur → approbation Telegram → brique prouvée (2026-12-03, HP)
+Appel direct des outils par le Cœur (sans modèle) : `signature_preparer` → `signature_envoyer` → demande
+d'approbation Telegram (niveau `donnees`) → ✅ de l'utilisateur → envoi réel, statut `sent`.
+Deux pièges trouvés :
+1. **Identité** : sans contexte utilisateur la demande est créée pour « perso », qui n'a aucun approbateur
+   Telegram → aucune notification (fail closed). Un appel hors chat doit poser `contexte_tenant.definir_contexte`.
+2. **Bug `confirme`** : `_appel_dynamique` retirait `confirme` avant l'appel ; la brique (défense en profondeur)
+   répondait 403 sur un envoi approuvé. Corrigé (commit 2f2b915) : `confirme=true` est transmis aux briques dont
+   le manifeste déclare ce paramètre (signature, courrier-recommande).
+L'assistant (modèle gratuit de secours, 429/408) n'appelait pas l'outil et affirmait à tort « attestation prête » :
+problème de modèle, pas de branchement.
 
 ## Preuve live différée (ancien régime, conservé pour mémoire)
 Sur le HP : créer `briques/signature/.env`, générer le `.p12`, `docker compose up -d`, créer le compte admin et le
