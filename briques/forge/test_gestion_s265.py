@@ -227,3 +227,14 @@ def test_gestion_avancee_differee_derriere_competence_charger():
         assert CAPS[nom].get("niveau", 0) == 0
     s265 = [c for n, c in CAPS.items() if n.startswith("forge_") and c.get("niveau") == 1]
     assert len(s265) >= 60
+
+
+def test_kb_lister_forme_reelle_du_core(http, faux_core):
+    """Forme constatée LIVE sur le HP (2026-12-03) : {articles:[…], stats:{…}} — pas `items`."""
+    _, rep = faux_core
+    rep[("GET", "/api/kb/articles")] = _Rep(200, {
+        "articles": [{"id": "a1", "titre": "Procédure", "tags": [], "isPinned": True, "isPublic": False,
+                      "contenu": "…"}],
+        "stats": {"total": "1", "publics": "0", "epingles": "1"}})
+    d = http.get("/kb").json()
+    assert d["total"] == 1 and d["articles"][0]["titre"] == "Procédure" and d["articles"][0]["epingle"] is True

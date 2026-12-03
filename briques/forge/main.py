@@ -1273,7 +1273,7 @@ def _resume_article(a: dict) -> dict:
 @app.get("/kb", summary="Lister / chercher les articles de la base de connaissances (lecture)")
 async def kb_lister(q: str | None = None):
     data = await _passer("GET", "/api/kb/articles", params={"q": q} if q else None)
-    items = data.get("items", data) if isinstance(data, dict) else data
+    items = (data.get("articles") or data.get("items") or []) if isinstance(data, dict) else data
     return {"total": len(items), "articles": [_resume_article(a) for a in items],
             "stats": data.get("stats") if isinstance(data, dict) else None}
 
