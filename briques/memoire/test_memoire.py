@@ -359,3 +359,33 @@ async def test_spa_sans_front_rend_un_repli_honnete():
     r = await _appel("GET", "/memory/graph")
     assert r.status_code == 200
     assert "Front non buildé" in r.text
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_resolution_d_espace_reessaie_si_le_jeton_de_service_a_expire():
+    """Régression LIVE (HP, 2026-12-03) : le jeton mémoïsé expire (~24 h), `GET /spaces` répond
+    401 et, faute de relance, TOUT rappel renvoyait 502 jusqu'à un redémarrage du conteneur."""
+    respx.post(f"{API}/api/v1/auth/register").mock(return_value=httpx.Response(200, json={}))
+    login = respx.post(f"{API}/api/v1/auth/login").mock(
+        side_effect=[httpx.Response(200, json={"access_token": "jwt-perime"}),
+                     httpx.Response(200, json={"access_token": "jwt-frais"})])
+    spaces = respx.get(f"{API}/api/v1/spaces").mock(
+        side_effect=[httpx.Response(401, json={"detail": "Invalid token"}),
+                     httpx.Response(200, json=[{"id": ESPACE_ID, "name": "Workplace"}])])
+    async with httpx.AsyncClient() as c:
+        assert await main._espace_id(c) == ESPACE_ID
+    assert login.call_count == 2 and spaces.call_count == 2
+    assert spaces.calls[1].request.headers["authorization"] == "Bearer jwt-frais"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_resolution_d_espace_n_insiste_pas_a_l_infini():
+    respx.post(f"{API}/api/v1/auth/register").mock(return_value=httpx.Response(200, json={}))
+    respx.post(f"{API}/api/v1/auth/login").mock(return_value=httpx.Response(200, json={"access_token": "j"}))
+    spaces = respx.get(f"{API}/api/v1/spaces").mock(return_value=httpx.Response(401, json={}))
+    async with httpx.AsyncClient() as c:
+        with pytest.raises(httpx.HTTPStatusError):
+            await main._espace_id(c)
+    assert spaces.call_count == 2

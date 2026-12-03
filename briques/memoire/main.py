@@ -101,26 +101,38 @@ async def _espace_id(client: httpx.AsyncClient, nom: str | None = None) -> str:
     if nom in _espaces:
         return _espaces[nom]
     # Résoudre le token AVANT de prendre _verrou (sinon double acquisition = deadlock).
-    token = await _token(client)
-    async with _verrou:
-        if nom in _espaces:
-            return _espaces[nom]
-        entetes = {"Authorization": f"Bearer {token}"}
-        r = await client.get(f"{MEMORY_API}/api/v1/spaces", headers=entetes)
-        r.raise_for_status()
-        espace = next((e for e in r.json() if e.get("name") == nom), None)
-        if espace is None:
-            desc = ("Mémoire de la solution Workplace" if nom == ESPACE
-                    else f"Espace mémoire « {nom} »")
-            r = await client.post(
-                f"{MEMORY_API}/api/v1/spaces",
-                headers=entetes,
-                json={"name": nom, "description": desc},
-            )
+    # Deux essais : un 401 sur le jeton de service MÉMOÏSÉ veut dire qu'il a expiré côté Memory
+    # (~24 h) — `_token` ne le détecte jamais, il rend la valeur en cache. On l'invalide et on
+    # recommence UNE fois avec un jeton frais. Sans ce filet (présent sur les appels de nœuds mais
+    # oubliait celui-ci), tout rappel échouait en 502 jusqu'à un redémarrage manuel du conteneur
+    # — constaté LIVE sur le HP le 2026-12-03 (conteneur resté 27 h, `/api/v1/spaces` → 401).
+    for essai in (1, 2):
+        token = await _token(client)
+        async with _verrou:
+            if nom in _espaces:
+                return _espaces[nom]
+            entetes = {"Authorization": f"Bearer {token}"}
+            r = await client.get(f"{MEMORY_API}/api/v1/spaces", headers=entetes)
+            if r.status_code == 401 and essai == 1:
+                _session["token"] = None
+                continue
             r.raise_for_status()
-            espace = r.json()
-        _espaces[nom] = espace["id"]
-        return _espaces[nom]
+            espace = next((e for e in r.json() if e.get("name") == nom), None)
+            if espace is None:
+                desc = ("Mémoire de la solution Workplace" if nom == ESPACE
+                        else f"Espace mémoire « {nom} »")
+                r = await client.post(
+                    f"{MEMORY_API}/api/v1/spaces",
+                    headers=entetes,
+                    json={"name": nom, "description": desc},
+                )
+                if r.status_code == 401 and essai == 1:
+                    _session["token"] = None
+                    continue
+                r.raise_for_status()
+                espace = r.json()
+            _espaces[nom] = espace["id"]
+            return _espaces[nom]
 
 
 async def _token_personne(client: httpx.AsyncClient, utilisateur: str) -> str:
