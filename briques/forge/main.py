@@ -1006,3 +1006,679 @@ async def facturation_envoyer(did: str):
         r = await _appel_protege(client, "POST", f"/api/facturation/{did}/envoyer")
     doc = _json_ou_erreur(r)
     return {"ok": True, "message": f"Facture envoyée à {doc.get('envoye_a')}.", **doc}
+
+
+# ── S265 — l'assistant gère Forge de A à Z : agents, documents, factures (gestion) ──
+#
+# Complète les capacités existantes avec ce qui manquait pour une gestion complète :
+# cycle de vie des agents (définitions), bibliothèque de documents (lister/lire/supprimer),
+# détail/modification/suppression d'une facture. Mêmes conventions que plus haut : proxy
+# fin vers le core, identité réelle propagée si fournie, erreurs claires. Les suppressions
+# sont déclarées `sensibilite: destructif` dans le manifeste (approbation Telegram, S245).
+
+_CHAMPS_AGENT = ("nom", "description", "instructions", "niveau", "statut")
+_NIVEAUX_AGENT = {"local", "medium", "api"}
+_STATUTS_AGENT = {"draft", "active", "archived"}
+
+
+def _resume_agent(a: dict) -> dict:
+    return {
+        "id": a.get("id"),
+        "nom": a.get("nom"),
+        "description": a.get("description"),
+        "niveau": a.get("niveau"),
+        "statut": a.get("statut"),
+        "instructions": a.get("instructions"),
+    }
+
+
+@app.get("/agents/modeles", summary="Modèles d'agents prêts à l'emploi (lecture)")
+async def agents_modeles():
+    """Proxy authentifié → `GET /api/agent-factory/templates`. Lecture seule."""
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", "/api/agent-factory/templates")
+    data = _json_ou_erreur(r)
+    return {"total": len(data), "modeles": data}
+
+
+@app.get("/agents/definitions", summary="Lister les définitions d'agents (lecture)")
+async def agents_definitions_lister(statut: str | None = None, niveau: str | None = None):
+    """Proxy authentifié → `GET /api/agent-factory`. Lecture seule."""
+    params = {k: v for k, v in (("statut", statut), ("niveau", niveau)) if v}
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", "/api/agent-factory", params=params)
+    data = _json_ou_erreur(r)
+    items = [_resume_agent(a) for a in data.get("items", [])]
+    return {"total": len(items), "agents": items, "stats": data.get("stats", {})}
+
+
+@app.get("/agents/definitions/{agent_id}", summary="Détail d'une définition d'agent (lecture)")
+async def agents_definitions_lire(agent_id: str):
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", f"/api/agent-factory/{agent_id}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Agent introuvable.")
+    return _resume_agent(_json_ou_erreur(r))
+
+
+def _valider_agent(corps: dict) -> None:
+    if corps.get("niveau") is not None and corps["niveau"] not in _NIVEAUX_AGENT:
+        raise HTTPException(422, f"'niveau' doit être l'un de : {', '.join(sorted(_NIVEAUX_AGENT))}.")
+    if corps.get("statut") is not None and corps["statut"] not in _STATUTS_AGENT:
+        raise HTTPException(422, f"'statut' doit être l'un de : {', '.join(sorted(_STATUTS_AGENT))}.")
+
+
+@app.post("/agents/definitions", summary="Créer un agent (action)")
+async def agents_definitions_creer(corps: dict = Body(...)):
+    """Proxy authentifié → `POST /api/agent-factory`. ACTION. L'agent naît en `draft`."""
+    nom = (corps.get("nom") or "").strip()
+    if not nom:
+        raise HTTPException(422, "Champ requis : 'nom'.")
+    _valider_agent(corps)
+    charge = {"nom": nom}
+    for k in ("description", "instructions", "niveau"):
+        if corps.get(k) is not None:
+            charge[k] = corps[k]
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "POST", "/api/agent-factory", json=charge)
+        a = _json_ou_erreur(r)
+        # Statut demandé à la création (ex. « crée-le directement actif ») : le core crée
+        # toujours en draft, on enchaîne donc un patch.
+        if corps.get("statut") and corps["statut"] != "draft":
+            r2 = await _appel_protege(client, "PATCH", f"/api/agent-factory/{a['id']}",
+                                      json={"statut": corps["statut"]})
+            a = _json_ou_erreur(r2) or a
+    return {"ok": True, **_resume_agent(a), "message": f"Agent « {a.get('nom')} » créé ({a.get('statut')})."}
+
+
+@app.post("/agents/definitions/{agent_id}", summary="Modifier un agent (action)")
+async def agents_definitions_modifier(agent_id: str, corps: dict = Body(...)):
+    """Proxy authentifié → `PATCH /api/agent-factory/{id}`. ACTION. Ne passe que les champs à changer."""
+    _valider_agent(corps)
+    champs = {k: corps[k] for k in _CHAMPS_AGENT if corps.get(k) is not None}
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_AGENT)}.")
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "PATCH", f"/api/agent-factory/{agent_id}", json=champs)
+    a = _json_ou_erreur(r)
+    if not a:
+        raise HTTPException(404, "Agent introuvable.")
+    return {"ok": True, **_resume_agent(a), "message": f"Agent « {a.get('nom')} » mis à jour."}
+
+
+@app.delete("/agents/definitions/{agent_id}", summary="Supprimer un agent (action destructive)")
+async def agents_definitions_supprimer(agent_id: str):
+    """Proxy authentifié → `DELETE /api/agent-factory/{id}`. ACTION destructive (irréversible)."""
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "DELETE", f"/api/agent-factory/{agent_id}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": "Agent supprimé."}
+
+
+# ── Documents (bibliothèque RAG) ─────────────────────────────────────────────────
+
+@app.get("/documents", summary="Lister les documents ingérés (lecture)")
+async def documents_lister():
+    """Proxy authentifié → `GET /api/documents`. Lecture seule."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", "/api/documents")
+    docs = _json_ou_erreur(r)
+    return {"total": len(docs) if isinstance(docs, list) else 0, "documents": docs}
+
+
+@app.get("/documents/{doc_id}", summary="Lire un document ingéré (lecture)")
+async def documents_lire(doc_id: str):
+    """Proxy authentifié → `GET /api/documents/{id}`. Lecture seule."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", f"/api/documents/{doc_id}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Document introuvable.")
+    return _json_ou_erreur(r)
+
+
+@app.delete("/documents/{doc_id}", summary="Supprimer un document ingéré (action destructive)")
+async def documents_supprimer(doc_id: str):
+    """Proxy authentifié → `DELETE /api/documents/{id}`. ACTION destructive : retire aussi
+    ses passages de la base vectorielle."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "DELETE", f"/api/documents/{doc_id}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": "Document supprimé de Forge."}
+
+
+# ── Facturation : gestion fine d'un document ─────────────────────────────────────
+
+@app.get("/facturation/{did}", summary="Détail d'un devis/facture (lecture)")
+async def facturation_lire(did: str):
+    """Proxy authentifié → `GET /api/facturation/{id}`. Lecture seule (lignes comprises)."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Document introuvable.")
+    d = _json_ou_erreur(r)
+    return {**_resume_facture(d), "email": d.get("clientEmail"), "notes": d.get("notes"),
+            "conditions": d.get("conditions"), "lignes": d.get("lignes")}
+
+
+@app.post("/facturation/{did}/modifier", summary="Modifier un devis/facture (action)")
+async def facturation_modifier(did: str, corps: dict = Body(...)):
+    """Proxy authentifié → `PATCH /api/facturation/{id}`. ACTION.
+
+    Garde-fou comptable : une FACTURE déjà émise (statut ≠ brouillon) n'est plus modifiable
+    sur le fond (client, lignes, taux) — on l'annule et on en recrée une. Restent permis
+    sur tout document : notes, conditions, email, échéance. Un devis reste libre."""
+    mapping = {"client": "clientNom", "email": "clientEmail", "notes": "notes",
+               "conditions": "conditions", "echeance": "dateEcheance", "tva_taux": "tvaTaux"}
+    charge = {mapping[k]: corps[k] for k in mapping if corps.get(k) is not None}
+    if corps.get("lignes"):
+        lignes_core = []
+        for l in corps["lignes"]:
+            desc = (l.get("description") or "").strip()
+            if not desc:
+                raise HTTPException(422, "Chaque ligne doit avoir une 'description'.")
+            lignes_core.append({
+                "description": desc,
+                "quantite": l.get("quantite", 1),
+                "prixUnitaire": l.get("prix_unitaire", l.get("prixUnitaire", 0)),
+                "tva": l.get("tva", corps.get("tva_taux", 20)),
+            })
+        charge["lignes"] = lignes_core
+        charge.setdefault("tvaTaux", corps.get("tva_taux", 20))
+    if not charge:
+        raise HTTPException(422, "Au moins un champ à modifier : client, email, lignes, notes, "
+                                 "conditions, echeance, tva_taux.")
+    async with await _client(timeout=30) as client:
+        r0 = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+        if r0.status_code == 404:
+            raise HTTPException(404, "Document introuvable.")
+        actuel = _json_ou_erreur(r0)
+        fond = {"clientNom", "lignes", "tvaTaux"} & set(charge)
+        if actuel.get("type") == "facture" and actuel.get("statut") != "brouillon" and fond:
+            raise HTTPException(
+                409, f"La facture {actuel.get('numero')} est déjà émise ({actuel.get('statut')}) : "
+                     "son fond (client, lignes, TVA) ne se modifie plus. Annule-la (statut « annulée ») "
+                     "puis recrée-en une.")
+        r = await _appel_protege(client, "PATCH", f"/api/facturation/{did}", json=charge)
+    doc = _json_ou_erreur(r)
+    if not doc:
+        raise HTTPException(404, "Document introuvable.")
+    return {"ok": True, **_resume_facture(doc), "message": f"Document {doc.get('numero')} mis à jour."}
+
+
+@app.delete("/facturation/{did}", summary="Supprimer un devis/facture brouillon (action destructive)")
+async def facturation_supprimer(did: str):
+    """Proxy authentifié → `DELETE /api/facturation/{id}`. ACTION destructive.
+
+    Garde-fou comptable : seule une FACTURE en `brouillon` (jamais émise) ou un devis peut
+    être supprimée ; une facture émise s'annule (statut « annulée »), elle ne s'efface pas."""
+    async with await _client(timeout=20) as client:
+        r0 = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+        if r0.status_code == 404:
+            raise HTTPException(404, "Document introuvable.")
+        d = _json_ou_erreur(r0)
+        if d.get("type") == "facture" and d.get("statut") != "brouillon":
+            raise HTTPException(
+                409, f"La facture {d.get('numero')} est déjà émise ({d.get('statut')}) : on ne la "
+                     "supprime pas (trace comptable). Passe-la au statut « annulée ».")
+        r = await _appel_protege(client, "DELETE", f"/api/facturation/{did}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": f"Document {d.get('numero')} supprimé."}
+
+
+# ── S265 lot 2 — poles, base de connaissances, contrats, OKR ─────────────────────
+#
+# Proxys fins vers les routeurs du core. `_passer` factorise : appel authentifié, 404 clair,
+# erreurs mappées. Les corps sont filtrés sur une liste blanche de champs (un champ inconnu
+# est ignoré, jamais transmis tel quel au core).
+
+def _filtrer(corps: dict, champs: tuple) -> dict:
+    return {k: corps[k] for k in champs if corps.get(k) is not None}
+
+
+async def _passer(methode: str, chemin: str, *, json=None, params=None, timeout: float = 20,
+                  introuvable: str = "Élément introuvable."):
+    async with await _client(timeout=timeout) as client:
+        kw = {}
+        if json is not None:
+            kw["json"] = json
+        if params:
+            kw["params"] = params
+        r = await _appel_protege(client, methode, chemin, **kw)
+    if r.status_code == 404:
+        raise HTTPException(404, introuvable)
+    return _json_ou_erreur(r)
+
+
+@app.get("/poles", summary="Lister les pôles (lecture)")
+async def poles_lister():
+    """Proxy authentifié → `GET /api/poles`. Les pôles portent contrats et OKR : leur `id`
+    est le `pole_id` à passer aux capacités contrats/OKR."""
+    data = await _passer("GET", "/api/poles")
+    return {"total": len(data), "poles": [
+        {"id": p.get("id"), "nom": p.get("nom"), "description": p.get("description"),
+         "type": p.get("type"), "venture_id": p.get("ventureId")} for p in data]}
+
+
+# ── Base de connaissances ─────────────────────────────────────────────────────────
+
+_CHAMPS_KB = ("titre", "contenu", "tags", "isPinned", "isPublic")
+
+
+def _resume_article(a: dict) -> dict:
+    return {"id": a.get("id"), "titre": a.get("titre"), "tags": a.get("tags"),
+            "epingle": a.get("isPinned"), "public": a.get("isPublic"),
+            "contenu": a.get("contenu")}
+
+
+@app.get("/kb", summary="Lister / chercher les articles de la base de connaissances (lecture)")
+async def kb_lister(q: str | None = None):
+    data = await _passer("GET", "/api/kb/articles", params={"q": q} if q else None)
+    items = data.get("items", data) if isinstance(data, dict) else data
+    return {"total": len(items), "articles": [_resume_article(a) for a in items],
+            "stats": data.get("stats") if isinstance(data, dict) else None}
+
+
+@app.get("/kb/{aid}", summary="Lire un article de la base de connaissances (lecture)")
+async def kb_lire(aid: str):
+    return _resume_article(await _passer("GET", f"/api/kb/articles/{aid}", introuvable="Article introuvable."))
+
+
+@app.post("/kb", summary="Créer un article de la base de connaissances (action)")
+async def kb_creer(corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    a = await _passer("POST", "/api/kb/articles", json=_filtrer(corps, _CHAMPS_KB), timeout=30)
+    return {"ok": True, **_resume_article(a), "message": f"Article « {a.get('titre')} » créé."}
+
+
+@app.post("/kb/{aid}/modifier", summary="Modifier un article (action)")
+async def kb_modifier(aid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_KB)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_KB)}.")
+    a = await _passer("PATCH", f"/api/kb/articles/{aid}", json=champs, timeout=30,
+                      introuvable="Article introuvable.")
+    if not a:
+        raise HTTPException(404, "Article introuvable.")
+    return {"ok": True, **_resume_article(a), "message": f"Article « {a.get('titre')} » mis à jour."}
+
+
+@app.delete("/kb/{aid}", summary="Supprimer un article (action destructive)")
+async def kb_supprimer(aid: str):
+    await _passer("DELETE", f"/api/kb/articles/{aid}")
+    return {"ok": True, "message": "Article supprimé de la base de connaissances."}
+
+
+# ── Contrats (par pôle) ───────────────────────────────────────────────────────────
+
+_CHAMPS_CONTRAT = ("titre", "type", "statut", "parties", "contenu", "valeur", "dateDebut", "dateFin", "notes")
+
+
+@app.get("/poles/{pole_id}/contrats", summary="Lister les contrats d'un pôle (lecture)")
+async def contrats_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/contrats")
+    return {"total": len(data), "contrats": data}
+
+
+@app.post("/poles/{pole_id}/contrats", summary="Créer un contrat dans un pôle (action)")
+async def contrats_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    charge = _filtrer(corps, tuple(c for c in _CHAMPS_CONTRAT if c != "statut"))
+    c = await _passer("POST", f"/api/poles/{pole_id}/contrats", json=charge)
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » créé."}
+
+
+@app.post("/contrats/{cid}/modifier", summary="Modifier un contrat (action)")
+async def contrats_modifier(cid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_CONTRAT)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_CONTRAT)}.")
+    if champs.get("statut") == "signe":
+        raise HTTPException(422, "Pour passer un contrat à « signé », utilise la capacité de signature "
+                                 "(elle enregistre qui signe et exige une approbation).")
+    c = await _passer("PATCH", f"/api/contrats/{cid}", json=champs, introuvable="Contrat introuvable.")
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » mis à jour."}
+
+
+@app.post("/contrats/{cid}/signer", summary="Marquer un contrat comme signé (action engageante)")
+async def contrats_signer(cid: str, corps: dict = Body(...)):
+    par = (corps.get("signe_par") or "").strip()
+    if not par:
+        raise HTTPException(422, "Champ requis : 'signe_par' (nom du signataire).")
+    c = await _passer("POST", f"/api/contrats/{cid}/signer", json={"signePar": par},
+                      introuvable="Contrat introuvable.")
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » enregistré comme signé par {par}."}
+
+
+@app.delete("/contrats/{cid}", summary="Supprimer un contrat (action destructive)")
+async def contrats_supprimer(cid: str):
+    await _passer("DELETE", f"/api/contrats/{cid}")
+    return {"ok": True, "message": "Contrat supprimé."}
+
+
+# ── OKR (par pôle) ────────────────────────────────────────────────────────────────
+
+@app.get("/poles/{pole_id}/okrs", summary="Lister les OKR d'un pôle avec progression (lecture)")
+async def okr_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/okrs")
+    return {"total": len(data), "okrs": data}
+
+
+@app.post("/poles/{pole_id}/okrs", summary="Créer un OKR dans un pôle (action)")
+async def okr_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    o = await _passer("POST", f"/api/poles/{pole_id}/okrs",
+                      json=_filtrer(corps, ("titre", "description", "periode")))
+    return {"ok": True, **o, "message": f"OKR « {o.get('titre')} » créé."}
+
+
+@app.post("/okrs/{oid}/modifier", summary="Modifier un OKR (action)")
+async def okr_modifier(oid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("titre", "description", "statut", "periode"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : titre, description, statut, periode.")
+    o = await _passer("PATCH", f"/api/okrs/{oid}", json=champs)
+    if not o:
+        raise HTTPException(404, "OKR introuvable.")
+    return {"ok": True, **o, "message": f"OKR « {o.get('titre')} » mis à jour."}
+
+
+@app.delete("/okrs/{oid}", summary="Supprimer un OKR (action destructive)")
+async def okr_supprimer(oid: str):
+    await _passer("DELETE", f"/api/okrs/{oid}")
+    return {"ok": True, "message": "OKR supprimé."}
+
+
+@app.post("/okrs/{oid}/resultats-cles", summary="Ajouter un résultat clé à un OKR (action)")
+async def okr_resultat_cle_ajouter(oid: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    k = await _passer("POST", f"/api/okrs/{oid}/kr",
+                      json=_filtrer(corps, ("titre", "valeurCible", "valeurActuelle", "unite")))
+    return {"ok": True, **k, "message": f"Résultat clé « {k.get('titre')} » ajouté."}
+
+
+@app.post("/resultats-cles/{kid}/modifier", summary="Mettre à jour un résultat clé (action)")
+async def okr_resultat_cle_modifier(kid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("valeurActuelle", "titre", "valeurCible"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : valeurActuelle, titre, valeurCible.")
+    k = await _passer("PATCH", f"/api/kr/{kid}", json=champs)
+    if not k:
+        raise HTTPException(404, "Résultat clé introuvable.")
+    return {"ok": True, **k, "message": "Résultat clé mis à jour."}
+
+
+# ── S265 lot 3 — calendrier, sprints & tâches, veille, webhooks, automatisations ─
+
+import ipaddress
+import socket
+from urllib.parse import urlsplit
+
+
+async def _exiger_url_publique(url: str, *, https: bool = False) -> None:
+    """Refuse toute URL qui vise le réseau interne (SSRF) : le core ira chercher (veille) ou
+    POSTer (webhook) cette adresse depuis le réseau Docker, où `gateway`, `127.0.0.1` ou le
+    HP sont joignables. Toutes les adresses résolues doivent être publiques (même règle que
+    `briques/ingestion/reseau.py`, S211 — recopiée : l'adaptateur est une image minimale)."""
+    morceaux = urlsplit(url or "")
+    if morceaux.scheme not in (("https",) if https else ("http", "https")) or not morceaux.hostname:
+        raise HTTPException(422, "URL invalide : " + ("https" if https else "http(s)") + " requis.")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            morceaux.hostname, morceaux.port or (443 if morceaux.scheme == "https" else 80),
+            type=socket.SOCK_STREAM)
+    except OSError:
+        raise HTTPException(422, "URL invalide : nom d'hôte introuvable.")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
+                or ip.is_reserved or ip.is_unspecified):
+            raise HTTPException(422, "URL refusée : elle vise une adresse non publique.")
+
+
+# ── Calendrier ────────────────────────────────────────────────────────────────────
+
+_CHAMPS_EVT = ("titre", "description", "dateDebut", "dateFin", "pole")
+
+
+@app.get("/calendrier", summary="Lister les événements du calendrier Forge (lecture)")
+async def calendrier_lister(debut: str | None = None, fin: str | None = None):
+    params = {k: v for k, v in (("debut", debut), ("fin", fin)) if v}
+    data = await _passer("GET", "/api/calendar/events", params=params)
+    return {"total": len(data), "evenements": data}
+
+
+@app.post("/calendrier", summary="Créer un événement du calendrier Forge (action)")
+async def calendrier_creer(corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip() or not corps.get("dateDebut"):
+        raise HTTPException(422, "Champs requis : 'titre' et 'dateDebut' (ISO 8601).")
+    e = await _passer("POST", "/api/calendar/events", json=_filtrer(corps, _CHAMPS_EVT))
+    return {"ok": True, **e, "message": f"Événement « {e.get('titre')} » créé."}
+
+
+@app.post("/calendrier/{eid}/modifier", summary="Modifier un événement (action)")
+async def calendrier_modifier(eid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_EVT)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_EVT)}.")
+    e = await _passer("PATCH", f"/api/calendar/events/{eid}", json=champs)
+    if not e:
+        raise HTTPException(404, "Événement introuvable.")
+    return {"ok": True, **e, "message": f"Événement « {e.get('titre')} » mis à jour."}
+
+
+@app.delete("/calendrier/{eid}", summary="Supprimer un événement (action destructive)")
+async def calendrier_supprimer(eid: str):
+    await _passer("DELETE", f"/api/calendar/events/{eid}")
+    return {"ok": True, "message": "Événement supprimé."}
+
+
+# ── Sprints & tâches (par pôle) ───────────────────────────────────────────────────
+
+@app.get("/poles/{pole_id}/sprints", summary="Lister les sprints d'un pôle (lecture)")
+async def sprints_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/sprints")
+    return {"total": len(data), "sprints": data}
+
+
+@app.post("/poles/{pole_id}/sprints", summary="Créer un sprint (action)")
+async def sprints_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("nom") or "").strip():
+        raise HTTPException(422, "Champ requis : 'nom'.")
+    s = await _passer("POST", f"/api/poles/{pole_id}/sprints", json=_filtrer(corps, ("nom", "objectif", "dateFin")))
+    return {"ok": True, **s, "message": f"Sprint « {s.get('nom')} » créé."}
+
+
+@app.post("/sprints/{sid}/modifier", summary="Modifier un sprint (action)")
+async def sprints_modifier(sid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "objectif", "statut", "dateFin"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, objectif, statut, dateFin.")
+    s = await _passer("PATCH", f"/api/sprints/{sid}", json=champs)
+    if not s:
+        raise HTTPException(404, "Sprint introuvable.")
+    return {"ok": True, **s, "message": f"Sprint « {s.get('nom')} » mis à jour."}
+
+
+@app.delete("/sprints/{sid}", summary="Supprimer un sprint (action destructive)")
+async def sprints_supprimer(sid: str):
+    await _passer("DELETE", f"/api/sprints/{sid}")
+    return {"ok": True, "message": "Sprint supprimé."}
+
+
+@app.get("/poles/{pole_id}/taches", summary="Lister les tâches d'un pôle (lecture)")
+async def taches_lister(pole_id: str, sprint_id: str | None = None):
+    data = await _passer("GET", f"/api/poles/{pole_id}/tasks",
+                         params={"sprintId": sprint_id} if sprint_id else None)
+    return {"total": len(data), "taches": data}
+
+
+@app.post("/poles/{pole_id}/taches", summary="Créer une tâche (action)")
+async def taches_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    charge = _filtrer(corps, ("titre", "description", "priorite"))
+    if corps.get("sprint_id"):
+        charge["sprintId"] = corps["sprint_id"]
+    if corps.get("assigne_a"):
+        charge["assigneA"] = corps["assigne_a"]
+    t = await _passer("POST", f"/api/poles/{pole_id}/tasks", json=charge)
+    return {"ok": True, **t, "message": f"Tâche « {t.get('titre')} » créée."}
+
+
+@app.post("/taches/{tid}/modifier", summary="Modifier une tâche / la faire avancer (action)")
+async def taches_modifier(tid: str, corps: dict = Body(...)):
+    charge = _filtrer(corps, ("titre", "description", "statut", "priorite"))
+    if corps.get("sprint_id"):
+        charge["sprintId"] = corps["sprint_id"]
+    if corps.get("assigne_a"):
+        charge["assigneA"] = corps["assigne_a"]
+    if not charge:
+        raise HTTPException(422, "Au moins un champ à modifier : titre, description, statut, "
+                                 "priorite, assigne_a, sprint_id.")
+    t = await _passer("PATCH", f"/api/tasks/{tid}", json=charge)
+    if not t:
+        raise HTTPException(404, "Tâche introuvable.")
+    return {"ok": True, **t, "message": f"Tâche « {t.get('titre')} » mise à jour."}
+
+
+@app.delete("/taches/{tid}", summary="Supprimer une tâche (action destructive)")
+async def taches_supprimer(tid: str):
+    await _passer("DELETE", f"/api/tasks/{tid}")
+    return {"ok": True, "message": "Tâche supprimée."}
+
+
+# ── Veille (sources RSS/web + articles) ───────────────────────────────────────────
+
+@app.get("/veille/sources", summary="Lister les sources de veille (lecture)")
+async def veille_sources_lister():
+    data = await _passer("GET", "/api/veille/sources")
+    return {"total": len(data), "sources": data}
+
+
+@app.post("/veille/sources", summary="Ajouter une source de veille (action)")
+async def veille_source_ajouter(corps: dict = Body(...)):
+    nom = (corps.get("nom") or "").strip()
+    if not nom or not corps.get("url"):
+        raise HTTPException(422, "Champs requis : 'nom' et 'url'.")
+    if corps.get("type") not in (None, "rss", "web"):
+        raise HTTPException(422, "'type' doit être 'rss' ou 'web'.")
+    await _exiger_url_publique(corps["url"])
+    s = await _passer("POST", "/api/veille/sources", json=_filtrer(corps, ("nom", "url", "type")))
+    return {"ok": True, **s, "message": f"Source « {s.get('nom')} » ajoutée."}
+
+
+@app.post("/veille/sources/{sid}/modifier", summary="Modifier une source de veille (action)")
+async def veille_source_modifier(sid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "url", "type", "enabled"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, url, type, enabled.")
+    if champs.get("type") not in (None, "rss", "web"):
+        raise HTTPException(422, "'type' doit être 'rss' ou 'web'.")
+    if "url" in champs:
+        await _exiger_url_publique(champs["url"])
+    s = await _passer("PATCH", f"/api/veille/sources/{sid}", json=champs)
+    if not s:
+        raise HTTPException(404, "Source introuvable.")
+    return {"ok": True, **s, "message": f"Source « {s.get('nom')} » mise à jour."}
+
+
+@app.delete("/veille/sources/{sid}", summary="Supprimer une source de veille (action destructive)")
+async def veille_source_supprimer(sid: str):
+    await _passer("DELETE", f"/api/veille/sources/{sid}")
+    return {"ok": True, "message": "Source supprimée."}
+
+
+@app.post("/veille/sources/{sid}/relever", summary="Relever une source maintenant (action)")
+async def veille_source_relever(sid: str):
+    """Proxy → `POST /api/veille/fetch/{id}` : le core va chercher le flux et range les
+    nouveaux articles. L'URL de la source a été contrôlée à son ajout."""
+    d = await _passer("POST", f"/api/veille/fetch/{sid}", timeout=40, introuvable="Source introuvable.")
+    return {"ok": True, **(d if isinstance(d, dict) else {"resultat": d})}
+
+
+@app.get("/veille/articles", summary="Lister les derniers articles de veille (lecture)")
+async def veille_articles_lister(source_id: str | None = None):
+    data = await _passer("GET", "/api/veille/articles",
+                         params={"sourceId": source_id} if source_id else None)
+    return {"total": len(data), "articles": data}
+
+
+# ── Webhooks sortants ─────────────────────────────────────────────────────────────
+
+@app.get("/webhooks", summary="Lister les webhooks (lecture, secret masqué)")
+async def webhooks_lister():
+    data = await _passer("GET", "/api/webhooks")
+    return {"total": len(data), "webhooks": [{k: v for k, v in w.items() if k != "secret"} for w in data]}
+
+
+@app.post("/webhooks", summary="Créer un webhook sortant (action)")
+async def webhooks_creer(corps: dict = Body(...)):
+    nom = (corps.get("nom") or "").strip()
+    if not nom or not corps.get("url"):
+        raise HTTPException(422, "Champs requis : 'nom' et 'url'.")
+    await _exiger_url_publique(corps["url"], https=True)
+    w = await _passer("POST", "/api/webhooks", json=_filtrer(corps, ("nom", "url", "events")))
+    w.pop("secret", None)
+    return {"ok": True, **w, "message": f"Webhook « {nom} » créé."}
+
+
+@app.post("/webhooks/{wid}/modifier", summary="Modifier / activer / désactiver un webhook (action)")
+async def webhooks_modifier(wid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("nom", "url", "events", "enabled"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, url, events, enabled.")
+    if "url" in champs:
+        await _exiger_url_publique(champs["url"], https=True)
+    w = await _passer("PATCH", f"/api/webhooks/{wid}", json=champs)
+    if not w:
+        raise HTTPException(404, "Webhook introuvable.")
+    w.pop("secret", None)
+    return {"ok": True, **w, "message": "Webhook mis à jour."}
+
+
+@app.delete("/webhooks/{wid}", summary="Supprimer un webhook (action destructive)")
+async def webhooks_supprimer(wid: str):
+    await _passer("DELETE", f"/api/webhooks/{wid}")
+    return {"ok": True, "message": "Webhook supprimé."}
+
+
+# ── Automatisations ───────────────────────────────────────────────────────────────
+
+_CHAMPS_AUTO = ("nom", "description", "trigger", "conditions", "actions", "actif")
+
+
+@app.get("/automatisations", summary="Lister les règles d'automatisation (lecture)")
+async def automatisations_lister():
+    data = await _passer("GET", "/api/automation")
+    return {"total": len(data), "regles": data}
+
+
+@app.post("/automatisations", summary="Créer une règle d'automatisation (action)")
+async def automatisations_creer(corps: dict = Body(...)):
+    if not (corps.get("nom") or "").strip() or not (corps.get("trigger") or "").strip():
+        raise HTTPException(422, "Champs requis : 'nom' et 'trigger'.")
+    r = await _passer("POST", "/api/automation", json=_filtrer(corps, _CHAMPS_AUTO))
+    return {"ok": True, **r, "message": f"Règle « {r.get('nom')} » créée."}
+
+
+@app.post("/automatisations/{aid}/modifier", summary="Modifier / activer / désactiver une règle (action)")
+async def automatisations_modifier(aid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, tuple(c for c in _CHAMPS_AUTO if c != "description"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : nom, trigger, conditions, actions, actif.")
+    r = await _passer("PATCH", f"/api/automation/{aid}", json=champs)
+    if not r:
+        raise HTTPException(404, "Règle introuvable.")
+    return {"ok": True, **r, "message": f"Règle « {r.get('nom')} » mise à jour."}
+
+
+@app.delete("/automatisations/{aid}", summary="Supprimer une règle (action destructive)")
+async def automatisations_supprimer(aid: str):
+    await _passer("DELETE", f"/api/automation/{aid}")
+    return {"ok": True, "message": "Règle supprimée."}
