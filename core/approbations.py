@@ -32,6 +32,7 @@ from pathlib import Path
 
 import accord_action
 import contexte_tenant
+import verification_client
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ def init_db() -> None:
         # S245b : colonnes ajoutées à une base S245 déjà déployée (ALTER idempotent).
         existantes = {r["name"] for r in c.execute("PRAGMA table_info(approbations)")}
         for nom, ddl in (("utilisateur", "TEXT NOT NULL DEFAULT 'perso'"),
-                         ("org_id", "TEXT"), ("args", "TEXT")):
+                         ("org_id", "TEXT"), ("args", "TEXT"), ("verif_id", "TEXT")):
             if nom not in existantes:
                 _ajouter_colonne(c, "approbations", nom, ddl)
         c.execute("CREATE INDEX IF NOT EXISTS idx_appr_user ON approbations(utilisateur, statut)")
@@ -247,7 +248,7 @@ def creer(capacite: str, args: dict, resume: str, sensibilite: str, origine: str
             return _vue(ex)
         deja = {p: _preuve_valide_c(c, p, cle_preuve(p, args), user, now) for p in prerequis}
         id_ = secrets.token_hex(16)
-        code = f"{secrets.randbelow(10 ** 6):06d}" if sensibilite == "destructif" else None
+        code = f"{secrets.randbelow(10 ** 6):06d}" if (sensibilite == "destructif" and not verification_client.actif()) else None
         c.execute(
             "INSERT INTO approbations (id, capacite, empreinte, resume, sensibilite, origine, "
             "statut, cree_a, expire_a, prerequis, code, utilisateur, org_id, args) "
@@ -390,7 +391,15 @@ def valider_code_saisi(par: str, code: str, maintenant: float | None = None, *,
         # Format strict AVANT toute comparaison : compare_digest(str, str) lève TypeError
         # sur du non-ASCII. Un format invalide est un essai raté, pas un crash.
         format_ok = saisi.isascii() and saisi.isdigit() and len(saisi) == 6
-        if format_ok and hmac.compare_digest(saisi.encode(), (r["code"] or "").encode()):
+        if format_ok and r["verif_id"]:
+            verdict = verification_client.verifier(r["verif_id"], saisi)
+            if verdict is None:   # brique KO : fail closed, sans compter d'essai, saisie gardée
+                return {"ok": False, "raison": "verification_indisponible", "approbation_id": id_,
+                        "restants": max(0, ESSAIS_CODE_MAX - r["essais"])}
+            bon = verdict
+        else:
+            bon = format_ok and hmac.compare_digest(saisi.encode(), (r["code"] or "").encode())
+        if bon:
             if not _transition(c, id_, "en_attente", "approuvee", decide_a=now, decide_par=par,
                                canal="telegram+code",
                                expire_a=max(r["expire_a"], now + FENETRE_EXECUTION_S)):
@@ -769,6 +778,13 @@ def marquer_relancee(id_: str, maintenant: float | None = None) -> None:
         c.execute("UPDATE approbations SET nb_relances=nb_relances+1, relance_a=? WHERE id=?",
                   (now, id_))
         _journaliser(c, id_, "relancee", maintenant=now)
+
+
+def enregistrer_verif(id_: str, verif_id: str) -> None:
+    """Mémorise l'id de vérification de la brique `verification` (le code n'existe pas ici)."""
+    with _conn() as c:
+        c.execute("UPDATE approbations SET verif_id=? WHERE id=? AND verif_id IS NULL",
+                  (verif_id, id_))
 
 
 def enregistrer_messages(id_: str, messages: list[dict]) -> None:

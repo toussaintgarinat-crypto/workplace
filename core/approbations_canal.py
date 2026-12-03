@@ -10,6 +10,7 @@ import httpx
 
 import approbations
 import approbations_mail
+import verification_client
 import orchestrateur
 
 logger = logging.getLogger(__name__)
@@ -68,7 +69,15 @@ async def notifier(registre, demande: dict, relance: bool = False) -> None:
         if demande.get("sensibilite") == "destructif" and demande.get("id"):
             ligne = approbations.lire(demande["id"]) or {}
             if ligne.get("statut") == "en_attente":
-                code_par_mail = await approbations_mail.envoyer_code(ligne, ligne.get("code"))
+                if verification_client.actif():   # S262 : la brique génère, envoie, vérifie
+                    vid = ligne.get("verif_id")
+                    if not vid:   # relance : le code déjà envoyé reste valable
+                        vid = await verification_client.demander(ligne)
+                        if vid:
+                            approbations.enregistrer_verif(demande["id"], vid)
+                    code_par_mail = bool(vid)
+                else:
+                    code_par_mail = await approbations_mail.envoyer_code(ligne, ligne.get("code"))
         rep = await _poster(registre, "/approbation/notifier",
                             charge_notification(demande, relance, code_par_mail))
         messages = _messages_valides(rep.get("messages") if isinstance(rep, dict) else None)

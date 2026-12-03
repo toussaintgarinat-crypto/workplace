@@ -255,6 +255,7 @@ async def _tenter_code(reseau: str, ad, entrant) -> dict | None:
            "essais_epuises": "❌ 3 codes faux : demande REFUSÉE.",
            "expiree": "⌛ Demande expirée.",
            "deja_decidee": "ℹ️ Demande déjà traitée.",
+           "verification_indisponible": "⚠️ Service de vérification indisponible : réessaie dans un instant.",
            "prerequis": "⏳ Pas encore prête : sauvegarde non vérifiée."}.get(r.get("raison"),
                                                            "Code non pris en compte.")
     try:
