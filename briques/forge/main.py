@@ -1006,3 +1006,220 @@ async def facturation_envoyer(did: str):
         r = await _appel_protege(client, "POST", f"/api/facturation/{did}/envoyer")
     doc = _json_ou_erreur(r)
     return {"ok": True, "message": f"Facture envoyée à {doc.get('envoye_a')}.", **doc}
+
+
+# ── S265 — l'assistant gère Forge de A à Z : agents, documents, factures (gestion) ──
+#
+# Complète les capacités existantes avec ce qui manquait pour une gestion complète :
+# cycle de vie des agents (définitions), bibliothèque de documents (lister/lire/supprimer),
+# détail/modification/suppression d'une facture. Mêmes conventions que plus haut : proxy
+# fin vers le core, identité réelle propagée si fournie, erreurs claires. Les suppressions
+# sont déclarées `sensibilite: destructif` dans le manifeste (approbation Telegram, S245).
+
+_CHAMPS_AGENT = ("nom", "description", "instructions", "niveau", "statut")
+_NIVEAUX_AGENT = {"local", "medium", "api"}
+_STATUTS_AGENT = {"draft", "active", "archived"}
+
+
+def _resume_agent(a: dict) -> dict:
+    return {
+        "id": a.get("id"),
+        "nom": a.get("nom"),
+        "description": a.get("description"),
+        "niveau": a.get("niveau"),
+        "statut": a.get("statut"),
+        "instructions": a.get("instructions"),
+    }
+
+
+@app.get("/agents/modeles", summary="Modèles d'agents prêts à l'emploi (lecture)")
+async def agents_modeles():
+    """Proxy authentifié → `GET /api/agent-factory/templates`. Lecture seule."""
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", "/api/agent-factory/templates")
+    data = _json_ou_erreur(r)
+    return {"total": len(data), "modeles": data}
+
+
+@app.get("/agents/definitions", summary="Lister les définitions d'agents (lecture)")
+async def agents_definitions_lister(statut: str | None = None, niveau: str | None = None):
+    """Proxy authentifié → `GET /api/agent-factory`. Lecture seule."""
+    params = {k: v for k, v in (("statut", statut), ("niveau", niveau)) if v}
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", "/api/agent-factory", params=params)
+    data = _json_ou_erreur(r)
+    items = [_resume_agent(a) for a in data.get("items", [])]
+    return {"total": len(items), "agents": items, "stats": data.get("stats", {})}
+
+
+@app.get("/agents/definitions/{agent_id}", summary="Détail d'une définition d'agent (lecture)")
+async def agents_definitions_lire(agent_id: str):
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "GET", f"/api/agent-factory/{agent_id}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Agent introuvable.")
+    return _resume_agent(_json_ou_erreur(r))
+
+
+def _valider_agent(corps: dict) -> None:
+    if corps.get("niveau") is not None and corps["niveau"] not in _NIVEAUX_AGENT:
+        raise HTTPException(422, f"'niveau' doit être l'un de : {', '.join(sorted(_NIVEAUX_AGENT))}.")
+    if corps.get("statut") is not None and corps["statut"] not in _STATUTS_AGENT:
+        raise HTTPException(422, f"'statut' doit être l'un de : {', '.join(sorted(_STATUTS_AGENT))}.")
+
+
+@app.post("/agents/definitions", summary="Créer un agent (action)")
+async def agents_definitions_creer(corps: dict = Body(...)):
+    """Proxy authentifié → `POST /api/agent-factory`. ACTION. L'agent naît en `draft`."""
+    nom = (corps.get("nom") or "").strip()
+    if not nom:
+        raise HTTPException(422, "Champ requis : 'nom'.")
+    _valider_agent(corps)
+    charge = {"nom": nom}
+    for k in ("description", "instructions", "niveau"):
+        if corps.get(k) is not None:
+            charge[k] = corps[k]
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "POST", "/api/agent-factory", json=charge)
+        a = _json_ou_erreur(r)
+        # Statut demandé à la création (ex. « crée-le directement actif ») : le core crée
+        # toujours en draft, on enchaîne donc un patch.
+        if corps.get("statut") and corps["statut"] != "draft":
+            r2 = await _appel_protege(client, "PATCH", f"/api/agent-factory/{a['id']}",
+                                      json={"statut": corps["statut"]})
+            a = _json_ou_erreur(r2) or a
+    return {"ok": True, **_resume_agent(a), "message": f"Agent « {a.get('nom')} » créé ({a.get('statut')})."}
+
+
+@app.post("/agents/definitions/{agent_id}", summary="Modifier un agent (action)")
+async def agents_definitions_modifier(agent_id: str, corps: dict = Body(...)):
+    """Proxy authentifié → `PATCH /api/agent-factory/{id}`. ACTION. Ne passe que les champs à changer."""
+    _valider_agent(corps)
+    champs = {k: corps[k] for k in _CHAMPS_AGENT if corps.get(k) is not None}
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_AGENT)}.")
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "PATCH", f"/api/agent-factory/{agent_id}", json=champs)
+    a = _json_ou_erreur(r)
+    if not a:
+        raise HTTPException(404, "Agent introuvable.")
+    return {"ok": True, **_resume_agent(a), "message": f"Agent « {a.get('nom')} » mis à jour."}
+
+
+@app.delete("/agents/definitions/{agent_id}", summary="Supprimer un agent (action destructive)")
+async def agents_definitions_supprimer(agent_id: str):
+    """Proxy authentifié → `DELETE /api/agent-factory/{id}`. ACTION destructive (irréversible)."""
+    async with await _client(timeout=15) as client:
+        r = await _appel_protege(client, "DELETE", f"/api/agent-factory/{agent_id}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": "Agent supprimé."}
+
+
+# ── Documents (bibliothèque RAG) ─────────────────────────────────────────────────
+
+@app.get("/documents", summary="Lister les documents ingérés (lecture)")
+async def documents_lister():
+    """Proxy authentifié → `GET /api/documents`. Lecture seule."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", "/api/documents")
+    docs = _json_ou_erreur(r)
+    return {"total": len(docs) if isinstance(docs, list) else 0, "documents": docs}
+
+
+@app.get("/documents/{doc_id}", summary="Lire un document ingéré (lecture)")
+async def documents_lire(doc_id: str):
+    """Proxy authentifié → `GET /api/documents/{id}`. Lecture seule."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", f"/api/documents/{doc_id}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Document introuvable.")
+    return _json_ou_erreur(r)
+
+
+@app.delete("/documents/{doc_id}", summary="Supprimer un document ingéré (action destructive)")
+async def documents_supprimer(doc_id: str):
+    """Proxy authentifié → `DELETE /api/documents/{id}`. ACTION destructive : retire aussi
+    ses passages de la base vectorielle."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "DELETE", f"/api/documents/{doc_id}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": "Document supprimé de Forge."}
+
+
+# ── Facturation : gestion fine d'un document ─────────────────────────────────────
+
+@app.get("/facturation/{did}", summary="Détail d'un devis/facture (lecture)")
+async def facturation_lire(did: str):
+    """Proxy authentifié → `GET /api/facturation/{id}`. Lecture seule (lignes comprises)."""
+    async with await _client(timeout=20) as client:
+        r = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+    if r.status_code == 404:
+        raise HTTPException(404, "Document introuvable.")
+    d = _json_ou_erreur(r)
+    return {**_resume_facture(d), "email": d.get("clientEmail"), "notes": d.get("notes"),
+            "conditions": d.get("conditions"), "lignes": d.get("lignes")}
+
+
+@app.post("/facturation/{did}/modifier", summary="Modifier un devis/facture (action)")
+async def facturation_modifier(did: str, corps: dict = Body(...)):
+    """Proxy authentifié → `PATCH /api/facturation/{id}`. ACTION.
+
+    Garde-fou comptable : une FACTURE déjà émise (statut ≠ brouillon) n'est plus modifiable
+    sur le fond (client, lignes, taux) — on l'annule et on en recrée une. Restent permis
+    sur tout document : notes, conditions, email, échéance. Un devis reste libre."""
+    mapping = {"client": "clientNom", "email": "clientEmail", "notes": "notes",
+               "conditions": "conditions", "echeance": "dateEcheance", "tva_taux": "tvaTaux"}
+    charge = {mapping[k]: corps[k] for k in mapping if corps.get(k) is not None}
+    if corps.get("lignes"):
+        lignes_core = []
+        for l in corps["lignes"]:
+            desc = (l.get("description") or "").strip()
+            if not desc:
+                raise HTTPException(422, "Chaque ligne doit avoir une 'description'.")
+            lignes_core.append({
+                "description": desc,
+                "quantite": l.get("quantite", 1),
+                "prixUnitaire": l.get("prix_unitaire", l.get("prixUnitaire", 0)),
+                "tva": l.get("tva", corps.get("tva_taux", 20)),
+            })
+        charge["lignes"] = lignes_core
+        charge.setdefault("tvaTaux", corps.get("tva_taux", 20))
+    if not charge:
+        raise HTTPException(422, "Au moins un champ à modifier : client, email, lignes, notes, "
+                                 "conditions, echeance, tva_taux.")
+    async with await _client(timeout=30) as client:
+        r0 = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+        if r0.status_code == 404:
+            raise HTTPException(404, "Document introuvable.")
+        actuel = _json_ou_erreur(r0)
+        fond = {"clientNom", "lignes", "tvaTaux"} & set(charge)
+        if actuel.get("type") == "facture" and actuel.get("statut") != "brouillon" and fond:
+            raise HTTPException(
+                409, f"La facture {actuel.get('numero')} est déjà émise ({actuel.get('statut')}) : "
+                     "son fond (client, lignes, TVA) ne se modifie plus. Annule-la (statut « annulée ») "
+                     "puis recrée-en une.")
+        r = await _appel_protege(client, "PATCH", f"/api/facturation/{did}", json=charge)
+    doc = _json_ou_erreur(r)
+    if not doc:
+        raise HTTPException(404, "Document introuvable.")
+    return {"ok": True, **_resume_facture(doc), "message": f"Document {doc.get('numero')} mis à jour."}
+
+
+@app.delete("/facturation/{did}", summary="Supprimer un devis/facture brouillon (action destructive)")
+async def facturation_supprimer(did: str):
+    """Proxy authentifié → `DELETE /api/facturation/{id}`. ACTION destructive.
+
+    Garde-fou comptable : seule une FACTURE en `brouillon` (jamais émise) ou un devis peut
+    être supprimée ; une facture émise s'annule (statut « annulée »), elle ne s'efface pas."""
+    async with await _client(timeout=20) as client:
+        r0 = await _appel_protege(client, "GET", f"/api/facturation/{did}")
+        if r0.status_code == 404:
+            raise HTTPException(404, "Document introuvable.")
+        d = _json_ou_erreur(r0)
+        if d.get("type") == "facture" and d.get("statut") != "brouillon":
+            raise HTTPException(
+                409, f"La facture {d.get('numero')} est déjà émise ({d.get('statut')}) : on ne la "
+                     "supprime pas (trace comptable). Passe-la au statut « annulée ».")
+        r = await _appel_protege(client, "DELETE", f"/api/facturation/{did}")
+    _json_ou_erreur(r)
+    return {"ok": True, "message": f"Document {d.get('numero')} supprimé."}
