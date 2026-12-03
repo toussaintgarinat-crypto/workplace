@@ -423,6 +423,7 @@
       <button class="tab" data-vue="profil" onclick="switchVue('profil')" title="Ce que l'assistant sait de toi (prénom, préférences…) pour te répondre de façon personnalisée.">Profil</button>
       <button class="tab" data-vue="recherche" onclick="switchVue('recherche')" title="Chercher dans tous tes documents (Forge, documents déposés) et dans ta mémoire, même avec une faute de frappe.">🔎 Recherche</button>
       <button class="tab" data-vue="cercle" onclick="switchVue('cercle')" title="Inviter un proche au mesh privé">🔑 Cercle</button>
+      <button class="tab" data-vue="besoins" onclick="switchVue('besoins')" title="Ce que Workplace sait faire pour toi, classé par besoin (communiquer, créer, savoir…), et ce qu'il ne sait pas encore faire.">🧭 Besoins</button>
     </div>
     <div class="badge">v0.2.0 &nbsp;·&nbsp; <b id="nb-briques">—</b> briques</div>
     <button class="btn ghost" onclick="deconnexion()" title="Se déconnecter">Déconnexion</button>
@@ -1034,6 +1035,18 @@
     </div>
   </div>
 
+  <!-- VUE BESOINS — carte « prise en charge des besoins » (idée Kompa, S259 /intentions) -->
+  <div class="view" id="vue-besoins">
+    <div class="panel">
+      <h2>🧭 Prise en charge des besoins</h2>
+      <p style="font-size:0.85rem;color:#94a3b8;line-height:1.5">Ce que tu peux demander à l'assistant, classé par besoin.
+         Généré à partir des manifestes des briques : il se met à jour seul quand une brique ajoute une capacité.
+         <b>Un outil listé prouve qu'il existe, pas que son résultat est bon.</b></p>
+      <div id="besoins-resume" style="margin:10px 0;font-size:0.85rem;color:#e2e8f0"></div>
+      <div id="besoins-arbre"></div>
+    </div>
+  </div>
+
   <!-- VUE CERCLE (S181) -->
   <div class="view" id="vue-cercle">
     <div class="panel">
@@ -1148,6 +1161,7 @@ function switchVue(v) {
   if (v === 'gateway') chargerGateway();
   if (v === 'profil') chargerProfil();
   if (v === 'cercle') chargerDeclencheurs();
+  if (v === 'besoins') chargerBesoins();
   if (v === 'forge') chargerForge();
   if (v === 'recherche') setTimeout(() => document.getElementById('recherche-q').focus(), 50);
 }
@@ -1251,6 +1265,62 @@ async function inviterProche() {
 }
 
 // ── Déclencheurs entrants (S263) : webhooks vers l'assistant ────────────────────────
+async function chargerBesoins() {
+  const arbre = document.getElementById('besoins-arbre');
+  const resume = document.getElementById('besoins-resume');
+  if (!arbre) return;
+  try {
+    const r = await fetch('/intentions');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    arbre.replaceChildren();
+    let total = 0, couvertes = 0;
+    for (const dom of (d.domaines || [])) {
+      const titre = document.createElement('h3');
+      titre.style.cssText = 'margin:18px 0 6px;font-size:1rem';
+      titre.textContent = (dom.icone || '') + ' ' + dom.label;
+      arbre.appendChild(titre);
+      for (const sd of (dom.sous_domaines || [])) {
+        const st = document.createElement('div');
+        st.style.cssText = 'font-size:.78rem;color:#94a3b8;margin:8px 0 4px';
+        st.textContent = (sd.icone || '') + ' ' + sd.label;
+        arbre.appendChild(st);
+        const grille = document.createElement('div');
+        grille.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px';
+        for (const c of (sd.cartes || [])) {
+          total++;
+          if (!c.manque) couvertes++;
+          const carte = document.createElement('div');
+          carte.style.cssText = 'border:1px solid ' + (c.manque ? '#7f1d1d' : '#2d3148')
+            + ';border-radius:8px;padding:10px;background:#0f1117;cursor:pointer';
+          const t = document.createElement('div');
+          t.style.cssText = 'font-size:.88rem;font-weight:600';
+          t.textContent = (c.manque ? '❌ ' : '✅ ') + c.label;
+          const desc = document.createElement('div');
+          desc.style.cssText = 'font-size:.75rem;color:#94a3b8;margin-top:3px';
+          desc.textContent = c.description;
+          const det = document.createElement('div');
+          det.style.cssText = 'display:none;font-size:.75rem;margin-top:8px;color:#e2e8f0';
+          if (c.manque) {
+            det.textContent = 'Pas encore pris en charge.' + ((c.pistes || []).length ? ' Pistes : ' + c.pistes.join(' ; ') : '');
+          } else {
+            det.textContent = c.capacites.length + ' outil(s) — ' + c.capacites.join(', ') + ' · briques : ' + c.briques.join(', ');
+          }
+          carte.onclick = () => { det.style.display = det.style.display === 'none' ? 'block' : 'none'; };
+          carte.append(t, desc, det);
+          grille.appendChild(carte);
+        }
+        arbre.appendChild(grille);
+      }
+    }
+    resume.textContent = couvertes + ' besoins sur ' + total + ' ont au moins un outil'
+      + ((d.non_classees && d.non_classees.total) ? ' · ' + d.non_classees.total + ' outil(s) pas encore classés' : '') + '.';
+  } catch (e) {
+    arbre.replaceChildren();
+    resume.textContent = 'Impossible de charger la carte (' + e.message + ').';
+  }
+}
+
 async function chargerDeclencheurs() {
   const liste = document.getElementById('decl-liste');
   if (!liste) return;
