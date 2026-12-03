@@ -433,12 +433,8 @@ async def facturation_lister(type: str | None = None, statut: str | None = None,
     async with await _client(timeout=30) as client:
         r = await _appel_protege(client, "GET", "/api/facturation", params=params)
         data = _json_ou_erreur(r)
-        poles = {}
-        try:
-            poles = {p["id"]: p.get("ventureId")
-                     for p in _json_ou_erreur(await _appel_protege(client, "GET", "/api/poles"))}
-        except (HTTPException, KeyError, TypeError):
-            pass  # sans correspondance pôle→structure : tout reste « non rattaché »
+        poles = await _carte_poles(client, venture_id) if (venture_id or any(
+            d.get("poleId") for d in data.get("items", []))) else {}
     docs = data.get("items", [])
     for d in docs:
         d["_venture_id"] = poles.get(d.get("poleId"))
@@ -607,6 +603,29 @@ async def _resoudre_pole_crm(client: httpx.AsyncClient, venture_id: str | None =
         raise HTTPException(502, "Impossible de résoudre un pôle commercial dans Forge.")
     _pole_crm_cache = pole["id"]
     return _pole_crm_cache
+
+
+async def _carte_poles(client: httpx.AsyncClient, venture_id: str | None = None) -> dict:
+    """{id de pôle: id de venture}, bâtie par `GET /api/ventures/{id}/poles` pour chaque structure.
+
+    `GET /api/poles` NE convient PAS : il est filtré par propriétaire/organisation de
+    l'identité appelante, donc vide (ou partiel) avec le jeton de service — constaté LIVE
+    (S266) : la liste des factures d'une structure ressortait vide."""
+    try:
+        ventures = _json_ou_erreur(await _appel_protege(client, "GET", "/api/ventures"))
+    except HTTPException:
+        return {}
+    carte: dict = {}
+    for v in ventures if isinstance(ventures, list) else []:
+        if venture_id and v.get("id") != venture_id:
+            continue
+        try:
+            poles = _json_ou_erreur(await _appel_protege(client, "GET", f"/api/ventures/{v['id']}/poles"))
+        except (HTTPException, KeyError):
+            continue
+        for p in poles if isinstance(poles, list) else []:
+            carte[p.get("id")] = v["id"]
+    return carte
 
 
 _RE_ID = re.compile(r"^[\w-]{1,64}$")
@@ -1214,12 +1233,12 @@ async def facturation_lire(did: str):
         d = _json_ou_erreur(r)
         structure = None
         if d.get("poleId"):
-            try:
-                pole = _json_ou_erreur(await _appel_protege(client, "GET", f"/api/poles/{d['poleId']}"))
-                if pole.get("ventureId"):
-                    structure = await _identite_structure(client, pole["ventureId"])
-            except HTTPException:
-                structure = None
+            vid = (await _carte_poles(client)).get(d["poleId"])
+            if vid:
+                try:
+                    structure = await _identite_structure(client, vid)
+                except HTTPException:
+                    structure = None
     return {**_resume_facture(d), "email": d.get("clientEmail"), "notes": d.get("notes"),
             "conditions": d.get("conditions"), "lignes": d.get("lignes"),
             "venture_id": structure["venture_id"] if structure else None,
@@ -1344,13 +1363,26 @@ async def _passer(methode: str, chemin: str, *, json=None, params=None, timeout:
 
 
 @app.get("/poles", summary="Lister les pôles (lecture)")
-async def poles_lister():
-    """Proxy authentifié → `GET /api/poles`. Les pôles portent contrats et OKR : leur `id`
-    est le `pole_id` à passer aux capacités contrats/OKR."""
-    data = await _passer("GET", "/api/poles")
-    return {"total": len(data), "poles": [
-        {"id": p.get("id"), "nom": p.get("nom"), "description": p.get("description"),
-         "type": p.get("type"), "venture_id": p.get("ventureId")} for p in data]}
+async def poles_lister(venture_id: str | None = None):
+    """Pôles de toutes les structures (ou d'UNE avec `venture_id`). Leur `id` est le `pole_id` à
+    passer aux capacités contrats/OKR/budget/…
+
+    Bâtie par structure (`GET /api/ventures/{id}/poles`) et non par `GET /api/poles`, qui est
+    filtré par propriétaire/organisation de l'identité appelante : vide avec le jeton de service
+    (constaté LIVE, S266)."""
+    if venture_id and not _RE_ID.match(str(venture_id)):
+        raise HTTPException(422, "'venture_id' invalide.")
+    out = []
+    async with await _client(timeout=20) as client:
+        ventures = _json_ou_erreur(await _appel_protege(client, "GET", "/api/ventures"))
+        for v in ventures if isinstance(ventures, list) else []:
+            if venture_id and v.get("id") != venture_id:
+                continue
+            poles = _json_ou_erreur(await _appel_protege(client, "GET", f"/api/ventures/{v['id']}/poles"))
+            for p in poles if isinstance(poles, list) else []:
+                out.append({"id": p.get("id"), "nom": p.get("nom"), "description": p.get("description"),
+                            "type": p.get("type"), "venture_id": v.get("id"), "venture_nom": v.get("nom")})
+    return {"total": len(out), "poles": out}
 
 
 # ── Base de connaissances ─────────────────────────────────────────────────────────

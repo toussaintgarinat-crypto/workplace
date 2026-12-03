@@ -141,11 +141,17 @@ def test_kb_modifier_exige_un_champ_et_renvoie_404(http, faux_core):
     assert http.post("/kb/a1/modifier", json={"titre": "x"}).status_code == 404
 
 
-def test_poles_lister_expose_pole_id(http, faux_core):
-    appels, rep = faux_core
-    rep[("GET", "/api/poles")] = _Rep(200, [{"id": "p1", "nom": "Ventes", "ventureId": "v1"}])
+def test_poles_lister_expose_pole_id_par_structure(http, faux_core):
+    _, rep = faux_core
+    rep[("GET", "/api/ventures")] = _Rep(200, [{"id": "v1", "nom": "Atelier"}, {"id": "v2", "nom": "Studio"}])
+    rep[("GET", "/api/ventures/v1/poles")] = _Rep(200, [{"id": "p1", "nom": "Ventes", "type": "sales"}])
+    rep[("GET", "/api/ventures/v2/poles")] = _Rep(200, [{"id": "p2", "nom": "Ops", "type": "ops"}])
     d = http.get("/poles").json()
-    assert d["poles"][0]["id"] == "p1" and d["poles"][0]["venture_id"] == "v1"
+    assert d["total"] == 2 and d["poles"][0] == {"id": "p1", "nom": "Ventes", "description": None, "type": "sales",
+                                                  "venture_id": "v1", "venture_nom": "Atelier"}
+    seul = http.get("/poles", params={"venture_id": "v2"}).json()
+    assert [p["id"] for p in seul["poles"]] == ["p2"]
+    assert http.get("/poles", params={"venture_id": "../x"}).status_code == 422
 
 
 def test_okr_resultat_cle_maj_passe_la_valeur(http, faux_core):
@@ -455,7 +461,9 @@ def test_lister_par_structure_recalcule_le_ca(http, faux_core):
         {"id": "3", "numero": "C", "type": "facture", "statut": "payée", "totalTtc": 999, "poleId": "p2"},
         {"id": "4", "numero": "D", "type": "devis", "statut": "brouillon", "totalTtc": 7, "poleId": None}],
         "stats": {"caTotal": 1099, "caEnAttente": 50, "nbFactures": 3, "nbDevis": 1}})
-    rep[("GET", "/api/poles")] = _Rep(200, [{"id": "p1", "ventureId": V1}, {"id": "p2", "ventureId": V2}])
+    rep[("GET", "/api/ventures")] = _Rep(200, DEUX_STRUCTURES)
+    rep[("GET", f"/api/ventures/{V1}/poles")] = _Rep(200, [{"id": "p1"}])
+    rep[("GET", f"/api/ventures/{V2}/poles")] = _Rep(200, [{"id": "p2"}])
     d = http.get("/facturation", params={"venture_id": V1}).json()
     assert [x["numero"] for x in d["documents"]] == ["A", "B"]
     assert d["ca"] == {"encaisse": 100, "en_attente": 50, "nb_factures": 2, "nb_devis": 0}
@@ -509,7 +517,9 @@ def test_emetteur_lire_dit_ce_qui_manque(http, faux_core):
 def test_facture_lire_expose_la_structure_et_son_emetteur(http, faux_core):
     _, rep = faux_core
     rep[("GET", "/api/facturation/f1")] = _Rep(200, {"id": "f1", "numero": "N", "poleId": "p1", "lignes": "[]"})
-    rep[("GET", "/api/poles/p1")] = _Rep(200, {"id": "p1", "ventureId": V1})
+    rep[("GET", "/api/ventures")] = _Rep(200, DEUX_STRUCTURES)
+    rep[("GET", f"/api/ventures/{V1}/poles")] = _Rep(200, [{"id": "p1"}])
+    rep[("GET", f"/api/ventures/{V2}/poles")] = _Rep(200, [])
     rep[("GET", f"/api/ventures/{V1}")] = _venture({"emetteur": {"siret": "12345678901234", "adresse": "x"}})
     d = http.get("/facturation/f1").json()
     assert d["venture_id"] == V1 and d["emetteur_manquant"] == [] and d["emetteur"]["siret"] == "12345678901234"
