@@ -71,6 +71,8 @@ ROUTES_SESSION = {
     ("POST", "/profil"), ("PATCH", "/profil/identite"),
     ("GET", "/recherche"),  # S241 — recherche unifiée, session obligatoire
     ("GET", "/approbations/en_attente"),  # S245 — liste + code destructif, session obligatoire
+    # S263 — déclencheurs entrants : gestion par la personne (session + anti-CSRF)
+    ("POST", "/declencheurs"), ("GET", "/declencheurs"), ("DELETE", "/declencheurs/{did}"),
 }
 
 # Routes d'ÉCRITURE volontairement SANS `exiger_admin_cerveau` — chaque entrée dit pourquoi.
@@ -93,6 +95,8 @@ LISTE_BLANCHE = {
         "/approbations/{id_}/decision", "/approbations/{id_}/code/armer", "/approbations/code")},
     ("POST", "/approbations/relancer"): "tâche d'horloge (Bearer APPROBATIONS_CLE) OU X-Approbations-Cle ; "
         "fail closed (503 si clé absente), S245",
+    ("POST", "/declencheurs/{did}/recevoir"): "webhook public : secret par déclencheur (Bearer, haché, "
+        "temps constant), idempotence X-Event-Id, débit limité, S263",
     ("POST", "/pouls/battre"): "tâche d'horloge (manifest noyau), appel interne sans session",
     ("POST", "/curateur/cycle"): "tâche d'horloge `curation-hebdo` ; PROPOSE seulement, n'applique rien",
     ("POST", "/sauvegarde-usb/lancer"): "NOYAU_KEY (temps constant) OU session admin du cerveau "

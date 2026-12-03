@@ -73,6 +73,22 @@ OUTILS: list[dict] = [
                        "Keycloak, mémoire, agenda) et celles qui n'ont pas opté pour le sommeil.",
         "parameters": _p({"brique": {"type": "string", "description": "Nom de la brique à endormir."}}, ["brique"])}},
     {"type": "function", "function": {
+        "name": "declencheur_lister",
+        "description": "Liste tes déclencheurs entrants (webhooks qui te signalent un évènement d'un système externe : "
+                       "CI, formulaire, capteur…) : nom, dernière réception, nombre. Lecture seule, secrets jamais affichés.",
+        "parameters": _p({}, [])}},
+    {"type": "function", "function": {
+        "name": "declencheur_creer",
+        "description": "Crée un déclencheur entrant : une URL + un secret qu'un système externe appelle pour te "
+                       "notifier (rappel 🔔 + message Telegram). Le secret n'est montré qu'une fois.",
+        "parameters": _p({"nom": {"type": "string", "description": "Libellé court, ex. « build CI »."},
+                          "confirme": {"type": "boolean"}}, ["nom"])}},
+    {"type": "function", "function": {
+        "name": "declencheur_supprimer",
+        "description": "Supprime un déclencheur entrant (son secret cesse aussitôt de fonctionner).",
+        "parameters": _p({"id": {"type": "string", "description": "Identifiant (voir declencheur_lister)."},
+                          "confirme": {"type": "boolean"}}, ["id"])}},
+    {"type": "function", "function": {
         "name": "modeles_disponibles",
         "description": "Modèles LLM : sans paramètre, ta tête actuelle, les modèles par tâche (code, raisonnement, "
                        "redaction, long) et les modèles ajoutés ; avec `fournisseur` (zai, mistral, openrouter, groq, "
@@ -513,6 +529,7 @@ _DISPATCHERS = (
     _dom.systeme.dispatch, _dom.amelioration.dispatch, _dom.documents.dispatch,
     _dom.agenda.dispatch, _dom.forge.dispatch, _dom.usine.dispatch,
     _dom.studio.dispatch, _dom.transcription.dispatch, _dom.sommeil.dispatch, _dom.modeles.dispatch,
+    _dom.declencheurs.dispatch,
 )
 
 
