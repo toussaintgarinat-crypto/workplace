@@ -87,7 +87,7 @@ def test_exiger_en_reprise_consomme_exactement_cet_id_sans_jamais_creer_de_deman
     c = sqlite3.connect(approbations.DB)
     c.execute("INSERT INTO approbations SELECT ?, capacite, empreinte, resume, sensibilite, "
               "origine, statut, cree_a, expire_a, ?, decide_par, canal, resultat, prerequis, "
-              "code, essais, nb_relances, relance_a, messages, utilisateur, org_id, args "
+              "code, essais, nb_relances, relance_a, messages, utilisateur, org_id, args, verif_id "
               "FROM approbations WHERE id=?", (autre, T0, id_))
     c.commit()
     c.close()
