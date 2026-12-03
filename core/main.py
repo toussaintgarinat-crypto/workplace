@@ -133,6 +133,9 @@ app.include_router(assistant.router, dependencies=_tenant)
 # S245 — approbations : pas de dépendance globale, chaque route porte sa garde (clé partagée
 # fail-closed pour la brique connexion et l'horloge, session pour la liste).
 app.include_router(approbations.router)
+# Déclencheurs entrants (idée OpenMausBot) : chaque route porte sa garde (session ou Bearer).
+import routers.declencheurs as _declencheurs_routeur  # noqa: E402
+app.include_router(_declencheurs_routeur.router)
 app.include_router(agenda.router, dependencies=_tenant)
 app.include_router(profil.router, dependencies=_tenant)
 # S241 — recherche unifiée (Forge + Ingestion + Mémoire) : session obligatoire (garde posée

@@ -1045,6 +1045,16 @@
       <div style="margin-top:12px"><button class="btn" onclick="inviterProche()">Générer l'invitation</button></div>
       <div id="cercle-resultat" style="margin-top:16px"></div>
     </div>
+    <div class="panel">
+      <h2>🪝 Déclencheurs entrants</h2>
+      <p style="font-size:0.85rem;color:#94a3b8;line-height:1.5">Une URL + un secret qu'un système externe (CI, formulaire, capteur…) appelle pour te notifier (🔔 + Telegram).
+         Le secret n'est affiché qu'à la création.</p>
+      <label style="font-size:0.78rem;color:#94a3b8;display:block;max-width:320px">Nom du déclencheur
+        <input id="decl-nom" style="width:100%;box-sizing:border-box;margin-top:4px;padding:8px 10px;border-radius:8px;border:1px solid #2d3148;background:#0f1117;color:#e2e8f0;font-size:13px" placeholder="build CI"></label>
+      <div style="margin-top:12px"><button class="btn" onclick="creerDeclencheur()">Créer</button></div>
+      <div id="decl-resultat" style="margin-top:12px"></div>
+      <div id="decl-liste" style="margin-top:12px"></div>
+    </div>
   </div>
 </main>
 
@@ -1137,6 +1147,7 @@ function switchVue(v) {
   if (v === 'dev') chargerDev();
   if (v === 'gateway') chargerGateway();
   if (v === 'profil') chargerProfil();
+  if (v === 'cercle') chargerDeclencheurs();
   if (v === 'forge') chargerForge();
   if (v === 'recherche') setTimeout(() => document.getElementById('recherche-q').focus(), 50);
 }
@@ -1237,6 +1248,50 @@ async function inviterProche() {
   } catch (e) {
     cible.textContent = 'Erreur réseau : ' + e;
   }
+}
+
+// ── Déclencheurs entrants (S263) : webhooks vers l'assistant ────────────────────────
+async function chargerDeclencheurs() {
+  const liste = document.getElementById('decl-liste');
+  if (!liste) return;
+  try {
+    const r = await fetch('/declencheurs');
+    const d = await r.json();
+    liste.replaceChildren();
+    for (const x of (d.declencheurs || [])) {
+      const ligne = document.createElement('div');
+      ligne.style.cssText = 'display:flex;gap:10px;align-items:center;margin:6px 0;font-size:.85rem';
+      const t = document.createElement('span');
+      t.textContent = x.nom + ' — ' + x.nb + ' réception(s)' + (x.derniere ? ', dernière ' + x.derniere : '');
+      const b = document.createElement('button');
+      b.className = 'btn'; b.textContent = 'Supprimer';
+      b.onclick = async () => {
+        if (!confirm('Supprimer « ' + x.nom + ' » ? Son secret cessera de fonctionner.')) return;
+        await fetch('/declencheurs/' + encodeURIComponent(x.id), {method: 'DELETE'});
+        chargerDeclencheurs();
+      };
+      ligne.append(t, b);
+      liste.append(ligne);
+    }
+  } catch (e) { liste.textContent = 'Erreur réseau : ' + e; }
+}
+async function creerDeclencheur() {
+  const nom = (document.getElementById('decl-nom').value || '').trim();
+  const cible = document.getElementById('decl-resultat');
+  if (!nom) { cible.textContent = 'Donne un nom.'; return; }
+  const r = await fetch('/declencheurs', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                          body: JSON.stringify({nom})});
+  const d = await r.json();
+  if (!r.ok) { cible.textContent = 'Erreur : ' + (d.detail || r.status); return; }
+  cible.replaceChildren();
+  const a = document.createElement('p');
+  a.textContent = 'Copie le secret maintenant : il ne sera plus affiché.';
+  const c = document.createElement('code');
+  c.style.cssText = 'display:block;word-break:break-all;margin:4px 0';
+  c.textContent = 'POST ' + location.origin + '/declencheurs/' + d.id + '/recevoir  —  Authorization: Bearer ' + d.secret;
+  cible.append(a, c);
+  document.getElementById('decl-nom').value = '';
+  chargerDeclencheurs();
 }
 
 // ── Conversations & projets dans l'Assistant (refonte façon Claude/Perplexity) ──────
