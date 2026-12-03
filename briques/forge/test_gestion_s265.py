@@ -105,3 +105,51 @@ def test_documents_chercher_reste_prioritaire_sur_documents_id():
     # /documents/chercher doit être déclarée AVANT /documents/{doc_id}, sinon « chercher » = un id.
     chemins = [r.path for r in main.app.routes if hasattr(r, "path")]
     assert chemins.index("/documents/chercher") < chemins.index("/documents/{doc_id}")
+
+
+# ── lot 2 : poles, KB, contrats, OKR ─────────────────────────────────────────────
+
+def test_lot2_suppressions_destructives_et_signature_engageante():
+    for nom in ("forge_kb_supprimer", "forge_contrat_supprimer", "forge_okr_supprimer",
+                "forge_contrat_signer"):
+        assert CAPS[nom]["sensibilite"] == "destructif" and CAPS[nom]["action"] is True
+
+
+def test_envois_sont_sensibles():
+    assert CAPS["forge_facture_envoyer"]["sensibilite"] == "donnees"
+    assert CAPS["forge_relances_envoyer"]["sensibilite"] == "donnees"
+
+
+def test_contrat_signe_uniquement_via_signer(http, faux_core):
+    appels, _ = faux_core
+    r = http.post("/contrats/c1/modifier", json={"statut": "signe"})
+    assert r.status_code == 422 and not appels
+    assert http.post("/contrats/c1/signer", json={}).status_code == 422
+
+
+def test_corps_filtre_sur_liste_blanche(http, faux_core):
+    appels, rep = faux_core
+    rep[("POST", "/api/poles/p1/okrs")] = _Rep(200, {"id": "o1", "titre": "T"})
+    http.post("/poles/p1/okrs", json={"titre": "T", "user_id": "pirate", "periode": "T1"})
+    assert ("POST", "/api/poles/p1/okrs", {"titre": "T", "periode": "T1"}) in appels
+
+
+def test_kb_modifier_exige_un_champ_et_renvoie_404(http, faux_core):
+    appels, rep = faux_core
+    assert http.post("/kb/a1/modifier", json={}).status_code == 422
+    rep[("PATCH", "/api/kb/articles/a1")] = _Rep(404, {})
+    assert http.post("/kb/a1/modifier", json={"titre": "x"}).status_code == 404
+
+
+def test_poles_lister_expose_pole_id(http, faux_core):
+    appels, rep = faux_core
+    rep[("GET", "/api/poles")] = _Rep(200, [{"id": "p1", "nom": "Ventes", "ventureId": "v1"}])
+    d = http.get("/poles").json()
+    assert d["poles"][0]["id"] == "p1" and d["poles"][0]["venture_id"] == "v1"
+
+
+def test_okr_resultat_cle_maj_passe_la_valeur(http, faux_core):
+    appels, rep = faux_core
+    rep[("PATCH", "/api/kr/k1")] = _Rep(200, {"id": "k1", "valeurActuelle": 40})
+    assert http.post("/resultats-cles/k1/modifier", json={"valeurActuelle": 40}).status_code == 200
+    assert ("PATCH", "/api/kr/k1", {"valeurActuelle": 40}) in appels

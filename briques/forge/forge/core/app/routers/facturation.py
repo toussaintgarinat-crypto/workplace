@@ -139,7 +139,7 @@ async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user
 _PATCH_COLMAP = {
     "type": "type", "clientNom": "client_nom", "clientEmail": "client_email",
     "clientAdresse": "client_adresse", "lignes": "lignes", "totalHt": "total_ht",
-    "totalTva": "total_tva", "totalTtc": "total_ttc", "tvaRaux": "tva_taux",
+    "totalTva": "total_tva", "totalTtc": "total_ttc", "tvaRaux": "tva_taux", "tvaTaux": "tva_taux",  # tvaRaux = typo historique (parité Drizzle/front), tvaTaux accepté aussi
     "statut": "statut", "notes": "notes", "conditions": "conditions",
     "dateEmission": "date_emission", "dateEcheance": "date_echeance",
     "datePaiement": "date_paiement",

@@ -1223,3 +1223,189 @@ async def facturation_supprimer(did: str):
         r = await _appel_protege(client, "DELETE", f"/api/facturation/{did}")
     _json_ou_erreur(r)
     return {"ok": True, "message": f"Document {d.get('numero')} supprimé."}
+
+
+# ── S265 lot 2 — poles, base de connaissances, contrats, OKR ─────────────────────
+#
+# Proxys fins vers les routeurs du core. `_passer` factorise : appel authentifié, 404 clair,
+# erreurs mappées. Les corps sont filtrés sur une liste blanche de champs (un champ inconnu
+# est ignoré, jamais transmis tel quel au core).
+
+def _filtrer(corps: dict, champs: tuple) -> dict:
+    return {k: corps[k] for k in champs if corps.get(k) is not None}
+
+
+async def _passer(methode: str, chemin: str, *, json=None, params=None, timeout: float = 20,
+                  introuvable: str = "Élément introuvable."):
+    async with await _client(timeout=timeout) as client:
+        kw = {}
+        if json is not None:
+            kw["json"] = json
+        if params:
+            kw["params"] = params
+        r = await _appel_protege(client, methode, chemin, **kw)
+    if r.status_code == 404:
+        raise HTTPException(404, introuvable)
+    return _json_ou_erreur(r)
+
+
+@app.get("/poles", summary="Lister les pôles (lecture)")
+async def poles_lister():
+    """Proxy authentifié → `GET /api/poles`. Les pôles portent contrats et OKR : leur `id`
+    est le `pole_id` à passer aux capacités contrats/OKR."""
+    data = await _passer("GET", "/api/poles")
+    return {"total": len(data), "poles": [
+        {"id": p.get("id"), "nom": p.get("nom"), "description": p.get("description"),
+         "type": p.get("type"), "venture_id": p.get("ventureId")} for p in data]}
+
+
+# ── Base de connaissances ─────────────────────────────────────────────────────────
+
+_CHAMPS_KB = ("titre", "contenu", "tags", "isPinned", "isPublic")
+
+
+def _resume_article(a: dict) -> dict:
+    return {"id": a.get("id"), "titre": a.get("titre"), "tags": a.get("tags"),
+            "epingle": a.get("isPinned"), "public": a.get("isPublic"),
+            "contenu": a.get("contenu")}
+
+
+@app.get("/kb", summary="Lister / chercher les articles de la base de connaissances (lecture)")
+async def kb_lister(q: str | None = None):
+    data = await _passer("GET", "/api/kb/articles", params={"q": q} if q else None)
+    items = data.get("items", data) if isinstance(data, dict) else data
+    return {"total": len(items), "articles": [_resume_article(a) for a in items],
+            "stats": data.get("stats") if isinstance(data, dict) else None}
+
+
+@app.get("/kb/{aid}", summary="Lire un article de la base de connaissances (lecture)")
+async def kb_lire(aid: str):
+    return _resume_article(await _passer("GET", f"/api/kb/articles/{aid}", introuvable="Article introuvable."))
+
+
+@app.post("/kb", summary="Créer un article de la base de connaissances (action)")
+async def kb_creer(corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    a = await _passer("POST", "/api/kb/articles", json=_filtrer(corps, _CHAMPS_KB), timeout=30)
+    return {"ok": True, **_resume_article(a), "message": f"Article « {a.get('titre')} » créé."}
+
+
+@app.post("/kb/{aid}/modifier", summary="Modifier un article (action)")
+async def kb_modifier(aid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_KB)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_KB)}.")
+    a = await _passer("PATCH", f"/api/kb/articles/{aid}", json=champs, timeout=30,
+                      introuvable="Article introuvable.")
+    if not a:
+        raise HTTPException(404, "Article introuvable.")
+    return {"ok": True, **_resume_article(a), "message": f"Article « {a.get('titre')} » mis à jour."}
+
+
+@app.delete("/kb/{aid}", summary="Supprimer un article (action destructive)")
+async def kb_supprimer(aid: str):
+    await _passer("DELETE", f"/api/kb/articles/{aid}")
+    return {"ok": True, "message": "Article supprimé de la base de connaissances."}
+
+
+# ── Contrats (par pôle) ───────────────────────────────────────────────────────────
+
+_CHAMPS_CONTRAT = ("titre", "type", "statut", "parties", "contenu", "valeur", "dateDebut", "dateFin", "notes")
+
+
+@app.get("/poles/{pole_id}/contrats", summary="Lister les contrats d'un pôle (lecture)")
+async def contrats_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/contrats")
+    return {"total": len(data), "contrats": data}
+
+
+@app.post("/poles/{pole_id}/contrats", summary="Créer un contrat dans un pôle (action)")
+async def contrats_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    charge = _filtrer(corps, tuple(c for c in _CHAMPS_CONTRAT if c != "statut"))
+    c = await _passer("POST", f"/api/poles/{pole_id}/contrats", json=charge)
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » créé."}
+
+
+@app.post("/contrats/{cid}/modifier", summary="Modifier un contrat (action)")
+async def contrats_modifier(cid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, _CHAMPS_CONTRAT)
+    if not champs:
+        raise HTTPException(422, f"Au moins un champ à modifier parmi : {', '.join(_CHAMPS_CONTRAT)}.")
+    if champs.get("statut") == "signe":
+        raise HTTPException(422, "Pour passer un contrat à « signé », utilise la capacité de signature "
+                                 "(elle enregistre qui signe et exige une approbation).")
+    c = await _passer("PATCH", f"/api/contrats/{cid}", json=champs, introuvable="Contrat introuvable.")
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » mis à jour."}
+
+
+@app.post("/contrats/{cid}/signer", summary="Marquer un contrat comme signé (action engageante)")
+async def contrats_signer(cid: str, corps: dict = Body(...)):
+    par = (corps.get("signe_par") or "").strip()
+    if not par:
+        raise HTTPException(422, "Champ requis : 'signe_par' (nom du signataire).")
+    c = await _passer("POST", f"/api/contrats/{cid}/signer", json={"signePar": par},
+                      introuvable="Contrat introuvable.")
+    return {"ok": True, **c, "message": f"Contrat « {c.get('titre')} » enregistré comme signé par {par}."}
+
+
+@app.delete("/contrats/{cid}", summary="Supprimer un contrat (action destructive)")
+async def contrats_supprimer(cid: str):
+    await _passer("DELETE", f"/api/contrats/{cid}")
+    return {"ok": True, "message": "Contrat supprimé."}
+
+
+# ── OKR (par pôle) ────────────────────────────────────────────────────────────────
+
+@app.get("/poles/{pole_id}/okrs", summary="Lister les OKR d'un pôle avec progression (lecture)")
+async def okr_lister(pole_id: str):
+    data = await _passer("GET", f"/api/poles/{pole_id}/okrs")
+    return {"total": len(data), "okrs": data}
+
+
+@app.post("/poles/{pole_id}/okrs", summary="Créer un OKR dans un pôle (action)")
+async def okr_creer(pole_id: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    o = await _passer("POST", f"/api/poles/{pole_id}/okrs",
+                      json=_filtrer(corps, ("titre", "description", "periode")))
+    return {"ok": True, **o, "message": f"OKR « {o.get('titre')} » créé."}
+
+
+@app.post("/okrs/{oid}/modifier", summary="Modifier un OKR (action)")
+async def okr_modifier(oid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("titre", "description", "statut", "periode"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : titre, description, statut, periode.")
+    o = await _passer("PATCH", f"/api/okrs/{oid}", json=champs)
+    if not o:
+        raise HTTPException(404, "OKR introuvable.")
+    return {"ok": True, **o, "message": f"OKR « {o.get('titre')} » mis à jour."}
+
+
+@app.delete("/okrs/{oid}", summary="Supprimer un OKR (action destructive)")
+async def okr_supprimer(oid: str):
+    await _passer("DELETE", f"/api/okrs/{oid}")
+    return {"ok": True, "message": "OKR supprimé."}
+
+
+@app.post("/okrs/{oid}/resultats-cles", summary="Ajouter un résultat clé à un OKR (action)")
+async def okr_resultat_cle_ajouter(oid: str, corps: dict = Body(...)):
+    if not (corps.get("titre") or "").strip():
+        raise HTTPException(422, "Champ requis : 'titre'.")
+    k = await _passer("POST", f"/api/okrs/{oid}/kr",
+                      json=_filtrer(corps, ("titre", "valeurCible", "valeurActuelle", "unite")))
+    return {"ok": True, **k, "message": f"Résultat clé « {k.get('titre')} » ajouté."}
+
+
+@app.post("/resultats-cles/{kid}/modifier", summary="Mettre à jour un résultat clé (action)")
+async def okr_resultat_cle_modifier(kid: str, corps: dict = Body(...)):
+    champs = _filtrer(corps, ("valeurActuelle", "titre", "valeurCible"))
+    if not champs:
+        raise HTTPException(422, "Au moins un champ à modifier : valeurActuelle, titre, valeurCible.")
+    k = await _passer("PATCH", f"/api/kr/{kid}", json=champs)
+    if not k:
+        raise HTTPException(404, "Résultat clé introuvable.")
+    return {"ok": True, **k, "message": "Résultat clé mis à jour."}
