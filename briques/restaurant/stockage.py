@@ -22,10 +22,11 @@ import os
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import domaine
+import vente_distance as vd
 
 DB_PATH = os.getenv("RESTAURANT_DB", "/data/restaurant.db")
 
@@ -119,6 +120,19 @@ def _conn() -> sqlite3.Connection:
 
         -- Avis clients (note 1–5 + commentaire), laissés via le QR de table. Un avis par
         -- (table, session, convive) : un convive corrige le sien sur une même visite (upsert).
+        -- Ventes à emporter / en livraison (S270). Une vente = 1..n `commandes` (cuisine/bar,
+        -- reliées par commandes.vente_id). `code_suivi` = capability du client (suivi sans compte).
+        CREATE TABLE IF NOT EXISTS ventes (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, numero INTEGER NOT NULL,
+            code_suivi TEXT NOT NULL UNIQUE, mode TEXT NOT NULL,
+            statut TEXT NOT NULL DEFAULT 'attente_paiement',
+            client_nom TEXT NOT NULL, client_tel TEXT NOT NULL,
+            adresse TEXT, lat REAL, lon REAL, distance_km REAL,
+            pret_pour TEXT, notes TEXT DEFAULT '',
+            sous_total_cents INTEGER NOT NULL, frais_cents INTEGER NOT NULL DEFAULT 0,
+            total_cents INTEGER NOT NULL, moyen TEXT, paye_le TEXT, cree_le TEXT, maj_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_vente_resto ON ventes(restaurant_id, cree_le);
+
         CREATE TABLE IF NOT EXISTS avis (
             id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, table_id TEXT NOT NULL,
             session_id INTEGER NOT NULL, convive TEXT, note INTEGER NOT NULL,
@@ -186,6 +200,12 @@ def _conn() -> sqlite3.Connection:
             c.execute("UPDATE plats SET station=?, service=? WHERE id=?",
                       (domaine.deduire_station(pr["categorie"]),
                        domaine.deduire_service(pr["categorie"]), pr["id"]))
+    if "vente_cfg" not in _colonnes("restaurants"):
+        # S270 : réglages emporter/livraison (JSON validé par vente_distance.normaliser_config).
+        c.execute("ALTER TABLE restaurants ADD COLUMN vente_cfg TEXT NOT NULL DEFAULT '{}'")
+    if "vente_id" not in _colonnes("commandes"):
+        # S270 : commande rattachée à une vente à emporter/livrée (table_id vide dans ce cas).
+        c.execute("ALTER TABLE commandes ADD COLUMN vente_id TEXT")
     if "station" not in _colonnes("commandes"):
         c.execute("ALTER TABLE commandes ADD COLUMN station TEXT NOT NULL DEFAULT 'cuisine'")
     if "session_id" not in _colonnes("commandes"):
@@ -788,26 +808,37 @@ def _lignes_de(c: sqlite3.Connection, cmd_id: str) -> list:
 def lister_commandes_cuisine(compte_id: str, restaurant_id: str, actives_seulement: bool = True,
                              station: str = "") -> list | None:
     """File cuisine ou bar (vue restaurateur). Par défaut, masque les commandes déjà servies.
-    `station` (cuisine|bar) filtre ; vide = toutes les stations."""
+    `station` (cuisine|bar) filtre ; vide = toutes les stations. Les commandes d'une vente à
+    emporter/livrée n'apparaissent qu'une fois la vente PAYÉE (jamais en attente/annulée)."""
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
-        sql = "SELECT * FROM commandes WHERE restaurant_id=?"
+        sql = ("SELECT c.* FROM commandes c LEFT JOIN ventes v ON v.id = c.vente_id "
+               "WHERE c.restaurant_id=? AND (c.vente_id IS NULL OR "
+               "v.statut IN ('en_preparation','prete','en_livraison'))")
         params = [restaurant_id]
         if station in domaine.STATIONS:
-            sql += " AND station=?"
+            sql += " AND c.station=?"
             params.append(station)
         if actives_seulement:
-            sql += " AND statut != 'servie'"
-        sql += " ORDER BY cree_le"
+            sql += " AND c.statut != 'servie'"
+        sql += " ORDER BY c.cree_le"
         rows = c.execute(sql, params).fetchall()
         out = []
         for r in rows:
-            t = c.execute("SELECT numero FROM tables WHERE id=?", (r["table_id"],)).fetchone()
-            out.append({"id": r["id"], "table_id": r["table_id"],
-                        "table_numero": t["numero"] if t else "?", "convive": r["convive"],
-                        "statut": r["statut"], "cree_le": r["cree_le"], "station": r["station"],
-                        "lignes": _lignes_de(c, r["id"])})
+            d = {"id": r["id"], "table_id": r["table_id"], "convive": r["convive"],
+                 "statut": r["statut"], "cree_le": r["cree_le"], "station": r["station"],
+                 "origine": "table", "lignes": _lignes_de(c, r["id"])}
+            if r["vente_id"]:
+                v = c.execute("SELECT numero, mode, client_nom, pret_pour FROM ventes WHERE id=?",
+                              (r["vente_id"],)).fetchone()
+                d.update({"origine": v["mode"], "vente_id": r["vente_id"],
+                          "table_numero": ("🛵" if v["mode"] == "livraison" else "🥡") + f" #{v['numero']}",
+                          "client": v["client_nom"], "pret_pour": v["pret_pour"]})
+            else:
+                t = c.execute("SELECT numero FROM tables WHERE id=?", (r["table_id"],)).fetchone()
+                d["table_numero"] = t["numero"] if t else "?"
+            out.append(d)
     return out
 
 
@@ -822,6 +853,8 @@ def maj_statut_commande(compte_id: str, restaurant_id: str, commande_id: str, st
         if cur.rowcount == 0:
             return None
         r = c.execute("SELECT * FROM commandes WHERE id=?", (commande_id,)).fetchone()
+        if r["vente_id"]:
+            _recalculer_statut_vente(c, r["vente_id"])
     return {"id": r["id"], "statut": r["statut"], "convive": r["convive"], "table_id": r["table_id"]}
 
 
@@ -836,9 +869,11 @@ def supprimer_commande(compte_id: str, restaurant_id: str, commande_id: str) -> 
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
-        r = c.execute("SELECT table_id FROM commandes WHERE id=? AND restaurant_id=?",
+        r = c.execute("SELECT table_id, vente_id FROM commandes WHERE id=? AND restaurant_id=?",
                       (commande_id, restaurant_id)).fetchone()
-        if not r:
+        if not r or r["vente_id"]:
+            # Une commande d'emporter/livraison est PAYÉE : on ne l'efface pas en douce, on
+            # passe par le statut « annulée » de la vente (traçable, remboursement à faire).
             return None
         c.execute("DELETE FROM lignes WHERE commande_id=?", (commande_id,))
         c.execute("DELETE FROM commandes WHERE id=?", (commande_id,))
@@ -1190,3 +1225,234 @@ def acquitter_appel(compte_id: str, restaurant_id: str, table_id: str) -> bool:
             return False
         return c.execute("UPDATE tables SET appel=NULL, appel_le=NULL WHERE id=? AND restaurant_id=?",
                          (table_id, restaurant_id)).rowcount > 0
+
+
+# ── Ventes à emporter / en livraison (S270) ──────────────────────
+class _Refus(Exception):
+    """Refus métier levé DANS une transaction pour tout annuler (stock compris)."""
+
+    def __init__(self, message: str, ruptures: list[str] | None = None):
+        super().__init__(message)
+        self.message, self.ruptures = message, ruptures or []
+
+
+DELAI_ATTENTE_PAIEMENT_MIN = 15
+
+
+def _cfg_depuis_ligne(r) -> dict:
+    try:
+        brut = json.loads(r["vente_cfg"] or "{}")
+    except (ValueError, TypeError):
+        brut = {}
+    return vd.normaliser_config(brut)
+
+
+def config_vente_publique(restaurant_id: str) -> dict | None:
+    """Réglages d'un resto sans contrôle de compte (lecture serveur pour la page client)."""
+    with _conn() as c:
+        r = c.execute("SELECT nom, devise, vente_cfg FROM restaurants WHERE id=?",
+                      (restaurant_id,)).fetchone()
+    if not r:
+        return None
+    return {"nom": r["nom"], "devise": r["devise"], "cfg": _cfg_depuis_ligne(r)}
+
+
+def config_vente(compte_id: str, restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT vente_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    return _cfg_depuis_ligne(r)
+
+
+def enregistrer_config_vente(compte_id: str, restaurant_id: str, cfg: dict) -> dict | None:
+    """Enregistre des réglages DÉJÀ normalisés (et géocodés) par l'appelant."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        c.execute("UPDATE restaurants SET vente_cfg=? WHERE id=?",
+                  (json.dumps(cfg, ensure_ascii=False), restaurant_id))
+    return cfg
+
+
+def _restituer_stock(c: sqlite3.Connection, vente_id: str) -> None:
+    """Rend au stock les unités réservées par une vente jamais payée, puis efface ses
+    commandes (elles n'ont jamais été vues de la cuisine)."""
+    for cmd in c.execute("SELECT id FROM commandes WHERE vente_id=?", (vente_id,)).fetchall():
+        for l in c.execute("SELECT plat_id, quantite FROM lignes WHERE commande_id=?",
+                           (cmd["id"],)).fetchall():
+            if l["plat_id"]:
+                c.execute("UPDATE plats SET stock = stock + ? WHERE id=? AND stock IS NOT NULL",
+                          (l["quantite"], l["plat_id"]))
+        c.execute("DELETE FROM lignes WHERE commande_id=?", (cmd["id"],))
+    c.execute("DELETE FROM commandes WHERE vente_id=?", (vente_id,))
+
+
+def _purger_ventes_expirees(c: sqlite3.Connection, restaurant_id: str) -> None:
+    """Une vente restée « en attente de paiement » trop longtemps (client parti, plantage)
+    libère son stock : sinon un panier abandonné bloquerait des plats indéfiniment."""
+    limite = (datetime.now(timezone.utc)
+              - timedelta(minutes=DELAI_ATTENTE_PAIEMENT_MIN)).isoformat()
+    for v in c.execute("SELECT id FROM ventes WHERE restaurant_id=? AND "
+                       "statut='attente_paiement' AND cree_le < ?", (restaurant_id, limite)).fetchall():
+        _restituer_stock(c, v["id"])
+        c.execute("UPDATE ventes SET statut='annulee', maj_le=? WHERE id=?", (_maintenant(), v["id"]))
+
+
+def reserver_vente(restaurant_id: str, cfg: dict, ouvert: bool, mode: str, client_nom: str,
+                   client_tel: str, adresse: str, position: dict | None, distance_km: float | None,
+                   pret_pour: str, notes: str, items: list) -> dict:
+    """Réserve une vente : décompte le stock ATOMIQUEMENT (anti-survente) et crée la vente en
+    « attente_paiement » avec ses commandes cuisine/bar — le tout en UNE transaction.
+    TOUT-OU-RIEN : si un plat manque ou si le minimum n'est pas atteint, rien n'est écrit.
+    Lève `_Refus` (message client + plats en rupture) ; renvoie la vente sinon."""
+    ruptures: list[str] = []
+    with _conn() as c:
+        _purger_ventes_expirees(c, restaurant_id)
+        lignes = []
+        for it in items:
+            l = _ligne_depuis_item(c, restaurant_id, it, ruptures)
+            if l is None:
+                raise _Refus("Un plat n'est plus disponible dans la quantité demandée.",
+                             [str(it.get("plat_id"))])
+            lignes.append(l)
+        # Un plat tombé à 0 par NOTRE commande n'est pas une erreur : `ruptures` ne sert qu'à
+        # rafraîchir les cartes ; l'échec d'une ligne est traité ci-dessus.
+        sous_total = sum(l["prix_cents"] * l["quantite"] for l in lignes)
+        motif = vd.verifier_vente(cfg, mode, sous_total, ouvert)
+        if motif:
+            raise _Refus(motif)
+        totaux = vd.calculer_totaux(cfg, mode, sous_total)
+        numero = (c.execute("SELECT COALESCE(MAX(numero),0)+1 AS n FROM ventes WHERE restaurant_id=?",
+                            (restaurant_id,)).fetchone()["n"])
+        vid, code, maintenant = _id(), secrets.token_urlsafe(16), _maintenant()
+        c.execute("INSERT INTO ventes (id, restaurant_id, numero, code_suivi, mode, statut, "
+                  "client_nom, client_tel, adresse, lat, lon, distance_km, pret_pour, notes, "
+                  "sous_total_cents, frais_cents, total_cents, cree_le, maj_le) "
+                  "VALUES (?,?,?,?,?, 'attente_paiement', ?,?,?,?,?,?,?,?, ?,?,?,?,?)",
+                  (vid, restaurant_id, numero, code, mode, client_nom, client_tel,
+                   adresse if mode == "livraison" else "",
+                   (position or {}).get("lat"), (position or {}).get("lon"), distance_km,
+                   pret_pour, notes, totaux["sous_total_cents"], totaux["frais_cents"],
+                   totaux["total_cents"], maintenant, maintenant))
+        for station in domaine.STATIONS:
+            sel = [l for l in lignes if l["station"] == station]
+            if not sel:
+                continue
+            cmd_id = _id()
+            c.execute("INSERT INTO commandes (id, restaurant_id, table_id, session_id, convive, "
+                      "statut, cree_le, station, vente_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (cmd_id, restaurant_id, "", 0, client_nom, "en_cuisine", maintenant,
+                       station, vid))
+            for l in sel:
+                c.execute("INSERT INTO lignes (id, commande_id, plat_id, nom_plat, prix_cents, "
+                          "quantite, notes) VALUES (?,?,?,?,?,?,?)",
+                          (l["id"], cmd_id, l["plat_id"], l["nom_plat"], l["prix_cents"],
+                           l["quantite"], l["notes"]))
+    return {"id": vid, "numero": numero, "code_suivi": code, "mode": mode, **totaux,
+            "ruptures": ruptures}
+
+
+def confirmer_paiement_vente(vente_id: str, moyen: str) -> dict | None:
+    """Paiement encaissé → la vente part en cuisine. None si la vente n'est plus « en
+    attente » (annulée entre-temps par expiration) : l'appelant doit alors rembourser."""
+    with _conn() as c:
+        cur = c.execute("UPDATE ventes SET statut='en_preparation', moyen=?, paye_le=?, maj_le=? "
+                        "WHERE id=? AND statut='attente_paiement'",
+                        (moyen, _maintenant(), _maintenant(), vente_id))
+        if cur.rowcount == 0:
+            return None
+    return vente_par_id(vente_id)
+
+
+def abandonner_vente(vente_id: str) -> None:
+    """Paiement refusé / rail en échec : on rend le stock et on annule la vente."""
+    with _conn() as c:
+        r = c.execute("SELECT statut FROM ventes WHERE id=?", (vente_id,)).fetchone()
+        if r and r["statut"] == "attente_paiement":
+            _restituer_stock(c, vente_id)
+            c.execute("UPDATE ventes SET statut='annulee', maj_le=? WHERE id=?",
+                      (_maintenant(), vente_id))
+
+
+def _vente_dict(c: sqlite3.Connection, r, complet: bool) -> dict:
+    d = {"id": r["id"], "numero": r["numero"], "mode": r["mode"], "statut": r["statut"],
+         "pret_pour": r["pret_pour"], "sous_total_cents": r["sous_total_cents"],
+         "frais_cents": r["frais_cents"], "total_cents": r["total_cents"], "cree_le": r["cree_le"]}
+    lignes = []
+    for cmd in c.execute("SELECT id FROM commandes WHERE vente_id=?", (r["id"],)).fetchall():
+        lignes += [{"nom_plat": l["nom_plat"], "quantite": l["quantite"],
+                    "prix_cents": l["prix_cents"], "notes": l["notes"]}
+                   for l in _lignes_de(c, cmd["id"])]
+    d["lignes"] = lignes
+    if complet:        # vue restaurateur : coordonnées du client
+        d.update({"client_nom": r["client_nom"], "client_tel": r["client_tel"],
+                  "adresse": r["adresse"], "distance_km": r["distance_km"],
+                  "notes": r["notes"], "moyen": r["moyen"], "paye_le": r["paye_le"]})
+    return d
+
+
+def vente_par_id(vente_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM ventes WHERE id=?", (vente_id,)).fetchone()
+        return _vente_dict(c, r, True) if r else None
+
+
+def vente_suivi(restaurant_id: str, code: str) -> dict | None:
+    """Vue CLIENT d'une vente, par son code de suivi (capability) ET son restaurant. Rien
+    d'autre n'est lisible : ni les autres ventes, ni le téléphone/l'adresse d'autrui."""
+    with _conn() as c:
+        r = c.execute("SELECT * FROM ventes WHERE restaurant_id=? AND code_suivi=?",
+                      (restaurant_id, code)).fetchone()
+        return _vente_dict(c, r, False) if r else None
+
+
+def lister_ventes(compte_id: str, restaurant_id: str, actives_seulement: bool = True) -> list | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        _purger_ventes_expirees(c, restaurant_id)
+        sql = "SELECT * FROM ventes WHERE restaurant_id=? AND paye_le IS NOT NULL"
+        if actives_seulement:
+            sql += " AND statut IN ('en_preparation','prete','en_livraison')"
+        else:
+            # Historique : aujourd'hui seulement (heure UTC), pour garder une liste lisible.
+            sql += " AND cree_le >= ?"
+        params = [restaurant_id] + ([] if actives_seulement else [_maintenant()[:10]])
+        rows = c.execute(sql + " ORDER BY cree_le DESC LIMIT 200", params).fetchall()
+        return [_vente_dict(c, r, True) for r in rows]
+
+
+def maj_statut_vente(compte_id: str, restaurant_id: str, vente_id: str, statut: str) -> dict | None:
+    """Transition manuelle (prête → en livraison → terminée, ou annulée). None si vente
+    inconnue (ou d'un autre resto) ; lève ValueError si la transition n'est pas permise."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT * FROM ventes WHERE id=? AND restaurant_id=?",
+                      (vente_id, restaurant_id)).fetchone()
+        if not r:
+            return None
+        if not vd.transition_permise(r["statut"], statut, r["mode"]):
+            raise ValueError(f"Transition impossible : {r['statut']} → {statut}.")
+        c.execute("UPDATE ventes SET statut=?, maj_le=? WHERE id=?",
+                  (statut, _maintenant(), vente_id))
+        if statut == "terminee":     # la file cuisine/bar n'a plus à la montrer
+            c.execute("UPDATE commandes SET statut='servie' WHERE vente_id=?", (vente_id,))
+        r = c.execute("SELECT * FROM ventes WHERE id=?", (vente_id,)).fetchone()
+        return _vente_dict(c, r, True)
+
+
+def _recalculer_statut_vente(c: sqlite3.Connection, vente_id: str) -> None:
+    """Après un changement de statut d'une commande cuisine/bar : la vente passe « prête »
+    quand toutes ses commandes le sont (et redevient « en préparation » si l'une est
+    remise en cuisine). N'écrase jamais « en livraison » / « terminée » / « annulée »."""
+    v = c.execute("SELECT statut FROM ventes WHERE id=?", (vente_id,)).fetchone()
+    if not v or v["statut"] not in ("en_preparation", "prete"):
+        return
+    statuts = [x["statut"] for x in c.execute(
+        "SELECT statut FROM commandes WHERE vente_id=?", (vente_id,)).fetchall()]
+    nouveau = vd.statut_global(statuts)
+    if nouveau != v["statut"]:
+        c.execute("UPDATE ventes SET statut=?, maj_le=? WHERE id=?",
+                  (nouveau, _maintenant(), vente_id))

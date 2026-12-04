@@ -124,6 +124,7 @@
     <button data-o="cuisine"></button>
     <button data-o="bar"></button>
     <button data-o="salle"></button>
+    <button data-o="livraison"></button>
     <button data-o="equipe"></button>
     <button data-o="reglages"></button>
   </div>
@@ -221,6 +222,27 @@ const T = {
   deco_partout_ok:"All devices have been signed out."
  }
 };
+
+Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", lv_aide:"Vos clients commandent depuis ce lien, paient en ligne, et la commande arrive en cuisine/bar en respectant vos portions du jour. La livraison est limitée à un rayon autour de votre adresse (distance à vol d'oiseau).",
+  lv_lien:"Lien à partager / mettre en QR", lv_copier:"Copier", lv_emporter:"Proposer « à emporter »", lv_livraison:"Proposer la livraison", lv_pause:"Mettre en pause (plus de commandes)",
+  lv_adresse:"Adresse du restaurant", lv_rayon:"Rayon de livraison (km)", lv_frais:"Frais de livraison (€)", lv_franco:"Livraison offerte dès (€, 0 = jamais)", lv_min:"Minimum de commande livraison (€)",
+  lv_prep:"Préparation (min)", lv_trajet:"Trajet de livraison (min)", lv_horaires:"Horaires de prise de commande", lv_horaires_aide:"Ex. 11:30-14:00, 18:30-22:00 — vide = fermé ce jour-là",
+  lv_enreg:"Enregistrer", lv_ok:"Réglages enregistrés.", lv_position:"Position retenue", lv_en_cours:"Commandes en cours", lv_aucune:"Aucune commande en cours.",
+  lv_paiement_null:"⚠ Paiement en ligne indisponible : en production, sans compte de paiement (rail) actif, les clients ne peuvent pas commander. Activez le rail.", lv_paiement_mock:"Mode démonstration : le paiement est simulé.",
+  lv_j:{lun:"Lundi",mar:"Mardi",mer:"Mercredi",jeu:"Jeudi",ven:"Vendredi",sam:"Samedi",dim:"Dimanche"},
+  lv_s:{en_preparation:"En préparation",prete:"Prête",en_livraison:"En livraison",terminee:"Terminée",annulee:"Annulée"},
+  lv_a:{prete:"Marquer prête",en_livraison:"Partie en livraison",terminee:"Terminée",annulee:"Annuler"},
+  lv_annul_conf:"Annuler cette commande ? Elle est DÉJÀ PAYÉE : le remboursement est à faire manuellement.", lv_pour:"pour", lv_tel:"Tél." });
+Object.assign(T.en, {o_livraison:"Delivery", lv_titre:"Takeaway & delivery", lv_aide:"Customers order from this link and pay online; orders reach the kitchen/bar and respect your daily portions. Delivery is limited to a radius around your address (straight-line distance).",
+  lv_lien:"Link to share / turn into a QR", lv_copier:"Copy", lv_emporter:"Offer takeaway", lv_livraison:"Offer delivery", lv_pause:"Pause (no new orders)",
+  lv_adresse:"Restaurant address", lv_rayon:"Delivery radius (km)", lv_frais:"Delivery fee (€)", lv_franco:"Free delivery from (€, 0 = never)", lv_min:"Delivery minimum order (€)",
+  lv_prep:"Preparation (min)", lv_trajet:"Delivery trip (min)", lv_horaires:"Ordering hours", lv_horaires_aide:"E.g. 11:30-14:00, 18:30-22:00 — empty = closed that day",
+  lv_enreg:"Save", lv_ok:"Settings saved.", lv_position:"Resolved position", lv_en_cours:"Orders in progress", lv_aucune:"No order in progress.",
+  lv_paiement_null:"⚠ Online payment unavailable: in production, without an active payment rail, customers cannot order. Enable the rail.", lv_paiement_mock:"Demo mode: payment is simulated.",
+  lv_j:{lun:"Monday",mar:"Tuesday",mer:"Wednesday",jeu:"Thursday",ven:"Friday",sam:"Saturday",dim:"Sunday"},
+  lv_s:{en_preparation:"Preparing",prete:"Ready",en_livraison:"Out for delivery",terminee:"Done",annulee:"Cancelled"},
+  lv_a:{prete:"Mark ready",en_livraison:"Out for delivery",terminee:"Done",annulee:"Cancel"},
+  lv_annul_conf:"Cancel this order? It is ALREADY PAID: refund manually.", lv_pour:"for", lv_tel:"Tel." });
 let lang = localStorage.getItem('resto_lang') || 'fr';
 let mode = 'connexion';            // connexion | inscription
 let session = localStorage.getItem('resto_session') || '';
@@ -246,7 +268,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', equipe:'o_equipe', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', livraison:'o_livraison', equipe:'o_equipe', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -315,7 +337,8 @@ function rendre(){
   else if(onglet==='tables') vueTables();
   else if(onglet==='additions') vueAdditions();
   else if(onglet==='avis') vueAvis();
-  else if(onglet==='equipe') vueEquipe();
+  else if(onglet==='livraison') vueLivraison();
+else if(onglet==='equipe') vueEquipe();
   else if(onglet==='reglages') vueReglages();
 }
 
@@ -674,6 +697,73 @@ window.imprimerTicket = ()=>{
     <p style="text-align:center;font-size:.8rem;margin-top:18px">Merci de votre visite</p>
     <script>window.print()<\/script></body></html>`);
   w.document.close();
+};
+
+
+// ── Emporter & livraison (S270) ──────────────────────────────
+let lvTimer = null;
+const _eur2c = v => Math.max(0, Math.round(parseFloat(String(v).replace(',', '.')||'0')*100) || 0);
+const _c2eur = c => ((c||0)/100).toString();
+const _JOURS = ['lun','mar','mer','jeu','ven','sam','dim'];
+const _horTxt = pl => (pl||[]).map(p=>p.join('-')).join(', ');
+const _horObj = txt => txt.split(',').map(x=>x.trim()).filter(Boolean).map(x=>x.split('-').map(y=>y.trim())).filter(p=>p.length===2);
+async function vueLivraison(){
+  clearInterval(lvTimer);
+  const [c, v] = await Promise.all([
+    fetch(`/restaurants/${restoActif}/vente/config`, {headers:H()}).then(r=>r.json()),
+    fetch(`/restaurants/${restoActif}/ventes`, {headers:H()}).then(r=>r.json())]);
+  const cfg = c.config, lien = `${location.origin}/commander/${restoActif}`;
+  const carte = v => `<div class="plat" style="display:grid;gap:6px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${v.mode==='livraison'?'🛵':'🥡'} #${v.numero} · ${esc(v.client_nom)}</b>
+      <span style="color:#94a3b8">${t('lv_pour')} ${esc((v.pret_pour||'').slice(11,16))}</span>
+      <span class="bascule-pet on">${t('lv_s')[v.statut]||v.statut}</span><b style="margin-left:auto">${euro(v.total_cents)}</b></div>
+    <div style="color:#94a3b8">${t('lv_tel')} ${esc(v.client_tel)}${v.mode==='livraison'?` · ${esc(v.adresse)} (${v.distance_km} km)`:''}</div>
+    <div>${v.lignes.map(l=>`${l.quantite}× ${esc(l.nom_plat)}${l.notes?` <i>(${esc(l.notes)})</i>`:''}`).join(' · ')}</div>
+    ${v.notes?`<div style="color:#fbbf24">${esc(v.notes)}</div>`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${
+      ({en_preparation:['prete','annulee'], prete:v.mode==='livraison'?['en_livraison','terminee','annulee']:['terminee','annulee'], en_livraison:['terminee','annulee']}[v.statut]||[])
+      .map(s=>`<button class="btn ${s==='annulee'?'danger':'or'}" onclick="statutVente('${v.id}','${s}')">${t('lv_a')[s]}</button>`).join('')}</div></div>`;
+  $('#vue').innerHTML = `<h2>${t('lv_titre')}</h2>
+    <p class="liv-sub" style="color:#94a3b8;max-width:680px">${t('lv_aide')}</p>
+    ${c.paiement===null?`<div class="plat" style="border-color:#f87171;color:#f87171">${t('lv_paiement_null')}</div>`:c.paiement==='mock'?`<div class="plat" style="color:#fbbf24">${t('lv_paiement_mock')}</div>`:''}
+    <p style="color:#94a3b8">${t('lv_lien')} : <code id="lv-lien">${esc(lien)}</code> <button class="bascule-pet" onclick="navigator.clipboard&&navigator.clipboard.writeText('${lien}')">${t('lv_copier')}</button></p>
+    <div style="display:grid;gap:10px;max-width:640px;margin:12px 0">
+      <label><input type="checkbox" id="lv-emp" ${cfg.emporter_actif?'checked':''}> ${t('lv_emporter')}</label>
+      <label><input type="checkbox" id="lv-liv" ${cfg.livraison_actif?'checked':''}> ${t('lv_livraison')}</label>
+      <label><input type="checkbox" id="lv-pause" ${cfg.en_pause?'checked':''}> ${t('lv_pause')}</label>
+      <div><label>${t('lv_adresse')}</label><input class="champ" id="lv-adr" value="${esc(cfg.adresse)}">
+        ${cfg.lat!=null?`<div style="color:#34d399;font-size:.82rem;margin-top:4px">${t('lv_position')} : ${cfg.lat.toFixed(4)}, ${cfg.lon.toFixed(4)}</div>`:''}</div>
+      <div class="ligne-form">
+        <div><label>${t('lv_rayon')}</label><input class="champ" id="lv-ray" type="number" step="0.5" value="${cfg.rayon_km}"></div>
+        <div><label>${t('lv_frais')}</label><input class="champ" id="lv-fr" type="number" step="0.1" value="${_c2eur(cfg.frais_cents)}"></div>
+        <div><label>${t('lv_franco')}</label><input class="champ" id="lv-fc" type="number" step="0.5" value="${_c2eur(cfg.franco_cents)}"></div>
+        <div><label>${t('lv_min')}</label><input class="champ" id="lv-mn" type="number" step="0.5" value="${_c2eur(cfg.minimum_cents)}"></div>
+        <div><label>${t('lv_prep')}</label><input class="champ" id="lv-pr" type="number" value="${cfg.prep_min}"></div>
+        <div><label>${t('lv_trajet')}</label><input class="champ" id="lv-tr" type="number" value="${cfg.trajet_min}"></div></div>
+      <div><label>${t('lv_horaires')} <span style="color:#94a3b8">— ${t('lv_horaires_aide')}</span></label>
+        ${_JOURS.map(j=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0"><span style="width:90px">${t('lv_j')[j]}</span><input class="champ" data-j="${j}" value="${esc(_horTxt(cfg.horaires[j]))}" placeholder="11:30-14:00, 18:30-22:00"></div>`).join('')}</div>
+      <div><button class="btn or" onclick="enregistrerLivraison()">${t('lv_enreg')}</button> <span id="lv-msg" style="margin-left:10px"></span></div></div>
+    <h3>${t('lv_en_cours')}</h3>
+    <div style="display:grid;gap:10px;max-width:760px">${v.ventes.length?v.ventes.map(carte).join(''):`<div class="vide">${t('lv_aucune')}</div>`}</div>`;
+  lvTimer = setInterval(()=>{ if(onglet!=='livraison'){ clearInterval(lvTimer); return; }
+    if(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;   // ne pas écraser une saisie
+    vueLivraison(); }, 20000);
+}
+window.enregistrerLivraison = async ()=>{
+  const horaires = {}; document.querySelectorAll('[data-j]').forEach(i=>{ horaires[i.dataset.j] = _horObj(i.value); });
+  const corps = {emporter_actif:$('#lv-emp').checked, livraison_actif:$('#lv-liv').checked, en_pause:$('#lv-pause').checked,
+    adresse:$('#lv-adr').value.trim(), rayon_km:parseFloat($('#lv-ray').value)||0, frais_cents:_eur2c($('#lv-fr').value),
+    franco_cents:_eur2c($('#lv-fc').value), minimum_cents:_eur2c($('#lv-mn').value),
+    prep_min:parseInt($('#lv-pr').value)||0, trajet_min:parseInt($('#lv-tr').value)||0, horaires};
+  const r = await fetch(`/restaurants/${restoActif}/vente/config`, {method:'PATCH', headers:H(), body:JSON.stringify(corps)});
+  if(!r.ok){ const m=$('#lv-msg'); m.style.color='#f87171'; m.textContent=(await r.json().catch(()=>({}))).detail||'Erreur'; return; }
+  await vueLivraison(); const m=$('#lv-msg'); if(m){ m.style.color='#34d399'; m.textContent=t('lv_ok'); }
+};
+window.statutVente = async (id, statut)=>{
+  if(statut==='annulee' && !confirm(t('lv_annul_conf'))) return;
+  const r = await fetch(`/restaurants/${restoActif}/ventes/${id}/statut`, {method:'POST', headers:H(), body:JSON.stringify({statut})});
+  if(!r.ok) alert((await r.json().catch(()=>({}))).detail || 'Erreur');
+  vueLivraison();
 };
 
 // Avis clients (note 1–5 + commentaire), déposés via le QR de table → synthèse pour le resto.

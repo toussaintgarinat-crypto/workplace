@@ -176,9 +176,9 @@ function rendre(cmds){
     const avance = prete
       ? `<button class="b-servie" onclick="statut('${c.id}','servie')">${t('servie')}</button>`
       : `<button class="b-prete" onclick="statut('${c.id}','prete')">${t('prete')}</button>`;
-    const annul = `<button class="b-annul" title="${t('annul_titre')}" onclick="annuler('${c.id}')">🗑</button>`;
+    const annul = c.origine && c.origine!=='table' ? '' : `<button class="b-annul" title="${t('annul_titre')}" onclick="annuler('${c.id}')">🗑</button>`;
     return `<div class="cmd ${prete?'prete':''}">
-      <div class="tete"><span class="table">${t('table')} ${esc(c.table_numero)}</span><span class="heure">${heure(c.cree_le)}</span></div>
+      <div class="tete"><span class="table">${c.origine&&c.origine!=='table' ? esc(c.table_numero) : t('table')+' '+esc(c.table_numero)}</span><span class="heure">${c.pret_pour ? '⏰ '+esc(c.pret_pour.slice(11,16)) : heure(c.cree_le)}</span></div>
       <div class="conv">${esc(c.convive)} ${etiq}</div>
       <ul>${lignes}</ul>
       <div class="actions">${avance}${annul}</div></div>`;

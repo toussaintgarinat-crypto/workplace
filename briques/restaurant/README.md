@@ -104,6 +104,31 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
 - **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
   (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
 
+## Emporter & livraison (v0.18.0, S270)
+
+- **Page publique `/commander/{id}`** (lien à partager / à mettre en QR) : le client choisit
+  *à emporter* ou *livraison*, un créneau ou « dès que possible », compose son panier et **paie en
+  ligne** ; il suit sa commande par un **lien secret** (`?s=…`, actualisé toutes les 15 s).
+- **Stocks respectés** : même décompte atomique que la commande à table (les portions du jour
+  de la cuisine sont partagées). Commande **tout-ou-rien** (un plat manque → rien n'est réservé),
+  stock réservé *avant* paiement et **rendu** si le paiement échoue ou si la réservation reste
+  15 min sans paiement. La cuisine ne voit la commande qu'**une fois payée**.
+- **Zone de livraison = rayon en km** autour de l'adresse du resto (distance **à vol d'oiseau**, pas
+  par la route). Adresses géocodées **côté serveur** par la Base Adresse Nationale
+  (`api-adresse.data.gouv.fr`, `GEOCODAGE_URL` pour un autre service) — seul le texte de l'adresse
+  est envoyé. **Fail-closed** : service injoignable, adresse introuvable ou hors rayon → livraison refusée.
+- **Réglages** (onglet « Livraison », patron) : modes actifs, pause, adresse, rayon, frais fixes,
+  livraison offerte dès X €, minimum de commande, temps de préparation + trajet, horaires par jour
+  (fuseau `Europe/Paris`). Tout est **recalculé serveur** (prix, frais, total, ouverture, créneau).
+- **Paiement** : rail existant ; **en production (`RESTAURANT_ENV=prod`) sans rail utilisable la
+  vente en ligne est refusée** (jamais de faux encaissement avec de vrais clients) ; hors prod, repli
+  mock explicitement signalé « démo ».
+- **Cuisine/bar** : les commandes apparaissent scindées par station avec 🥡/🛵 + n°, prénom et
+  heure prévue ; la vente passe *prête* quand toutes ses stations le sont, puis le serveur/patron
+  la passe *en livraison* → *terminée*. **Annuler** (patron seul) ne rembourse pas : le rail n'a pas
+  d'API de remboursement, à faire à la main (l'interface le dit).
+- Données client (nom, téléphone, adresse) stockées dans la base de la brique ; pas de purge automatique.
+
 ## Plan de salle & statuts de tables (v0.17.0, S269)
 
 - **`/salle`** (onglet « Salle » du back-office) : les tables sur un plan, **déplaçables** au

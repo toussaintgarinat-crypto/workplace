@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<!-- Page PUBLIQUE de commande à emporter / en livraison (S270). Aucune connexion : l'identifiant
+     du restaurant est dans l'URL (/commander/{id}) ; le suivi d'une commande se fait par un code
+     secret (?s=…). Le serveur recalcule TOUT (zone, prix, frais, créneau, stock) : ce que le
+     navigateur affiche n'est qu'un confort, jamais une autorité. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commander à emporter ou en livraison</title>
+<style>
+  :root { --bg:#0f1420; --carte:#1a2030; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8;
+          --accent:#ff8a5b; --accent2:#7c83ff; --ok:#34d399; --attente:#fbbf24; --ko:#f87171; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--texte); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; padding-bottom:110px; }
+  header { padding:16px 18px 8px; }
+  .resto { font-size:1.35rem; font-weight:800; }
+  .sous { color:var(--doux); font-size:.88rem; margin-top:3px; }
+  main { padding:0 18px; max-width:640px; margin:0 auto; }
+  .bandeau { border-radius:12px; padding:11px 14px; margin:10px 0; font-size:.88rem; border:1px solid var(--bord); background:var(--carte); }
+  .bandeau.ko { border-color:var(--ko); color:var(--ko); }
+  .bandeau.demo { border-color:var(--attente); color:var(--attente); }
+  .bandeau.ok { border-color:var(--ok); color:var(--ok); }
+  .modes { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:12px 0; }
+  .mode { background:var(--carte); border:2px solid var(--bord); border-radius:14px; padding:14px 8px; text-align:center; font-weight:700; cursor:pointer; color:var(--texte); font-size:1rem; }
+  .mode.on { border-color:var(--accent); color:var(--accent); }
+  .mode small { display:block; color:var(--doux); font-weight:400; margin-top:3px; font-size:.76rem; }
+  .bloc { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px; margin:12px 0; }
+  .bloc h3 { margin:0 0 10px; font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; color:var(--doux); }
+  label { display:block; font-size:.82rem; color:var(--doux); margin:10px 0 4px; }
+  input, select, textarea { width:100%; padding:12px; border-radius:10px; border:1px solid var(--bord); background:#0d1119; color:var(--texte); font-size:1rem; font-family:inherit; }
+  textarea { min-height:60px; resize:vertical; }
+  .ligne { display:flex; gap:8px; }
+  .ligne > input { flex:1; }
+  button.btn { background:var(--accent2); color:#fff; border:none; border-radius:10px; padding:12px 16px; font-weight:700; cursor:pointer; font-size:.95rem; }
+  button.btn:disabled { opacity:.45; cursor:not-allowed; }
+  .verdict { margin-top:8px; font-size:.88rem; }
+  .verdict.ok { color:var(--ok); } .verdict.ko { color:var(--ko); }
+  .cat { font-size:.78rem; font-weight:800; text-transform:uppercase; letter-spacing:.08em; color:var(--doux); margin:18px 4px 8px; }
+  .plat { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:12px; margin-bottom:10px; display:flex; gap:12px; align-items:center; }
+  .plat img { width:56px; height:56px; border-radius:10px; object-fit:cover; background:#0d1119; flex:none; }
+  .plat .corps { flex:1; min-width:0; }
+  .plat .nom { font-weight:600; }
+  .plat .desc { color:var(--doux); font-size:.8rem; margin-top:2px; }
+  .plat .prix { color:var(--accent); font-weight:700; font-size:.9rem; margin-top:3px; }
+  .plat .reste { color:var(--attente); font-size:.74rem; margin-top:2px; }
+  .qte { display:flex; align-items:center; gap:8px; }
+  .qte button { width:34px; height:34px; border-radius:9px; border:none; background:var(--accent2); color:#fff; font-size:1.2rem; cursor:pointer; }
+  .qte button:disabled { opacity:.35; cursor:not-allowed; }
+  .qte span { min-width:20px; text-align:center; font-weight:700; }
+  .format { margin-top:6px; }
+  .format select { padding:7px; font-size:.85rem; }
+  .total-ligne { display:flex; justify-content:space-between; padding:3px 0; }
+  .total-ligne.fort { font-weight:800; font-size:1.1rem; border-top:1px solid var(--bord); margin-top:6px; padding-top:9px; }
+  .pied { position:fixed; left:0; right:0; bottom:0; background:linear-gradient(0deg,var(--bg) 70%,transparent); padding:14px 18px 18px; }
+  .pied .btn { width:100%; max-width:604px; display:block; margin:0 auto; padding:15px; font-size:1.05rem; background:var(--accent); color:#0f1420; }
+  .etapes { display:flex; justify-content:space-between; margin:16px 0; gap:6px; }
+  .etape { flex:1; text-align:center; font-size:.74rem; color:var(--doux); }
+  .etape .pt { width:26px; height:26px; border-radius:50%; background:var(--bord); margin:0 auto 6px; display:flex; align-items:center; justify-content:center; font-size:.8rem; }
+  .etape.fait .pt { background:var(--ok); color:#0f1420; } .etape.fait { color:var(--texte); }
+  .etape.cours .pt { background:var(--accent); color:#0f1420; } .etape.cours { color:var(--accent); font-weight:700; }
+  .num { font-size:2.2rem; font-weight:800; text-align:center; margin:6px 0; }
+  a.lien { color:var(--accent2); }
+</style>
+</head>
+<body>
+<header><div class="resto" id="nom">…</div><div class="sous" id="sous"></div></header>
+<main id="app"><div class="bandeau">Chargement…</div></main>
+<div class="pied" id="pied" hidden><button class="btn" id="payer"></button></div>
+
+<script>
+const RID = location.pathname.split('/').filter(Boolean).pop();
+const API = '/r/' + RID + '/vente';
+const CLE = 'resto_suivi_' + RID;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let info = null, mode = 'emporter';
+let panier = {};                       // clé "platId|format" -> {plat_id, format, quantite}
+let adresseOk = null;                  // résultat de /adresse pour l'adresse saisie
+let envoi = false, minuteur = null;
+
+const eur = c => (c / 100).toLocaleString('fr-FR', {style:'currency', currency: info?.restaurant?.devise || 'EUR'});
+const lire = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const ecrire = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+const hhmm = iso => iso.slice(11, 16);
+const jour = iso => { const d = new Date(iso + ':00'); return d.toLocaleDateString('fr-FR', {weekday:'long', day:'numeric', month:'short'}); };
+
+async function appel(chemin, opts) {
+  const r = await fetch(chemin, opts);
+  let d = {}; try { d = await r.json(); } catch {}
+  if (!r.ok) {
+    const det = d.detail;
+    const e = new Error(typeof det === 'string' ? det : (det && det.message) || 'Erreur');
+    e.ruptures = det && det.ruptures; e.statut = r.status; throw e;
+  }
+  return d;
+}
+
+// ── Suivi d'une commande ────────────────────────────────────────
+const ETAPES_LIV = [['en_preparation','En préparation'], ['prete','Prête'], ['en_livraison','En livraison'], ['terminee','Livrée']];
+const ETAPES_EMP = [['en_preparation','En préparation'], ['prete','Prête à retirer'], ['terminee','Retirée']];
+
+async function suivi(code) {
+  clearTimeout(minuteur);
+  let v;
+  try { v = await appel(API + '/suivi/' + encodeURIComponent(code)); }
+  catch { ecrire(CLE, null); return charger(); }
+  const etapes = v.mode === 'livraison' ? ETAPES_LIV : ETAPES_EMP;
+  const i = etapes.findIndex(e => e[0] === v.statut);
+  $('#pied').hidden = true;
+  $('#app').innerHTML = `
+    <div class="num">Commande #${v.numero}</div>
+    <div class="sous" style="text-align:center">${v.mode === 'livraison' ? '🛵 Livraison' : '🥡 À emporter'} · prévue vers ${esc(hhmm(v.pret_pour))}</div>
+    ${v.statut === 'annulee'
+      ? '<div class="bandeau ko">Cette commande a été annulée par le restaurant. Contactez-le pour le remboursement.</div>'
+      : `<div class="etapes">${etapes.map((e, k) => `<div class="etape ${k < i || v.statut === 'terminee' ? 'fait' : k === i ? 'cours' : ''}"><div class="pt">${k < i || v.statut === 'terminee' ? '✓' : k + 1}</div>${e[1]}</div>`).join('')}</div>`}
+    <div class="bloc"><h3>Détail</h3>
+      ${v.lignes.map(l => `<div class="total-ligne"><span>${l.quantite} × ${esc(l.nom_plat)}</span><span>${eur(l.prix_cents * l.quantite)}</span></div>`).join('')}
+      ${v.frais_cents ? `<div class="total-ligne"><span>Livraison</span><span>${eur(v.frais_cents)}</span></div>` : ''}
+      <div class="total-ligne fort"><span>Total payé</span><span>${eur(v.total_cents)}</span></div></div>
+    <p class="sous">Gardez cette page : le lien ci-dessus (avec <code>?s=…</code>) vous permet de revenir suivre votre commande.</p>
+    ${['terminee','annulee'].includes(v.statut) ? '<button class="btn" onclick="nouvelle()">Nouvelle commande</button>' : ''}`;
+  if (!['terminee', 'annulee'].includes(v.statut)) minuteur = setTimeout(() => suivi(code), 15000);
+}
+function nouvelle() { ecrire(CLE, null); history.replaceState(null, '', location.pathname); charger(); }
+
+// ── Page de commande ────────────────────────────────────────────
+function lignesPanier() {
+  return Object.values(panier).filter(l => l.quantite > 0).map(l => {
+    const p = info.carte.find(x => x.id === l.plat_id); if (!p) return null;
+    let prix = p.prix_cents;
+    if (p.formats?.length) { const f = p.formats.find(f => f.taille === l.format) || p.formats[0]; prix = f.prix_cents; }
+    return {...l, nom: p.nom, prix, p};
+  }).filter(Boolean);
+}
+function totaux() {
+  const sous = lignesPanier().reduce((s, l) => s + l.prix * l.quantite, 0);
+  const frais = mode === 'livraison' ? ((info.franco_cents > 0 && sous >= info.franco_cents) ? 0 : info.frais_cents) : 0;
+  return {sous, frais, total: sous + frais};
+}
+function qteDuPlat(id) { return Object.values(panier).filter(l => l.plat_id === id).reduce((s, l) => s + l.quantite, 0); }
+
+function majQte(id, format, delta) {
+  const k = id + '|' + format, p = info.carte.find(x => x.id === id);
+  const dejà = qteDuPlat(id);
+  if (delta > 0 && p.stock != null && dejà >= p.stock) return;       // jamais plus que le stock
+  const l = panier[k] || (panier[k] = {plat_id: id, format, quantite: 0});
+  l.quantite = Math.max(0, l.quantite + delta);
+  rendreCarte(); rendreTotaux();
+}
+
+function rendreCarte() {
+  const cats = {};
+  info.carte.forEach(p => (cats[p.categorie || 'Carte'] ||= []).push(p));
+  $('#carte').innerHTML = Object.entries(cats).map(([c, ps]) => `<div class="cat">${esc(c)}</div>` + ps.map(p => {
+    const f = p.formats?.length ? (panier[p.id + '|x']?.format || p.formats[0].taille) : '';
+    const fmt = p.formats?.length ? `<div class="format"><select onchange="changerFormat('${p.id}', this.value)">${p.formats.map(x => `<option ${x.taille === (formatChoisi[p.id] || p.formats[0].taille) ? 'selected' : ''} value="${esc(x.taille)}">${esc(x.taille)} — ${eur(x.prix_cents)}</option>`).join('')}</select></div>` : '';
+    const fc = p.formats?.length ? (formatChoisi[p.id] || p.formats[0].taille) : '';
+    const q = panier[p.id + '|' + fc]?.quantite || 0;
+    const plein = p.stock != null && qteDuPlat(p.id) >= p.stock;
+    return `<div class="plat">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : ''}
+      <div class="corps"><div class="nom">${esc(p.nom)}</div>${p.description ? `<div class="desc">${esc(p.description)}</div>` : ''}
+      <div class="prix">${p.formats?.length ? 'dès ' : ''}${eur(p.prix_cents)}</div>
+      ${p.stock != null && p.stock <= 5 ? `<div class="reste">Plus que ${p.stock} !</div>` : ''}${fmt}</div>
+      <div class="qte"><button onclick="majQte('${p.id}','${esc(fc)}',-1)" ${q ? '' : 'disabled'}>−</button><span>${q}</span><button onclick="majQte('${p.id}','${esc(fc)}',1)" ${plein ? 'disabled' : ''}>+</button></div></div>`;
+  }).join('')).join('');
+}
+const formatChoisi = {};
+function changerFormat(id, f) { formatChoisi[id] = f; rendreCarte(); }
+
+function rendreTotaux() {
+  const t = totaux(), lignes = lignesPanier();
+  $('#totaux').innerHTML = lignes.length
+    ? lignes.map(l => `<div class="total-ligne"><span>${l.quantite} × ${esc(l.nom)}${l.format ? ' (' + esc(l.format) + ')' : ''}</span><span>${eur(l.prix * l.quantite)}</span></div>`).join('') +
+      (mode === 'livraison' ? `<div class="total-ligne"><span>Livraison${t.frais === 0 && info.frais_cents ? ' (offerte)' : ''}</span><span>${eur(t.frais)}</span></div>` : '') +
+      `<div class="total-ligne fort"><span>Total</span><span>${eur(t.total)}</span></div>`
+    : '<div class="sous">Votre panier est vide.</div>';
+  const manque = motifBloquant(t);
+  const b = $('#payer');
+  b.disabled = !!manque || envoi;
+  b.textContent = envoi ? 'Paiement en cours…' : manque || `Payer ${eur(t.total)}`;
+  $('#pied').hidden = false;
+}
+
+function motifBloquant(t) {
+  if (info.paiement === null) return 'Paiement en ligne indisponible';
+  if (!info.ouvert) return 'Restaurant fermé';
+  if (!t.sous) return 'Ajoutez des plats';
+  if (mode === 'livraison' && t.sous < info.minimum_cents) return `Minimum ${eur(info.minimum_cents)} pour la livraison`;
+  if (mode === 'livraison' && !(adresseOk && adresseOk.dans_la_zone && adresseOk.pour === $('#adresse').value.trim())) return 'Vérifiez votre adresse de livraison';
+  if (!$('#nom-client').value.trim()) return 'Indiquez votre prénom';
+  if (($('#tel').value.replace(/\D/g, '')).length < 8) return 'Indiquez votre téléphone';
+  return '';
+}
+
+async function verifierAdresse() {
+  const a = $('#adresse').value.trim(), v = $('#verdict');
+  if (a.length < 5) { v.className = 'verdict ko'; v.textContent = 'Saisissez numéro, rue, code postal et ville.'; return; }
+  v.className = 'verdict'; v.textContent = 'Vérification…';
+  try {
+    const r = await appel(API + '/adresse', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({adresse: a})});
+    adresseOk = {...r, pour: a};
+    v.className = 'verdict ' + (r.dans_la_zone ? 'ok' : 'ko');
+    v.textContent = r.dans_la_zone
+      ? `✓ ${r.adresse} — à ${r.distance_km} km, nous livrons chez vous.`
+      : `✗ ${r.adresse} est à ${r.distance_km} km : hors de notre zone (${r.rayon_km} km). Vous pouvez commander à emporter.`;
+  } catch (e) { adresseOk = null; v.className = 'verdict ko'; v.textContent = e.message; }
+  rendreTotaux();
+}
+
+function rendreCreneaux() {
+  const liste = info.creneaux[mode] || [];
+  const groupes = {};
+  liste.forEach(c => (groupes[c.slice(0, 10)] ||= []).push(c));
+  $('#creneau').innerHTML = `<option value="">${info.ouvert ? `Dès que possible (≈ ${info.delai_min[mode]} min)` : 'Choisissez un créneau'}</option>` +
+    Object.entries(groupes).map(([j, cs]) => `<optgroup label="${esc(jour(cs[0]))}">${cs.map(c => `<option value="${c}">${hhmm(c)}</option>`).join('')}</optgroup>`).join('');
+}
+
+function choisirMode(m) {
+  mode = m;
+  document.querySelectorAll('.mode').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#bloc-adresse').hidden = m !== 'livraison';
+  rendreCreneaux(); rendreTotaux();
+}
+
+async function payer() {
+  if (envoi) return;
+  envoi = true; rendreTotaux();
+  const corps = {
+    mode, nom: $('#nom-client').value.trim(), telephone: $('#tel').value.trim(),
+    adresse: mode === 'livraison' ? $('#adresse').value.trim() : '',
+    creneau: $('#creneau').value, notes: $('#notes').value.trim(),
+    plats: lignesPanier().map(l => ({plat_id: l.plat_id, quantite: l.quantite, format: l.format || ''}))};
+  try {
+    const r = await appel(API + '/commander', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(corps)});
+    ecrire(CLE, r.code_suivi);
+    history.replaceState(null, '', location.pathname + '?s=' + encodeURIComponent(r.code_suivi));
+    envoi = false; panier = {};
+    suivi(r.code_suivi);
+  } catch (e) {
+    envoi = false;
+    alert(e.message + (e.ruptures?.length ? '\n\nLa carte a été rafraîchie : ajustez votre panier.' : ''));
+    if (e.statut === 409 || e.ruptures?.length) { await charger(true); } else rendreTotaux();
+  }
+}
+
+async function charger(garderPanier) {
+  clearTimeout(minuteur);
+  const code = new URLSearchParams(location.search).get('s') || lire(CLE);
+  if (code && !garderPanier) { try { info = info || await appel(API); } catch {} return suivi(code); }
+  try { info = await appel(API); }
+  catch (e) { $('#app').innerHTML = `<div class="bandeau ko">${esc(e.message)}</div>`; $('#pied').hidden = true; return; }
+  if (!garderPanier) panier = {};
+  $('#nom').textContent = info.restaurant.nom;
+  $('#sous').textContent = info.adresse ? '📍 ' + info.adresse : '';
+  if (!info.modes[mode]) mode = info.modes.emporter ? 'emporter' : 'livraison';
+  const etat = info.paiement === null
+      ? '<div class="bandeau ko">Le paiement en ligne n’est pas disponible : ce restaurant ne peut pas encaisser pour le moment.</div>'
+      : info.en_pause ? '<div class="bandeau ko">Le restaurant ne prend plus de commandes pour le moment.</div>'
+      : !info.ouvert ? '<div class="bandeau ko">Le restaurant est fermé. Vous pouvez programmer une commande sur un créneau d’ouverture.</div>' : '';
+  $('#app').innerHTML = `${etat}
+    ${info.paiement_demo ? '<div class="bandeau demo">Mode démonstration : le paiement est simulé, aucun argent n’est prélevé.</div>' : ''}
+    <div class="modes">${info.modes.emporter ? `<button class="mode" data-m="emporter" onclick="choisirMode('emporter')">🥡 À emporter<small>Retrait sur place</small></button>` : ''}
+      ${info.modes.livraison ? `<button class="mode" data-m="livraison" onclick="choisirMode('livraison')">🛵 Livraison<small>${info.frais_cents ? eur(info.frais_cents) + (info.franco_cents ? ', offerte dès ' + eur(info.franco_cents) : '') : 'Gratuite'} · rayon ${info.rayon_km} km${info.minimum_cents ? ' · min. ' + eur(info.minimum_cents) : ''}</small></button>` : ''}</div>
+    <div class="bloc" id="bloc-adresse" hidden><h3>Adresse de livraison</h3>
+      <div class="ligne"><input id="adresse" autocomplete="street-address" placeholder="12 rue des Lilas, 75011 Paris" oninput="adresseOk=null;rendreTotaux()"><button class="btn" onclick="verifierAdresse()">Vérifier</button></div>
+      <div class="verdict" id="verdict"></div></div>
+    <div class="bloc"><h3>Quand ?</h3><select id="creneau"></select></div>
+    <div id="carte"></div>
+    <div class="bloc"><h3>Vos coordonnées</h3>
+      <label>Prénom</label><input id="nom-client" autocomplete="given-name" oninput="rendreTotaux()">
+      <label>Téléphone (pour vous joindre)</label><input id="tel" type="tel" autocomplete="tel" oninput="rendreTotaux()">
+      <label>Précisions (étage, code, allergies…)</label><textarea id="notes"></textarea></div>
+    <div class="bloc"><h3>Récapitulatif</h3><div id="totaux"></div></div>`;
+  $('#payer').onclick = payer;
+  rendreCarte(); choisirMode(mode);
+}
+charger();
+</script>
+</body>
+</html>

@@ -16,25 +16,30 @@ Produit autonome (port 6010). Trois surfaces, une seule frontière de données :
 Paiement : MOCK assumé pour l'incrément 1 (marqué « démo » côté UI, aucune fausse
 promesse). Stripe Connect réel = incrément suivant.
 """
+import asyncio
 import io
 import logging
 import os
 import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import auth
 import domaine
 import carte_ia
+import geocodage
 import rail
 import souvenir
 import stockage
+import vente_distance as vd
 from temps_reel import diffuseur
 
 app = FastAPI(title="Restaurant — commande & paiement à table", version="0.12.0")
@@ -1367,6 +1372,299 @@ def front_socle_manipulation():
 def front_back_office():
     """Back-office restaurateur (connexion + carte + tables/QR + cuisine + additions)."""
     return _page("back_office.html")
+
+
+# ── Vente à emporter / en livraison (S270) ───────────────────────
+class MajVenteCfg(BaseModel):
+    emporter_actif: Optional[bool] = None
+    livraison_actif: Optional[bool] = None
+    adresse: Optional[str] = None
+    rayon_km: Optional[float] = None
+    frais_cents: Optional[int] = None
+    franco_cents: Optional[int] = None
+    minimum_cents: Optional[int] = None
+    prep_min: Optional[int] = None
+    trajet_min: Optional[int] = None
+    en_pause: Optional[bool] = None
+    horaires: Optional[dict] = None
+    fuseau: Optional[str] = None
+
+
+class LigneVente(BaseModel):
+    plat_id: str
+    quantite: int = Field(1, ge=1, le=50)
+    format: str = Field("", max_length=40)
+    notes: str = Field("", max_length=200)
+
+
+class CommandeVente(BaseModel):
+    mode: str
+    nom: str = Field(..., min_length=1, max_length=80)
+    telephone: str = Field(..., max_length=30)
+    adresse: str = Field("", max_length=300)
+    creneau: str = Field("", max_length=20)     # "" = dès que possible ; sinon AAAA-MM-JJTHH:MM
+    notes: str = Field("", max_length=300)
+    plats: list[LigneVente] = Field(..., min_length=1, max_length=40)
+
+
+class VerifierAdresse(BaseModel):
+    adresse: str = Field(..., max_length=300)
+
+
+class StatutVente(BaseModel):
+    statut: str
+
+
+_LIMITES_VENTE: dict[str, deque] = {}
+
+
+def _limiter_vente(request: Request, action: str, maxi: int, fenetre: int = 600):
+    """Anti-abus minimal par IP (le géocodage et la commande sont des routes PUBLIQUES)."""
+    ip = request.client.host if request.client else "?"
+    cle, maintenant = f"{action}:{ip}", _time.time()
+    d = _LIMITES_VENTE.setdefault(cle, deque())
+    while d and d[0] < maintenant - fenetre:
+        d.popleft()
+    if len(d) >= maxi:
+        raise HTTPException(429, "Trop de demandes. Réessayez dans quelques minutes.")
+    d.append(maintenant)
+
+
+def _maintenant_local(cfg: dict) -> datetime:
+    """Heure LOCALE (naïve) du restaurant — les horaires s'expriment dans son fuseau."""
+    try:
+        return datetime.now(ZoneInfo(cfg.get("fuseau") or "Europe/Paris")).replace(tzinfo=None)
+    except Exception:
+        return datetime.utcnow()
+
+
+def _mock_autorise() -> bool:
+    """Le paiement MOCK n'est toléré qu'en dev/démo. En prod, sans rail utilisable, la vente en
+    ligne est REFUSÉE : jamais de commande « payée » par un faux encaissement avec de vrais clients."""
+    return os.getenv("RESTAURANT_ENV", "").lower() != "prod"
+
+
+def _paiement_en_ligne(restaurant_id: str) -> str | None:
+    """'rail' (argent réel), 'mock' (démo, hors prod) ou None (vente en ligne indisponible)."""
+    if stockage.rail_compte_de(restaurant_id) and rail.configure():
+        return "rail"
+    return "mock" if _mock_autorise() else None
+
+
+def _delai_min(cfg: dict, mode: str) -> int:
+    return (cfg.get("prep_min") or 0) + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
+
+
+def _iso_local(d: datetime) -> str:
+    return d.strftime("%Y-%m-%dT%H:%M")
+
+
+def _resto_vente(restaurant_id: str) -> dict:
+    """Réglages d'un resto qui vend à distance, sinon 404 (rien n'est révélé d'un resto qui
+    ne propose pas ce service)."""
+    info = stockage.config_vente_publique(restaurant_id)
+    if not info or not (info["cfg"]["emporter_actif"] or info["cfg"]["livraison_actif"]):
+        raise HTTPException(404, "Ce restaurant ne propose pas la commande à emporter ni la livraison.")
+    return info
+
+
+@app.get("/r/{restaurant_id}/vente")
+def vente_info(restaurant_id: str):
+    """Tout ce qu'il faut à la page publique de commande à distance : modes, frais, minimum,
+    zone, ouverture, créneaux et carte COMMANDABLE (plats en rupture exclus)."""
+    info = _resto_vente(restaurant_id)
+    cfg = info["cfg"]
+    maintenant = _maintenant_local(cfg)
+    ouvert = (not cfg["en_pause"]) and vd.ouvert_a(cfg["horaires"], maintenant)
+    pay = _paiement_en_ligne(restaurant_id)
+    return {
+        "restaurant": {"nom": info["nom"], "devise": info["devise"]},
+        "modes": {"emporter": cfg["emporter_actif"], "livraison": cfg["livraison_actif"]},
+        "ouvert": ouvert, "en_pause": cfg["en_pause"],
+        "adresse": cfg["adresse"], "rayon_km": cfg["rayon_km"],
+        "frais_cents": cfg["frais_cents"], "franco_cents": cfg["franco_cents"],
+        "minimum_cents": cfg["minimum_cents"],
+        "delai_min": {"emporter": _delai_min(cfg, "emporter"), "livraison": _delai_min(cfg, "livraison")},
+        "creneaux": {m: [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant,
+                                                            _delai_min(cfg, m))]
+                     for m in vd.MODES},
+        "paiement": pay, "paiement_demo": pay == "mock",
+        "carte": stockage.carte_publique(restaurant_id)}
+
+
+@app.post("/r/{restaurant_id}/vente/adresse")
+async def vente_verifier_adresse(request: Request, restaurant_id: str, corps: VerifierAdresse):
+    """Le client vérifie son adresse AVANT de remplir le panier : dans la zone ou non, à quelle
+    distance (à vol d'oiseau). Le serveur re-vérifie toujours à la commande."""
+    info = _resto_vente(restaurant_id)
+    cfg = info["cfg"]
+    if not cfg["livraison_actif"]:
+        raise HTTPException(400, "La livraison n'est pas proposée par ce restaurant.")
+    _limiter_vente(request, "adresse", 30)
+    try:
+        pos = await asyncio.to_thread(geocodage.geocoder, corps.adresse)
+    except geocodage.GeocodageIndisponible:
+        raise HTTPException(503, "Impossible de vérifier l'adresse pour le moment. "
+                                 "Essayez plus tard ou choisissez « à emporter ».")
+    if not pos:
+        raise HTTPException(422, "Adresse introuvable : indiquez numéro, rue, code postal et ville.")
+    ok, dist = vd.dans_la_zone(cfg, pos["lat"], pos["lon"])
+    return {"adresse": pos["label"], "dans_la_zone": ok, "distance_km": dist,
+            "rayon_km": cfg["rayon_km"]}
+
+
+@app.post("/r/{restaurant_id}/vente/commander")
+async def vente_commander(request: Request, restaurant_id: str, corps: CommandeVente):
+    """Commande à emporter / livrée, PAYÉE EN LIGNE avant de partir en cuisine.
+
+    Tout est recalculé ICI : zone (adresse géocodée côté serveur), ouverture, créneau, prix,
+    frais, total. Stock décompté atomiquement, tout-ou-rien. Si le paiement échoue, le stock
+    est rendu et rien ne part en cuisine."""
+    info = _resto_vente(restaurant_id)
+    cfg, mode = info["cfg"], corps.mode
+    _limiter_vente(request, "commande", 10)
+    if mode not in vd.MODES or not cfg.get(f"{mode}_actif"):
+        raise HTTPException(400, "Mode de commande non proposé par ce restaurant.")
+    tel = vd.telephone_valide(corps.telephone)
+    if not tel:
+        raise HTTPException(422, "Numéro de téléphone invalide.")
+    pay = _paiement_en_ligne(restaurant_id)
+    if pay is None:
+        raise HTTPException(503, "Le paiement en ligne n'est pas disponible pour ce restaurant.")
+
+    # Zone (livraison) : l'adresse est géocodée par le SERVEUR, jamais lue du navigateur.
+    position, distance, adresse = None, None, ""
+    if mode == "livraison":
+        try:
+            position = await asyncio.to_thread(geocodage.geocoder, corps.adresse)
+        except geocodage.GeocodageIndisponible:
+            raise HTTPException(503, "Impossible de vérifier l'adresse pour le moment. "
+                                     "Essayez plus tard ou choisissez « à emporter ».")
+        if not position:
+            raise HTTPException(422, "Adresse introuvable : indiquez numéro, rue, code postal et ville.")
+        ok, distance = vd.dans_la_zone(cfg, position["lat"], position["lon"])
+        if not ok:
+            raise HTTPException(422, f"Adresse hors de la zone de livraison "
+                                     f"({distance} km, rayon {cfg['rayon_km']} km).")
+        adresse = position["label"]
+
+    # Créneau : « dès que possible » exige d'être ouvert maintenant ; sinon il doit figurer
+    # dans les créneaux réellement proposés (ouverture + délai de préparation respectés).
+    maintenant = _maintenant_local(cfg)
+    delai = _delai_min(cfg, mode)
+    if corps.creneau:
+        permis = {_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant, delai)}
+        if corps.creneau not in permis:
+            raise HTTPException(422, "Ce créneau n'est plus disponible.")
+        pret_pour, ouvert = corps.creneau, True
+    else:
+        ouvert = vd.ouvert_a(cfg["horaires"], maintenant)
+        pret_pour = _iso_local(maintenant + timedelta(minutes=delai))
+
+    items = [l.model_dump() for l in corps.plats]
+    try:
+        vente = await asyncio.to_thread(
+            stockage.reserver_vente, restaurant_id, cfg, ouvert, mode, corps.nom.strip(), tel,
+            adresse, position, distance, pret_pour, corps.notes.strip(), items)
+    except stockage._Refus as e:
+        raise HTTPException(409 if e.ruptures else 422,
+                            {"message": e.message, "ruptures": e.ruptures})
+
+    # Paiement. Échec → on rend le stock et on annule (rien n'est parti en cuisine).
+    moyen = "mock"
+    if pay == "rail":
+        try:
+            await asyncio.to_thread(rail.encaisser, stockage.rail_compte_de(restaurant_id),
+                                    vente["total_cents"], f"Commande #{vente['numero']} ({mode})")
+            moyen = "rail"
+        except (httpx.HTTPError, ValueError):
+            if not _mock_autorise():
+                await asyncio.to_thread(stockage.abandonner_vente, vente["id"])
+                raise HTTPException(502, "Le paiement a échoué. Vous n'avez pas été débité ; réessayez.")
+    confirme = await asyncio.to_thread(stockage.confirmer_paiement_vente, vente["id"], moyen)
+    if not confirme:
+        # Réservation expirée pendant le paiement : à rembourser par le restaurateur (le rail
+        # n'expose pas de remboursement) — on le dit au lieu de prétendre que tout va bien.
+        raise HTTPException(409, "Votre réservation a expiré pendant le paiement. "
+                                 "Contactez le restaurant pour un remboursement.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id),
+                             {"type": "vente", "vente": {"id": vente["id"], "numero": vente["numero"],
+                                                         "mode": mode}})
+    if vente["ruptures"]:
+        await _diffuser_carte_modifiee(restaurant_id, {"type": "rupture", "plats": vente["ruptures"]})
+    return {"code_suivi": vente["code_suivi"], "numero": vente["numero"], "mode": mode,
+            "total_cents": vente["total_cents"], "frais_cents": vente["frais_cents"],
+            "pret_pour": pret_pour, "demo": moyen == "mock"}
+
+
+@app.get("/r/{restaurant_id}/vente/suivi/{code}")
+def vente_suivi(restaurant_id: str, code: str):
+    """Suivi d'UNE commande, par son code secret. Aucune autre vente n'est accessible."""
+    v = stockage.vente_suivi(restaurant_id, code)
+    if not v:
+        raise HTTPException(404, "Commande introuvable.")
+    return v
+
+
+@app.get("/restaurants/{restaurant_id}/vente/config")
+def lire_vente_cfg(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.config_vente(compte_id, restaurant_id),
+            "paiement": _paiement_en_ligne(restaurant_id)}
+
+
+@app.patch("/restaurants/{restaurant_id}/vente/config")
+async def maj_vente_cfg(restaurant_id: str, corps: MajVenteCfg,
+                        compte_id: str = Depends(compte_actuel)):
+    """Réglages emporter/livraison (PATRON). L'adresse du restaurant est géocodée à
+    l'enregistrement : si elle est introuvable on refuse (sans position, pas de zone)."""
+    _exige_resto(compte_id, restaurant_id)
+    courant = stockage.config_vente(compte_id, restaurant_id)
+    champs = corps.model_dump(exclude_unset=True)
+    cfg = vd.normaliser_config(champs, courant)
+    if "adresse" in champs and cfg["adresse"] != courant["adresse"]:
+        cfg["lat"] = cfg["lon"] = None
+        if cfg["adresse"]:
+            try:
+                pos = await asyncio.to_thread(geocodage.geocoder, cfg["adresse"])
+            except geocodage.GeocodageIndisponible:
+                raise HTTPException(503, "Service d'adresses injoignable : réessayez dans un instant.")
+            if not pos:
+                raise HTTPException(422, "Adresse du restaurant introuvable : précisez numéro, rue, "
+                                         "code postal et ville.")
+            cfg.update(adresse=pos["label"], lat=pos["lat"], lon=pos["lon"])
+    if cfg["livraison_actif"] and (cfg["lat"] is None or cfg["rayon_km"] <= 0):
+        raise HTTPException(422, "Pour livrer, renseignez l'adresse du restaurant et un rayon > 0.")
+    return {"config": stockage.enregistrer_config_vente(compte_id, restaurant_id, cfg),
+            "paiement": _paiement_en_ligne(restaurant_id)}
+
+
+@app.get("/restaurants/{restaurant_id}/ventes")
+def lister_ventes(restaurant_id: str, toutes: bool = False, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"ventes": stockage.lister_ventes(compte_id, restaurant_id, not toutes) or []}
+
+
+@app.post("/restaurants/{restaurant_id}/ventes/{vente_id}/statut")
+async def statut_vente(request: Request, restaurant_id: str, vente_id: str, corps: StatutVente,
+                       compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if corps.statut == "annulee" and _role_equipe(request):
+        raise HTTPException(403, "Seul le patron peut annuler une commande payée.")
+    try:
+        v = stockage.maj_statut_vente(compte_id, restaurant_id, vente_id, corps.statut)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if not v:
+        raise HTTPException(404, "Commande introuvable.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "vente_statut"})
+    return v
+
+
+@app.get("/commander/{restaurant_id}", response_class=HTMLResponse)
+def front_commander(restaurant_id: str):
+    """Page publique de commande à emporter / livraison (id lu côté JS depuis l'URL)."""
+    return _page("commander.html")
 
 
 @app.get("/cuisine", response_class=HTMLResponse)

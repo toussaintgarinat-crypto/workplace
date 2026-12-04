@@ -248,7 +248,8 @@ _PERMISSIONS: dict[str, list[tuple[str, str]]] = {
     "serveur": _LECTURE_BASE + _STATUT + [
         ("GET", r"/cuisine"), ("GET", r"/salle"), ("POST", r"/tables/[^/]+/appel/acquitter"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
         ("POST", r"/tables/[^/]+/paiement-especes"), ("POST", r"/tables/[^/]+/cloturer"),
-        ("DELETE", r"/commandes/[^/]+")],
+        ("DELETE", r"/commandes/[^/]+"),
+        ("GET", r"/ventes"), ("POST", r"/ventes/[^/]+/statut")],
 }
 # Champs de plat qu'un membre d'équipe peut changer (portions du jour, rupture) — jamais prix/carte.
 CHAMPS_PLAT_EQUIPE = ("stock", "disponible")

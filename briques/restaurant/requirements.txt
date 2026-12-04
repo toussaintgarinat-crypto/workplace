@@ -7,3 +7,5 @@ httpx==0.28.1
 # QR codes des tables, générés LOCALEMENT (souverain, aucun service tiers). Pur-Python,
 # sans Pillow ni dépendance native.
 segno==1.6.1
+# Fuseau horaire du restaurant (horaires d'ouverture emporter/livraison, S270).
+tzdata==2024.2
