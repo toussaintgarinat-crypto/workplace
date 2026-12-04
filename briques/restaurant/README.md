@@ -104,6 +104,25 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
 - **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
   (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
 
+## Stock de produits, recettes & fournisseurs (v0.19.0, S271)
+
+- Onglet **Stock** (patron seul) : **produits** avec unité (kg, L, caisse…), stock, **seuil d'alerte**,
+  lot de commande et fournisseur ; **fournisseurs** (contact, e-mail, téléphone, délai de livraison,
+  jours de couverture) ; **recettes** (quantité de chaque produit pour une portion d'un plat).
+- **Consommation calculée depuis les commandes** (à table, à emporter, livraison) : recette × quantité,
+  tracée en mouvements. Une réservation d'emporter jamais payée **restitue** les produits.
+  Le stock produit **ne décide jamais** de la disponibilité d'un plat (la cuisine garde ses portions
+  du jour) ; il peut descendre sous 0, ce qui signale un écart d'inventaire. Les annulations de
+  commandes à table ne recréditent pas (comme les portions). Les formats d'un plat (25 cl/50 cl)
+  partagent la même recette.
+- Le stock d'un produit ne se modifie que par **mouvement tracé** : réception, perte, inventaire.
+- **Suggestions de commande par fournisseur** (`GET /appro/suggestions`) : déclenchées si stock ≤ seuil
+  ou si le stock ne tient pas jusqu'à la livraison ; cible = seuil + consommation/jour (7 derniers
+  jours) × jours de couverture, arrondie au lot supérieur. Les produits sans fournisseur sont listés à part.
+- Le restaurateur **ajuste puis valide** → **bon de commande** exportable en texte (mail/SMS) ou CSV ;
+  « reçue » incrémente les stocks (une seule fois), « annulée » ne touche à rien.
+- Pas d'envoi automatique au fournisseur : le bon est copié/téléchargé par le restaurateur.
+
 ## Emporter & livraison (v0.18.0, S270)
 
 - **Page publique `/commander/{id}`** (lien à partager / à mettre en QR) : le client choisit

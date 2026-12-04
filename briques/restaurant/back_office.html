@@ -124,6 +124,7 @@
     <button data-o="cuisine"></button>
     <button data-o="bar"></button>
     <button data-o="salle"></button>
+    <button data-o="stock"></button>
     <button data-o="livraison"></button>
     <button data-o="equipe"></button>
     <button data-o="reglages"></button>
@@ -223,6 +224,27 @@ const T = {
  }
 };
 
+Object.assign(T.fr, {o_stock:"Stock", st_produits:"Produits", st_four:"Fournisseurs", st_recettes:"Recettes", st_cmd:"Commandes fournisseurs",
+  st_aide:"Les produits (kg, L, caisses…) se décomptent tout seuls selon les recettes des plats commandés. Cela sert à préparer vos commandes fournisseurs ; la disponibilité d'un plat reste réglée par les portions du jour de la cuisine.",
+  st_nom:"Nom", st_unite:"Unité", st_stock:"Stock", st_seuil:"Seuil d'alerte", st_lot:"Lot de commande (ex. caisse de 12)", st_four1:"Fournisseur", st_aucun:"— aucun —",
+  st_ajouter:"Ajouter", st_conso:"conso/jour", st_recu:"Réception", st_perte:"Perte", st_inv:"Inventaire", st_qte:"Quantité ?", st_suppr:"Supprimer",
+  st_contact:"Contact", st_email:"E-mail", st_tel:"Téléphone", st_delai:"Délai de livraison (jours)", st_couv:"Jours de couverture",
+  st_sugg:"Suggestions de commande", st_sugg_aide:"Calculées sur le stock, le seuil et la consommation des 7 derniers jours. Ajustez les quantités puis validez.",
+  st_rien:"Rien à commander pour le moment.", st_sans:"Produits à réapprovisionner SANS fournisseur", st_valider:"Valider la commande", st_note:"Note pour le fournisseur",
+  st_bons:"Commandes passées", st_texte:"Texte à envoyer", st_csv:"CSV", st_recue:"Marquer reçue (stock +)", st_annuler:"Annuler", st_copier:"Copier",
+  st_recette_aide:"Quantité de chaque produit pour UNE portion du plat.", st_enreg:"Enregistrer", st_ajout_ligne:"+ ingrédient", st_ok:"Enregistré.",
+  st_s:{validee:"En attente de livraison", recue:"Reçue", annulee:"Annulée"}, st_vide:"Aucun élément." });
+Object.assign(T.en, {o_stock:"Stock", st_produits:"Products", st_four:"Suppliers", st_recettes:"Recipes", st_cmd:"Supplier orders",
+  st_aide:"Products (kg, L, cases…) are deducted automatically from the recipes of ordered dishes. This prepares supplier orders; a dish's availability is still set by the kitchen's daily portions.",
+  st_nom:"Name", st_unite:"Unit", st_stock:"Stock", st_seuil:"Alert threshold", st_lot:"Order lot (e.g. case of 12)", st_four1:"Supplier", st_aucun:"— none —",
+  st_ajouter:"Add", st_conso:"use/day", st_recu:"Receipt", st_perte:"Loss", st_inv:"Stocktake", st_qte:"Quantity?", st_suppr:"Delete",
+  st_contact:"Contact", st_email:"E-mail", st_tel:"Phone", st_delai:"Lead time (days)", st_couv:"Cover (days)",
+  st_sugg:"Order suggestions", st_sugg_aide:"Based on stock, threshold and the last 7 days of consumption. Adjust quantities then confirm.",
+  st_rien:"Nothing to order right now.", st_sans:"Products to restock with NO supplier", st_valider:"Confirm order", st_note:"Note for the supplier",
+  st_bons:"Placed orders", st_texte:"Text to send", st_csv:"CSV", st_recue:"Mark received (stock +)", st_annuler:"Cancel", st_copier:"Copy",
+  st_recette_aide:"Quantity of each product for ONE serving.", st_enreg:"Save", st_ajout_ligne:"+ ingredient", st_ok:"Saved.",
+  st_s:{validee:"Awaiting delivery", recue:"Received", annulee:"Cancelled"}, st_vide:"Nothing yet." });
+
 Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", lv_aide:"Vos clients commandent depuis ce lien, paient en ligne, et la commande arrive en cuisine/bar en respectant vos portions du jour. La livraison est limitée à un rayon autour de votre adresse (distance à vol d'oiseau).",
   lv_lien:"Lien à partager / mettre en QR", lv_copier:"Copier", lv_emporter:"Proposer « à emporter »", lv_livraison:"Proposer la livraison", lv_pause:"Mettre en pause (plus de commandes)",
   lv_adresse:"Adresse du restaurant", lv_rayon:"Rayon de livraison (km)", lv_frais:"Frais de livraison (€)", lv_franco:"Livraison offerte dès (€, 0 = jamais)", lv_min:"Minimum de commande livraison (€)",
@@ -268,7 +290,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', livraison:'o_livraison', equipe:'o_equipe', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', livraison:'o_livraison', equipe:'o_equipe', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -337,7 +359,8 @@ function rendre(){
   else if(onglet==='tables') vueTables();
   else if(onglet==='additions') vueAdditions();
   else if(onglet==='avis') vueAvis();
-  else if(onglet==='livraison') vueLivraison();
+  else if(onglet==='stock') vueStock();
+else if(onglet==='livraison') vueLivraison();
 else if(onglet==='equipe') vueEquipe();
   else if(onglet==='reglages') vueReglages();
 }
@@ -699,6 +722,152 @@ window.imprimerTicket = ()=>{
   w.document.close();
 };
 
+
+
+// ── Stock, recettes, fournisseurs, commandes fournisseurs (S271) ──
+let stockSous = 'cmd', recetteOuverte = '';
+const _n = v => (Math.round(v*1000)/1000).toString();
+const _api = async (url, methode='GET', corps)=>{
+  const r = await fetch(`/restaurants/${restoActif}${url}`, {method:methode, headers:H(), body:corps?JSON.stringify(corps):undefined});
+  if(!r.ok){ alert((await r.json().catch(()=>({}))).detail || 'Erreur'); return null; }
+  return r;
+};
+async function vueStock(){
+  const sous = {cmd:'st_cmd', produits:'st_produits', four:'st_four', recettes:'st_recettes'};
+  const nav = Object.entries(sous).map(([k,l])=>`<button class="bascule-pet ${stockSous===k?'on':''}" onclick="stockSous='${k}';vueStock()">${t(l)}</button>`).join(' ');
+  $('#vue').innerHTML = `<h2>${t('o_stock')}</h2><p class="liv-sub" style="color:#94a3b8;max-width:700px">${t('st_aide')}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">${nav}</div><div id="st-corps"></div>`;
+  await ({cmd:stCmd, produits:stProduits, four:stFour, recettes:stRecettes}[stockSous])();
+}
+async function stProduits(){
+  const [pr, fo] = await Promise.all([_api('/produits').then(r=>r.json()), _api('/fournisseurs').then(r=>r.json())]);
+  const optF = sel => `<option value="">${t('st_aucun')}</option>`+fo.fournisseurs.map(f=>`<option value="${f.id}" ${sel===f.id?'selected':''}>${esc(f.nom)}</option>`).join('');
+  const optU = sel => pr.unites.map(u=>`<option ${sel===u?'selected':''}>${u}</option>`).join('');
+  $('#st-corps').innerHTML = `<div class="ligne-form">
+      <div><label>${t('st_nom')}</label><input class="champ" id="p-nom"></div>
+      <div><label>${t('st_unite')}</label><select class="champ" id="p-un">${optU('kg')}</select></div>
+      <div><label>${t('st_stock')}</label><input class="champ" id="p-st" type="number" step="0.01" value="0"></div>
+      <div><label>${t('st_seuil')}</label><input class="champ" id="p-se" type="number" step="0.01" value="0"></div>
+      <div><label>${t('st_lot')}</label><input class="champ" id="p-lo" type="number" step="0.01" value="0"></div>
+      <div><label>${t('st_four1')}</label><select class="champ" id="p-fo">${optF('')}</select></div>
+      <button class="btn or" onclick="ajouterProduit()">${t('st_ajouter')}</button></div>
+    <div style="display:grid;gap:8px;margin-top:14px;max-width:980px">${pr.produits.length?pr.produits.map(p=>`
+      <div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;${p.alerte?'border-color:#f87171':''}">
+        <b style="flex:1;min-width:140px">${esc(p.nom)}</b>
+        <span style="${p.alerte?'color:#f87171;font-weight:700':''}">${_n(p.stock)} ${esc(p.unite)}</span>
+        <span style="color:#94a3b8;font-size:.82rem">${t('st_seuil')} <input class="champ" style="width:70px;display:inline" type="number" step="0.01" value="${p.seuil}" onchange="majProduit('${p.id}',{seuil:this.value})"> · ${_n(p.conso_jour)} ${esc(p.unite)}/${t('st_conso').split('/')[1]||'j'}</span>
+        <select class="champ" style="width:auto" onchange="majProduit('${p.id}',{fournisseur_id:this.value||null})">${optF(p.fournisseur_id)}</select>
+        <button class="bascule-pet" onclick="mvtProduit('${p.id}','reception')">${t('st_recu')}</button>
+        <button class="bascule-pet" onclick="mvtProduit('${p.id}','perte')">${t('st_perte')}</button>
+        <button class="bascule-pet" onclick="mvtProduit('${p.id}','inventaire')">${t('st_inv')}</button>
+        <button class="btn danger" onclick="supprProduit('${p.id}')">${t('st_suppr')}</button></div>`).join(''):`<div class="vide">${t('st_vide')}</div>`}</div>`;
+}
+window.ajouterProduit = async ()=>{
+  const r = await _api('/produits','POST',{nom:$('#p-nom').value, unite:$('#p-un').value, stock:parseFloat($('#p-st').value)||0,
+    seuil:parseFloat($('#p-se').value)||0, lot:parseFloat($('#p-lo').value)||0, fournisseur_id:$('#p-fo').value||null});
+  if(r) vueStock();
+};
+window.majProduit = async (id, ch)=>{ if(ch.seuil!==undefined) ch.seuil=parseFloat(ch.seuil)||0; await _api('/produits/'+id,'PATCH',ch); vueStock(); };
+window.mvtProduit = async (id, motif)=>{
+  const v = await _demande(t('st_'+({reception:'recu',perte:'perte',inventaire:'inv'}[motif])), t('st_qte'), '');
+  if(v===null||v==='') return;
+  if(await _api(`/produits/${id}/mouvement`,'POST',{motif, quantite:parseFloat(String(v).replace(',','.'))||0})) vueStock();
+};
+window.supprProduit = async id=>{ if(!confirm(t('st_suppr')+' ?')) return; await _api('/produits/'+id,'DELETE'); vueStock(); };
+
+async function stFour(){
+  const fo = (await _api('/fournisseurs').then(r=>r.json())).fournisseurs;
+  const champ = (f,k,type='text')=>`<input class="champ" style="width:100%" type="${type}" value="${esc(String(f[k]??''))}" onchange="majFour('${f.id}',{${k}:${type==='number'?'parseInt(this.value)||0':'this.value'}})">`;
+  $('#st-corps').innerHTML = `<div class="ligne-form">
+      <div><label>${t('st_nom')}</label><input class="champ" id="f-nom"></div>
+      <div><label>${t('st_contact')}</label><input class="champ" id="f-co"></div>
+      <div><label>${t('st_email')}</label><input class="champ" id="f-em"></div>
+      <div><label>${t('st_tel')}</label><input class="champ" id="f-te"></div>
+      <div><label>${t('st_delai')}</label><input class="champ" id="f-de" type="number" value="2"></div>
+      <div><label>${t('st_couv')}</label><input class="champ" id="f-cv" type="number" value="7"></div>
+      <button class="btn or" onclick="ajouterFour()">${t('st_ajouter')}</button></div>
+    <div style="display:grid;gap:10px;margin-top:14px;max-width:980px">${fo.length?fo.map(f=>`<div class="plat" style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));align-items:end">
+      <div><label>${t('st_nom')}</label>${champ(f,'nom')}</div><div><label>${t('st_contact')}</label>${champ(f,'contact')}</div>
+      <div><label>${t('st_email')}</label>${champ(f,'email')}</div><div><label>${t('st_tel')}</label>${champ(f,'telephone')}</div>
+      <div><label>${t('st_delai')}</label>${champ(f,'delai_jours','number')}</div><div><label>${t('st_couv')}</label>${champ(f,'jours_couverture','number')}</div>
+      <button class="btn danger" onclick="supprFour('${f.id}')">${t('st_suppr')}</button></div>`).join(''):`<div class="vide">${t('st_vide')}</div>`}</div>`;
+}
+window.ajouterFour = async ()=>{
+  if(await _api('/fournisseurs','POST',{nom:$('#f-nom').value, contact:$('#f-co').value, email:$('#f-em').value, telephone:$('#f-te').value,
+    delai_jours:parseInt($('#f-de').value)||0, jours_couverture:parseInt($('#f-cv').value)||7})) vueStock();
+};
+window.majFour = async (id, ch)=>{ await _api('/fournisseurs/'+id,'PATCH',ch); };
+window.supprFour = async id=>{ if(!confirm(t('st_suppr')+' ?')) return; await _api('/fournisseurs/'+id,'DELETE'); vueStock(); };
+
+async function stRecettes(){
+  const [plats, pr] = await Promise.all([_api('/plats').then(r=>r.json()), _api('/produits').then(r=>r.json())]);
+  let corps = `<p class="liv-sub" style="color:#94a3b8">${t('st_recette_aide')}</p><div style="display:grid;gap:8px;max-width:760px">`;
+  for(const pl of plats.plats){
+    const ouv = recetteOuverte===pl.id;
+    corps += `<div class="plat"><div style="display:flex;gap:10px;align-items:center"><b style="flex:1">${esc(pl.nom)}</b>
+      <button class="bascule-pet ${ouv?'on':''}" onclick="recetteOuverte='${ouv?'':pl.id}';vueStock()">${t('st_recettes')}</button></div>
+      ${ouv?'<div id="rec-edit" style="margin-top:10px"></div>':''}</div>`;
+  }
+  $('#st-corps').innerHTML = corps+'</div>';
+  if(recetteOuverte){
+    const lignes = (await _api(`/plats/${recetteOuverte}/recette`).then(r=>r.json())).lignes;
+    window._recLignes = lignes.map(l=>({produit_id:l.produit_id, quantite:l.quantite}));
+    window._recProduits = pr.produits;
+    rendreRecette();
+  }
+}
+function rendreRecette(){
+  const e = $('#rec-edit'); if(!e) return;
+  e.innerHTML = _recLignes.map((l,i)=>`<div style="display:flex;gap:8px;margin:5px 0;align-items:center">
+    <select class="champ" style="flex:1" onchange="_recLignes[${i}].produit_id=this.value">${_recProduits.map(p=>`<option value="${p.id}" ${p.id===l.produit_id?'selected':''}>${esc(p.nom)} (${esc(p.unite)})</option>`).join('')}</select>
+    <input class="champ" style="width:100px" type="number" step="0.001" value="${l.quantite}" onchange="_recLignes[${i}].quantite=parseFloat(this.value)||0">
+    <button class="btn danger" onclick="_recLignes.splice(${i},1);rendreRecette()">×</button></div>`).join('')
+    + `<button class="bascule-pet" onclick="if(_recProduits.length){_recLignes.push({produit_id:_recProduits[0].id,quantite:0});rendreRecette()}">${t('st_ajout_ligne')}</button>
+       <button class="btn or" onclick="enregRecette()">${t('st_enreg')}</button> <span id="rec-msg" style="color:#34d399"></span>`;
+}
+window.enregRecette = async ()=>{
+  const r = await _api(`/plats/${recetteOuverte}/recette`,'PUT',{lignes:_recLignes});
+  if(r){ $('#rec-msg').textContent = t('st_ok'); }
+};
+
+async function stCmd(){
+  const [sg, bn] = await Promise.all([_api('/appro/suggestions').then(r=>r.json()), _api('/appro/bons').then(r=>r.json())]);
+  window._sg = sg;
+  const ligne = (l,gi,li)=>`<tr><td>${esc(l.nom)}</td><td style="color:#94a3b8">${_n(l.stock)} / ${_n(l.seuil)} ${esc(l.unite)}</td>
+    <td style="color:#94a3b8">${_n(l.conso_jour)}/j</td><td style="color:#fbbf24;font-size:.8rem">${esc(l.raison)}</td>
+    <td><input class="champ" style="width:90px" type="number" step="0.01" value="${l.quantite}" onchange="_sg.fournisseurs[${gi}].lignes[${li}].quantite=parseFloat(this.value)||0"> ${esc(l.unite)}</td></tr>`;
+  const cartes = sg.fournisseurs.map((g,gi)=>`<div class="plat"><div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>${esc(g.fournisseur.nom)}</b>
+      <span style="color:#94a3b8;font-size:.85rem">${esc(g.fournisseur.telephone)} ${esc(g.fournisseur.email)} · ${t('st_delai')} ${g.fournisseur.delai_jours}</span></div>
+      <table style="width:100%;margin:8px 0">${g.lignes.map((l,li)=>ligne(l,gi,li)).join('')}</table>
+      <input class="champ" id="note-${gi}" placeholder="${t('st_note')}" style="margin-bottom:8px">
+      <button class="btn or" onclick="validerBon(${gi})">${t('st_valider')}</button></div>`).join('');
+  const sans = sg.sans_fournisseur.length?`<div class="plat" style="border-color:#fbbf24"><b>${t('st_sans')}</b><div style="color:#94a3b8;margin-top:6px">${sg.sans_fournisseur.map(l=>`${esc(l.nom)} (${_n(l.stock)}/${_n(l.seuil)} ${esc(l.unite)})`).join(' · ')}</div></div>`:'';
+  const bons = bn.bons.map(b=>`<div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b>#${b.numero} · ${esc(b.fournisseur)}</b><span class="bascule-pet on">${t('st_s')[b.statut]||b.statut}</span>
+      <span style="color:#94a3b8;flex:1">${b.lignes.map(l=>`${esc(l.nom)} ${_n(l.quantite)} ${esc(l.unite)}`).join(' · ')}</span>
+      <button class="bascule-pet" onclick="exportBon('${b.id}','txt')">${t('st_texte')}</button>
+      <button class="bascule-pet" onclick="exportBon('${b.id}','csv')">${t('st_csv')}</button>
+      ${b.statut==='validee'?`<button class="btn or" onclick="statutBon('${b.id}','recue')">${t('st_recue')}</button><button class="btn danger" onclick="statutBon('${b.id}','annulee')">${t('st_annuler')}</button>`:''}</div>`).join('');
+  $('#st-corps').innerHTML = `<h3>${t('st_sugg')}</h3><p class="liv-sub" style="color:#94a3b8">${t('st_sugg_aide')}</p>
+    <div style="display:grid;gap:10px;max-width:900px">${cartes||`<div class="vide">${t('st_rien')}</div>`}${sans}</div>
+    <h3 style="margin-top:22px">${t('st_bons')}</h3><div style="display:grid;gap:10px;max-width:980px">${bons||`<div class="vide">${t('st_vide')}</div>`}</div>
+    <div id="bon-texte" style="margin-top:14px"></div>`;
+}
+window.validerBon = async gi=>{
+  const g = _sg.fournisseurs[gi];
+  const r = await _api('/appro/bons','POST',{fournisseur_id:g.fournisseur.id, note:$('#note-'+gi).value,
+    lignes:g.lignes.map(l=>({produit_id:l.produit_id, quantite:l.quantite}))});
+  if(r){ const b = await r.json(); await stCmd(); exportBon(b.id,'txt'); }
+};
+window.exportBon = async (id, fmt)=>{
+  const r = await _api(`/appro/bons/${id}/export?format=${fmt}`); if(!r) return;
+  const txt = await r.text();
+  if(fmt==='csv'){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'})); a.download=`bon-${id.slice(0,6)}.csv`; a.click(); return; }
+  $('#bon-texte').innerHTML = `<textarea class="champ" id="bon-ta" rows="10" style="width:100%;max-width:700px"></textarea>
+    <div><button class="bascule-pet" onclick="navigator.clipboard&&navigator.clipboard.writeText($('#bon-ta').value)">${t('st_copier')}</button></div>`;
+  $('#bon-ta').value = txt; $('#bon-ta').scrollIntoView({behavior:'smooth'});
+};
+window.statutBon = async (id, statut)=>{ if(await _api(`/appro/bons/${id}/statut`,'POST',{statut})) vueStock(); };
 
 // ── Emporter & livraison (S270) ──────────────────────────────
 let lvTimer = null;

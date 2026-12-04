@@ -133,6 +133,38 @@ def _conn() -> sqlite3.Connection:
             total_cents INTEGER NOT NULL, moyen TEXT, paye_le TEXT, cree_le TEXT, maj_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_vente_resto ON ventes(restaurant_id, cree_le);
 
+        -- Approvisionnement (S271) : fournisseurs, produits en stock, recettes, mouvements, bons.
+        CREATE TABLE IF NOT EXISTS fournisseurs (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL,
+            contact TEXT DEFAULT '', email TEXT DEFAULT '', telephone TEXT DEFAULT '',
+            delai_jours INTEGER NOT NULL DEFAULT 2, jours_couverture INTEGER NOT NULL DEFAULT 7,
+            note TEXT DEFAULT '', cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_four_resto ON fournisseurs(restaurant_id);
+
+        CREATE TABLE IF NOT EXISTS produits (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL,
+            unite TEXT NOT NULL DEFAULT 'kg', stock REAL NOT NULL DEFAULT 0,
+            seuil REAL NOT NULL DEFAULT 0, lot REAL NOT NULL DEFAULT 0,
+            fournisseur_id TEXT, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_prod_resto ON produits(restaurant_id);
+
+        CREATE TABLE IF NOT EXISTS recettes (
+            plat_id TEXT NOT NULL, produit_id TEXT NOT NULL, quantite REAL NOT NULL,
+            PRIMARY KEY (plat_id, produit_id));
+
+        -- ref = id de la ligne de commande qui a consommé (permet de restituer précisément).
+        CREATE TABLE IF NOT EXISTS mouvements (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, produit_id TEXT NOT NULL,
+            delta REAL NOT NULL, motif TEXT NOT NULL, ref TEXT, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_mvt_prod ON mouvements(produit_id, cree_le);
+        CREATE INDEX IF NOT EXISTS idx_mvt_ref ON mouvements(ref);
+
+        CREATE TABLE IF NOT EXISTS bons (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, fournisseur_id TEXT NOT NULL,
+            numero INTEGER NOT NULL, statut TEXT NOT NULL DEFAULT 'validee',
+            lignes TEXT NOT NULL, note TEXT DEFAULT '', cree_le TEXT, maj_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_bon_resto ON bons(restaurant_id);
+
         CREATE TABLE IF NOT EXISTS avis (
             id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, table_id TEXT NOT NULL,
             session_id INTEGER NOT NULL, convive TEXT, note INTEGER NOT NULL,
@@ -682,6 +714,7 @@ def supprimer_plat(compte_id: str, restaurant_id: str, plat_id: str) -> bool:
         if not _possede(c, compte_id, restaurant_id):
             return False
         cur = c.execute("DELETE FROM plats WHERE id=? AND restaurant_id=?", (plat_id, restaurant_id))
+        c.execute("DELETE FROM recettes WHERE plat_id=?", (plat_id,))
     return cur.rowcount > 0
 
 
@@ -702,6 +735,20 @@ def reordonner_plats(compte_id: str, restaurant_id: str, ids: list[str]) -> list
 
 
 # ── Commandes (côté client : créées via le code de table) ────────
+def _consommer_recette(c: sqlite3.Connection, restaurant_id: str, plat_id: str, q: int,
+                       ref: str) -> None:
+    """Décompte les PRODUITS de la recette du plat (quantité × portions) et trace chaque
+    mouvement. Sert l'approvisionnement uniquement : n'influence jamais la disponibilité d'un plat."""
+    for rc in c.execute("SELECT produit_id, quantite FROM recettes WHERE plat_id=?",
+                        (plat_id,)).fetchall():
+        d = round(rc["quantite"] * q, 4)
+        c.execute("UPDATE produits SET stock = ROUND(stock - ?, 4) WHERE id=? AND restaurant_id=?",
+                  (d, rc["produit_id"], restaurant_id))
+        c.execute("INSERT INTO mouvements (id, restaurant_id, produit_id, delta, motif, ref, cree_le) "
+                  "VALUES (?,?,?,?,?,?,?)", (_id(), restaurant_id, rc["produit_id"], -d, "vente",
+                                            ref, _maintenant()))
+
+
 def _ligne_depuis_item(c: sqlite3.Connection, restaurant_id: str, item: dict,
                        ruptures: list[str]) -> dict | None:
     """Transforme un item de panier en LIGNE (snapshot prix+nom), en décomptant le stock
@@ -724,6 +771,8 @@ def _ligne_depuis_item(c: sqlite3.Connection, restaurant_id: str, item: dict,
     reste = c.execute("SELECT stock FROM plats WHERE id=?", (r["id"],)).fetchone()["stock"]
     if reste is not None and reste <= 0 and r["id"] not in ruptures:
         ruptures.append(r["id"])
+    ligne_id = _id()
+    _consommer_recette(c, restaurant_id, r["id"], q, ligne_id)
     nom_plat, prix = r["nom"], r["prix_cents"]
     formats = _formats_de(r)
     if formats:                                # plat à formats → résoudre la taille choisie
@@ -731,7 +780,7 @@ def _ligne_depuis_item(c: sqlite3.Connection, restaurant_id: str, item: dict,
         choisi = next((f for f in formats if f["taille"].lower() == voulu), formats[0])
         nom_plat = f'{r["nom"]} ({choisi["taille"]})'
         prix = choisi["prix_cents"]
-    return {"id": _id(), "plat_id": r["id"], "nom_plat": nom_plat, "prix_cents": prix,
+    return {"id": ligne_id, "plat_id": r["id"], "nom_plat": nom_plat, "prix_cents": prix,
             "quantite": q, "notes": (item.get("notes") or "").strip(),
             "station": (r["station"] or "cuisine"), "service": (r["service"] or "plat")}
 
@@ -1284,6 +1333,11 @@ def _restituer_stock(c: sqlite3.Connection, vente_id: str) -> None:
             if l["plat_id"]:
                 c.execute("UPDATE plats SET stock = stock + ? WHERE id=? AND stock IS NOT NULL",
                           (l["quantite"], l["plat_id"]))
+        for l in c.execute("SELECT id FROM lignes WHERE commande_id=?", (cmd["id"],)).fetchall():
+            for m in c.execute("SELECT id, produit_id, delta FROM mouvements WHERE ref=?",
+                               (l["id"],)).fetchall():
+                c.execute("UPDATE produits SET stock = ROUND(stock - ?, 4) WHERE id=?", (m["delta"], m["produit_id"]))
+                c.execute("DELETE FROM mouvements WHERE id=?", (m["id"],))
         c.execute("DELETE FROM lignes WHERE commande_id=?", (cmd["id"],))
     c.execute("DELETE FROM commandes WHERE vente_id=?", (vente_id,))
 

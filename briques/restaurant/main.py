@@ -32,6 +32,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
+import appro
+import appro_domaine
 import auth
 import domaine
 import carte_ia
@@ -1372,6 +1374,167 @@ def front_socle_manipulation():
 def front_back_office():
     """Back-office restaurateur (connexion + carte + tables/QR + cuisine + additions)."""
     return _page("back_office.html")
+
+
+# ── Stock de produits, recettes, fournisseurs, commandes fournisseur (S271) ──
+# PATRON uniquement : aucune de ces routes n'est dans la liste blanche des rôles d'équipe.
+class FournisseurEntree(BaseModel):
+    nom: Optional[str] = Field(None, max_length=200)
+    contact: Optional[str] = Field(None, max_length=200)
+    email: Optional[str] = Field(None, max_length=200)
+    telephone: Optional[str] = Field(None, max_length=60)
+    note: Optional[str] = Field(None, max_length=200)
+    delai_jours: Optional[int] = None
+    jours_couverture: Optional[int] = None
+
+
+class ProduitEntree(BaseModel):
+    nom: Optional[str] = Field(None, max_length=120)
+    unite: Optional[str] = Field(None, max_length=20)
+    stock: Optional[float] = None
+    seuil: Optional[float] = None
+    lot: Optional[float] = None
+    fournisseur_id: Optional[str] = None
+
+
+class MouvementProduit(BaseModel):
+    motif: str
+    quantite: float
+
+
+class LigneRecette(BaseModel):
+    produit_id: str
+    quantite: float
+
+
+class Recette(BaseModel):
+    lignes: list[LigneRecette] = Field(..., max_length=60)
+
+
+class LigneBon(BaseModel):
+    produit_id: str
+    quantite: float
+
+
+class BonEntree(BaseModel):
+    fournisseur_id: str
+    lignes: list[LigneBon] = Field(..., min_length=1, max_length=200)
+    note: str = Field("", max_length=300)
+
+
+class StatutBon(BaseModel):
+    statut: str
+
+
+def _ok_appro(res, msg="Introuvable."):
+    if res is None or res is False:
+        raise HTTPException(404, msg)
+    return res
+
+
+def _valeur(fn, *a):
+    try:
+        return fn(*a)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/restaurants/{restaurant_id}/fournisseurs")
+def lister_fournisseurs(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    return {"fournisseurs": _ok_appro(appro.lister_fournisseurs(compte_id, restaurant_id), "Restaurant introuvable.")}
+
+
+@app.post("/restaurants/{restaurant_id}/fournisseurs")
+def creer_fournisseur(restaurant_id: str, corps: FournisseurEntree, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.creer_fournisseur, compte_id, restaurant_id, corps.model_dump(exclude_unset=True)),
+                     "Restaurant introuvable.")
+
+
+@app.patch("/restaurants/{restaurant_id}/fournisseurs/{fid}")
+def maj_fournisseur(restaurant_id: str, fid: str, corps: FournisseurEntree, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.maj_fournisseur, compte_id, restaurant_id, fid, corps.model_dump(exclude_unset=True)))
+
+
+@app.delete("/restaurants/{restaurant_id}/fournisseurs/{fid}")
+def supprimer_fournisseur(restaurant_id: str, fid: str, compte_id: str = Depends(compte_actuel)):
+    _ok_appro(appro.supprimer_fournisseur(compte_id, restaurant_id, fid))
+    return {"supprime": True}
+
+
+@app.get("/restaurants/{restaurant_id}/produits")
+def lister_produits(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    return {"produits": _ok_appro(appro.lister_produits(compte_id, restaurant_id), "Restaurant introuvable."),
+            "unites": list(appro_domaine.UNITES)}
+
+
+@app.post("/restaurants/{restaurant_id}/produits")
+def creer_produit(restaurant_id: str, corps: ProduitEntree, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.creer_produit, compte_id, restaurant_id, corps.model_dump(exclude_unset=True)),
+                     "Restaurant introuvable.")
+
+
+@app.patch("/restaurants/{restaurant_id}/produits/{pid}")
+def maj_produit(restaurant_id: str, pid: str, corps: ProduitEntree, compte_id: str = Depends(compte_actuel)):
+    # Le stock ne se change QUE par mouvement tracé (réception / perte / inventaire).
+    ch = corps.model_dump(exclude_unset=True)
+    ch.pop("stock", None)
+    return _ok_appro(_valeur(appro.maj_produit, compte_id, restaurant_id, pid, ch))
+
+
+@app.delete("/restaurants/{restaurant_id}/produits/{pid}")
+def supprimer_produit(restaurant_id: str, pid: str, compte_id: str = Depends(compte_actuel)):
+    _ok_appro(appro.supprimer_produit(compte_id, restaurant_id, pid))
+    return {"supprime": True}
+
+
+@app.post("/restaurants/{restaurant_id}/produits/{pid}/mouvement")
+def mouvement_produit(restaurant_id: str, pid: str, corps: MouvementProduit, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.mouvement, compte_id, restaurant_id, pid, corps.motif, corps.quantite))
+
+
+@app.get("/restaurants/{restaurant_id}/plats/{plat_id}/recette")
+def lire_recette(restaurant_id: str, plat_id: str, compte_id: str = Depends(compte_actuel)):
+    return {"lignes": _ok_appro(appro.lire_recette(compte_id, restaurant_id, plat_id))}
+
+
+@app.put("/restaurants/{restaurant_id}/plats/{plat_id}/recette")
+def definir_recette(restaurant_id: str, plat_id: str, corps: Recette, compte_id: str = Depends(compte_actuel)):
+    return {"lignes": _ok_appro(_valeur(appro.definir_recette, compte_id, restaurant_id, plat_id,
+                                        [l.model_dump() for l in corps.lignes]))}
+
+
+@app.get("/restaurants/{restaurant_id}/appro/suggestions")
+def suggestions_appro(restaurant_id: str, jours: int = 7, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(appro.suggestions(compte_id, restaurant_id, jours), "Restaurant introuvable.")
+
+
+@app.post("/restaurants/{restaurant_id}/appro/bons")
+def creer_bon(restaurant_id: str, corps: BonEntree, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.creer_bon, compte_id, restaurant_id, corps.fournisseur_id,
+                             [l.model_dump() for l in corps.lignes], corps.note), "Restaurant introuvable.")
+
+
+@app.get("/restaurants/{restaurant_id}/appro/bons")
+def lister_bons(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    return {"bons": _ok_appro(appro.lister_bons(compte_id, restaurant_id), "Restaurant introuvable.")}
+
+
+@app.post("/restaurants/{restaurant_id}/appro/bons/{bid}/statut")
+def statut_bon(restaurant_id: str, bid: str, corps: StatutBon, compte_id: str = Depends(compte_actuel)):
+    return _ok_appro(_valeur(appro.changer_statut_bon, compte_id, restaurant_id, bid, corps.statut))
+
+
+@app.get("/restaurants/{restaurant_id}/appro/bons/{bid}/export")
+def export_bon(restaurant_id: str, bid: str, format: str = "txt", compte_id: str = Depends(compte_actuel)):
+    """Bon de commande à envoyer : texte (mail/SMS/WhatsApp) ou CSV (tableur)."""
+    b = _ok_appro(appro.lire_bon(compte_id, restaurant_id, bid))
+    resto = stockage.lire_restaurant(compte_id, restaurant_id) or {}
+    if format == "csv":
+        return Response(appro_domaine.csv_bon(b["lignes"]), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="bon-{b["numero"]}.csv"'})
+    txt = appro_domaine.texte_bon(resto.get("nom") or "Restaurant", b["fournisseur"], b["lignes"],
+                                  b["numero"], b["note"])
+    return Response(txt, media_type="text/plain; charset=utf-8")
 
 
 # ── Vente à emporter / en livraison (S270) ───────────────────────
