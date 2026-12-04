@@ -160,6 +160,12 @@ def _conn() -> sqlite3.Connection:
         # Souvenir affiché côté client ; None = table sans surnom. Effacé à la clôture comme
         # le PIN → le groupe suivant repart vierge.
         c.execute("ALTER TABLE tables ADD COLUMN nom_session TEXT")
+    tcol = _colonnes("tables")
+    if "x" not in tcol:
+        # S269 plan de salle : position (% du plan, NULL = non placée), forme, places, appel.
+        for col, typ in (("x", "REAL"), ("y", "REAL"), ("forme", "TEXT DEFAULT 'carree'"),
+                         ("places", "INTEGER DEFAULT 4"), ("appel", "TEXT"), ("appel_le", "TEXT")):
+            c.execute(f"ALTER TABLE tables ADD COLUMN {col} {typ}")
     pcol = _colonnes("plats")
     if "categorie" not in pcol:
         c.execute("ALTER TABLE plats ADD COLUMN categorie TEXT DEFAULT ''")
@@ -993,7 +999,7 @@ def cloturer_table(compte_id: str, restaurant_id: str, table_id: str, force: boo
         # « ouverte » et sans nom (les anciens jetons d'adhésion, liés à l'ancien numéro,
         # sont désormais invalides).
         c.execute("UPDATE tables SET session_courante=session_courante+1, code_pin=NULL, "
-                  "nom_session=NULL WHERE id=?", (table_id,))
+                  "nom_session=NULL, appel=NULL, appel_le=NULL WHERE id=?", (table_id,))
     return ticket
 
 
@@ -1115,3 +1121,72 @@ def membre_pour_connexion(restaurant_id: str, nom: str) -> dict | None:
         r = c.execute("SELECT * FROM membres WHERE restaurant_id=? AND nom=? COLLATE NOCASE",
                       (restaurant_id, (nom or "").strip())).fetchone()
     return dict(r) if r else None
+
+
+# ── Plan de salle (S269) ─────────────────────────────────────────
+def plan_de_salle(compte_id: str, restaurant_id: str) -> list | None:
+    """Les tables avec leur position, forme, places, STATUT calculé et appel en cours."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        tables = c.execute("SELECT * FROM tables WHERE restaurant_id=? ORDER BY cree_le",
+                           (restaurant_id,)).fetchall()
+        sortie = []
+        for t in tables:
+            cmds = c.execute("SELECT statut FROM commandes WHERE table_id=? AND session_id=?",
+                             (t["id"], t["session_courante"])).fetchall()
+            sortie.append((t, len(cmds), sum(1 for k in cmds if k["statut"] == "en_cuisine")))
+    out = []
+    for t, nb, attente in sortie:
+        etat = etat_table(restaurant_id, t["id"]) if nb else {"total_cents": 0, "reste_cents": 0}
+        out.append({"id": t["id"], "numero": t["numero"], "code": t["code"],
+                    "x": t["x"], "y": t["y"], "forme": t["forme"] or "carree",
+                    "places": t["places"] or 4, "appel": t["appel"], "appel_le": t["appel_le"],
+                    "total_cents": etat["total_cents"], "reste_cents": etat["reste_cents"],
+                    "statut": domaine.statut_table(nb, attente, etat["total_cents"],
+                                                   etat["reste_cents"], t["appel"])})
+    return out
+
+
+def maj_table_plan(compte_id: str, restaurant_id: str, table_id: str, champs: dict) -> dict | None:
+    """Positionne / configure une table (x, y en %, forme, places, numero). Patron seulement."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        t = c.execute("SELECT * FROM tables WHERE id=? AND restaurant_id=?",
+                      (table_id, restaurant_id)).fetchone()
+        if not t:
+            return None
+        x, y = t["x"], t["y"]
+        if "x" in champs or "y" in champs:
+            x, y = domaine.borner_pct(champs.get("x")), domaine.borner_pct(champs.get("y"))
+            if x is None or y is None:
+                x = y = None                     # retirer du plan
+        forme = domaine.normaliser_forme(champs["forme"]) if champs.get("forme") else (t["forme"] or "carree")
+        places = t["places"] or 4
+        if champs.get("places") is not None:
+            places = max(1, min(30, int(champs["places"])))
+        numero = (str(champs["numero"]).strip() or t["numero"]) if champs.get("numero") is not None else t["numero"]
+        c.execute("UPDATE tables SET x=?, y=?, forme=?, places=?, numero=? WHERE id=?",
+                  (x, y, forme, places, numero, table_id))
+    return {"id": table_id, "x": x, "y": y, "forme": forme, "places": places, "numero": numero}
+
+
+def poser_appel(table_id: str, motif: str) -> dict | None:
+    """Le client appelle le serveur / demande l'addition (session courante). Idempotent."""
+    if motif not in domaine.APPELS:
+        return None
+    with _conn() as c:
+        t = c.execute("SELECT id, restaurant_id, numero FROM tables WHERE id=?", (table_id,)).fetchone()
+        if not t:
+            return None
+        c.execute("UPDATE tables SET appel=?, appel_le=? WHERE id=?", (motif, _maintenant(), table_id))
+    return {"table_id": t["id"], "restaurant_id": t["restaurant_id"], "numero": t["numero"], "appel": motif}
+
+
+def acquitter_appel(compte_id: str, restaurant_id: str, table_id: str) -> bool:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return False
+        return c.execute("UPDATE tables SET appel=NULL, appel_le=NULL WHERE id=? AND restaurant_id=?",
+                         (table_id, restaurant_id)).rowcount > 0

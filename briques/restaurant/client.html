@@ -193,7 +193,8 @@ const T = {
         votre_avis:"Votre avis", avis_sous:"Comment s'est passé votre repas ?",
         commentaire_ex:"Un mot pour le chef (optionnel)…", envoyer_avis:"Envoyer mon avis",
         avis_merci:"Merci pour votre avis ! 🙏",
-        nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
+        appel_titre:"Besoin de nous ?", appel_serveur:"Appeler le serveur", appel_addition:"Demander l'addition", appel_ok:"C'est noté, quelqu'un arrive.",
+nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         nommer_tablee_sous:"Un surnom rigolo pour votre soirée (« Les Gloutons »…) — juste pour vos souvenirs.",
         nommer_placeholder:"Les Gloutons, La Joyeuse Marmite…",
         tournee:"Je paye ma tournée", tournee_msg:"Tournée offerte ! 🍻 Toute la table est réglée. Quelle générosité !",
@@ -223,7 +224,8 @@ const T = {
         votre_avis:"Your review", avis_sous:"How was your meal?",
         commentaire_ex:"A word for the chef (optional)…", envoyer_avis:"Send my review",
         avis_merci:"Thanks for your review! 🙏",
-        nommer_tablee:"Name your table", nommer_court:"Name it",
+        appel_titre:"Need us?", appel_serveur:"Call a waiter", appel_addition:"Ask for the bill", appel_ok:"Noted, someone is on the way.",
+nommer_tablee:"Name your table", nommer_court:"Name it",
         nommer_tablee_sous:"A fun nickname for your evening (« The Foodies »…) — just for your memories.",
         nommer_placeholder:"The Foodies, The Happy Bunch…",
         tournee:"My treat — I'll pay for everyone", tournee_msg:"Round's on you! 🍻 The whole table is settled. How generous!",
@@ -555,9 +557,24 @@ async function chargerAddition(){
   + (e.reste_cents > 0 ? panneauRepartition(e) : '')
   + (e.tva && e.tva.tva_cents ? `<div class="tva-ligne"><span>${t('dont_tva')} (${e.tva.tva_taux}%)</span><span>${euro(e.tva.tva_cents)}</span></div>` : '')
   + `<div class="recap"><span>${t('total_table')}</span><span>${euro(e.reste_cents)}</span></div>`
+  + carteAppel()
   + carteSouvenir()
   + carteAvis();
 }
+
+// ── Appeler le serveur / demander l'addition (S269) ─────────────────────────
+let appelFait = '';
+function carteAppel(){
+  return `<div class="conv tablee"><div class="tete"><span>${t('appel_titre')}</span></div>
+    <div class="actions" style="display:flex;gap:8px;flex-wrap:wrap;padding:6px 0">
+      <button onclick="appeler('serveur')">🔔 ${t('appel_serveur')}</button>
+      <button onclick="appeler('addition')">€ ${t('appel_addition')}</button></div>
+    ${appelFait ? `<div class="sous">✓ ${t('appel_ok')}</div>` : ''}</div>`;
+}
+window.appeler = async motif => {
+  const r = await fetch('/t/'+code+'/appeler', {method:'POST', headers:entetes(true), body:JSON.stringify({motif})});
+  if(r.ok){ appelFait = motif; chargerAddition(); }
+};
 
 // ── Tablée (surnom rigolo, S85) ──────────────────────────────────────────────
 function carteTablee(e){

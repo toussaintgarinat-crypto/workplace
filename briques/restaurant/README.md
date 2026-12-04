@@ -104,6 +104,19 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
 - **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
   (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
 
+## Plan de salle & statuts de tables (v0.17.0, S269)
+
+- **`/salle`** (onglet « Salle » du back-office) : les tables sur un plan, **déplaçables** au
+  glisser-déposer (mode « Modifier le plan », patron), avec **forme** (carrée / ronde / rectangle),
+  **places** et numéro. Position stockée en **% du plan** (indépendante de l'écran) ; une table
+  sans position attend dans le plateau « non placées ».
+- **Statut en direct**, calculé (`domaine.statut_table`) : **libre** · **commandé** (en
+  préparation) · **en repas** · **à encaisser** (addition demandée) · **à clôturer** (tout réglé).
+- **Appel serveur / demande d'addition** : deux boutons sur la page Addition du client
+  (`POST /t/{code}/appeler`) → cloche 🔔 / € sur la table du plan, en temps réel ; le serveur
+  « acquitte » l'appel. Effacé à la clôture de la table.
+- Le **serveur** voit le plan et acquitte les appels ; **seul le patron** déplace les tables.
+
 ## Équipe & rôles (v0.16.0, S268)
 
 Le **patron** (compte restaurateur) crée des membres d'équipe dans l'onglet **Équipe** :

@@ -122,7 +122,7 @@ window.connexionEquipe = async ()=>{
     body:JSON.stringify({restaurant_id:resto, nom:$('#e-nom').value, code:$('#e-code').value})});
   if(!r.ok){ $('#e-err').textContent = t('equipe_err'); return; }
   localStorage.setItem('resto_equipe', JSON.stringify(await r.json()));
-  location.href = (equipe2()==='barman' ? '/bar' : '/cuisine') + '?resto=' + encodeURIComponent(resto);
+  location.href = (equipe2()==='barman' ? '/bar' : equipe2()==='serveur' ? '/salle' : '/cuisine') + '?resto=' + encodeURIComponent(resto);
 };
 const equipe2 = ()=>{ try{ return JSON.parse(localStorage.getItem('resto_equipe')).role; }catch(e){ return ''; } };
 

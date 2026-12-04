@@ -246,7 +246,7 @@ _PERMISSIONS: dict[str, list[tuple[str, str]]] = {
     "cuisinier": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
     "barman": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
     "serveur": _LECTURE_BASE + _STATUT + [
-        ("GET", r"/cuisine"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
+        ("GET", r"/cuisine"), ("GET", r"/salle"), ("POST", r"/tables/[^/]+/appel/acquitter"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
         ("POST", r"/tables/[^/]+/paiement-especes"), ("POST", r"/tables/[^/]+/cloturer"),
         ("DELETE", r"/commandes/[^/]+")],
 }
@@ -262,3 +262,40 @@ def role_autorise(role: str, methode: str, sous_chemin: str) -> bool:
         if m == methode.upper() and _re.fullmatch(motif, sous_chemin.rstrip("/") if sous_chemin != "/" else ""):
             return True
     return False
+
+
+# ── Plan de salle : statut d'une table (S269) ─────────────────────────────────────
+FORMES_TABLE = ("carree", "ronde", "rect")
+APPELS = ("serveur", "addition")
+STATUTS_TABLE = ("libre", "commande", "en_repas", "a_encaisser", "a_cloturer")
+
+
+def normaliser_forme(brut) -> str:
+    v = str(brut or "").strip().lower()
+    return v if v in FORMES_TABLE else "carree"
+
+
+def borner_pct(brut) -> float | None:
+    """Position en % du plan (0–100), ou None si absente/illisible (= table non placée)."""
+    try:
+        return None if brut is None else round(max(0.0, min(100.0, float(brut))), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def statut_table(nb_commandes: int, nb_en_attente: int, total_cents: int, reste_cents: int,
+                 appel: str | None = None) -> str:
+    """Statut affiché d'une table pour la session courante. Pur, sans I/O.
+
+    libre        : aucune commande ;
+    commande     : au moins une commande pas encore prête/servie (en préparation) ;
+    en_repas     : tout est servi/prêt, il reste à payer ;
+    a_encaisser  : le client a demandé l'addition et il reste à payer ;
+    a_cloturer   : tout est réglé, la table peut être clôturée."""
+    if nb_commandes <= 0:
+        return "libre"
+    if reste_cents <= 0 and total_cents > 0:
+        return "a_cloturer"
+    if nb_en_attente > 0:
+        return "commande"
+    return "a_encaisser" if appel == "addition" else "en_repas"

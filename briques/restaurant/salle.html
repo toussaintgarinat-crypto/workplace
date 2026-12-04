@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<!-- Plan de SALLE — statuts de tables en direct. Patron : édition (déplacer, forme, places).
+     Serveur : lecture + acquittement des appels. Session patron (back-office) ou équipe. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salle</title>
+<style>
+  :root { --bg:#0d1119; --carte:#161d2b; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8; --accent:#7c83ff;
+          --libre:#334155; --commande:#7c83ff; --en_repas:#34d399; --a_encaisser:#fbbf24; --a_cloturer:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--texte); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 20px; border-bottom:1px solid var(--bord); flex-wrap:wrap; }
+  header h1 { font-size:1.15rem; margin:0; }
+  .pastille { width:9px; height:9px; border-radius:50%; background:#34d399; box-shadow:0 0 8px #34d399; }
+  .pastille.off { background:#ef4444; box-shadow:none; }
+  .legende { display:flex; gap:12px; flex-wrap:wrap; margin-left:auto; font-size:.8rem; color:var(--doux); }
+  .legende i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  button, select, input { font:inherit; }
+  .btn { background:var(--carte); border:1px solid var(--bord); color:var(--texte); border-radius:10px; padding:8px 14px; cursor:pointer; font-weight:600; }
+  .btn.on { border-color:var(--accent); color:var(--accent); }
+  .btn.or { background:var(--accent); color:#0d1119; border:none; }
+  .zone { padding:16px 20px; }
+  #plan { position:relative; width:100%; aspect-ratio:16/10; max-height:70vh; background:
+      repeating-linear-gradient(0deg,transparent 0 39px,rgba(255,255,255,.04) 39px 40px),
+      repeating-linear-gradient(90deg,transparent 0 39px,rgba(255,255,255,.04) 39px 40px), #0f1522;
+      border:1px solid var(--bord); border-radius:14px; overflow:hidden; touch-action:none; }
+  .tb { position:absolute; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; justify-content:center;
+        color:#0d1119; font-weight:800; cursor:pointer; user-select:none; border:3px solid transparent; }
+  .tb.carree { width:82px; height:82px; border-radius:14px; }
+  .tb.rect { width:130px; height:74px; border-radius:14px; }
+  .tb.ronde { width:88px; height:88px; border-radius:50%; }
+  .tb small { font-weight:600; font-size:.7rem; opacity:.8; }
+  .tb.libre { background:var(--libre); color:var(--texte); }
+  .tb.commande { background:var(--commande); } .tb.en_repas { background:var(--en_repas); }
+  .tb.a_encaisser { background:var(--a_encaisser); } .tb.a_cloturer { background:var(--a_cloturer); }
+  .tb.sel { outline:3px solid #fff; }
+  .tb .cloche { position:absolute; top:-12px; right:-12px; background:#ef4444; color:#fff; border-radius:999px; width:26px; height:26px; display:flex; align-items:center; justify-content:center; font-size:.9rem; animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { transform:scale(1.2); } }
+  #plateau { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; align-items:center; color:var(--doux); }
+  #plateau .tb { position:static; transform:none; width:64px; height:44px; border-radius:10px; font-size:.9rem; }
+  #detail { margin-top:14px; background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px 16px; display:none; gap:10px; align-items:center; flex-wrap:wrap; }
+  #detail input, #detail select { background:var(--bg); color:var(--texte); border:1px solid var(--bord); border-radius:8px; padding:7px 10px; width:90px; }
+  .vide { color:var(--doux); text-align:center; padding:60px 20px; }
+  .err { color:#ef4444; min-height:1.2em; }
+</style>
+</head>
+<body>
+<header>
+  <span class="pastille off" id="pastille"></span><h1 id="titre">Salle</h1>
+  <button class="btn" id="b-edit" style="display:none"></button>
+  <div class="legende" id="legende"></div>
+</header>
+<div class="zone"><div id="plan"></div><div id="plateau"></div><div id="detail"></div></div>
+
+<script>
+const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fin:"Terminer",
+  libre:"Libre", commande:"Commandé", en_repas:"En repas", a_encaisser:"À encaisser", a_cloturer:"À clôturer",
+  places:"places", reste:"Reste", appel_serveur:"appelle le serveur", appel_addition:"demande l'addition",
+  acquitter:"Appel traité", forme:"Forme", carree:"Carrée", ronde:"Ronde", rect:"Rectangle", nb_places:"Places", num:"N°",
+  retirer:"Retirer du plan", non_placees:"Non placées (glisser sur le plan) :", pas_session:"Ouvrez la salle depuis le back-office ou connectez-vous.",
+  nom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Prénom ou code incorrect.", enreg:"OK" },
+ en:{ titre:"Floor — live tables", edit:"Edit plan", fin:"Done", libre:"Free", commande:"Ordered", en_repas:"Dining",
+  a_encaisser:"To pay", a_cloturer:"To close", places:"seats", reste:"Due", appel_serveur:"is calling a waiter", appel_addition:"asks for the bill",
+  acquitter:"Call handled", forme:"Shape", carree:"Square", ronde:"Round", rect:"Rectangle", nb_places:"Seats", num:"No.",
+  retirer:"Remove from plan", non_placees:"Unplaced (drag onto the plan):", pas_session:"Open the floor from the back-office or sign in.",
+  nom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", enreg:"OK" } };
+const lang = localStorage.getItem('resto_lang') || 'fr'; const t = k => T[lang][k] ?? k;
+const params = new URLSearchParams(location.search);
+const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
+let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
+const patron = !!localStorage.getItem('resto_session');
+const session = localStorage.getItem('resto_session') || (equipe && equipe.restaurant_id===resto ? equipe.session : '');
+const H = () => ({'Content-Type':'application/json', Authorization:'Bearer '+session});
+const $ = s => document.querySelector(s);
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const euro = c => (c/100).toFixed(2).replace('.',',')+' €';
+const STATUTS = ['libre','commande','en_repas','a_encaisser','a_cloturer'];
+let tables = [], edition = false, selection = null;
+
+$('#titre').textContent = t('titre');
+$('#legende').innerHTML = STATUTS.map(s=>`<span><i style="background:var(--${s})"></i>${t(s)}</span>`).join('');
+if(patron){ const b=$('#b-edit'); b.style.display=''; b.textContent=t('edit');
+  b.onclick=()=>{ edition=!edition; b.textContent=t(edition?'fin':'edit'); b.classList.toggle('on',edition); rendre(); }; }
+
+async function charger(){
+  if(!resto){ $('#plan').innerHTML=`<div class="vide">${t('pas_session')}</div>`; return; }
+  if(!session){ return formulaire(); }
+  const r = await fetch(`/restaurants/${resto}/salle`, {headers:H()});
+  if(r.status===401){ localStorage.removeItem('resto_equipe'); return formulaire(); }
+  if(!r.ok){ $('#plan').innerHTML=`<div class="vide">${t('pas_session')}</div>`; return; }
+  tables = (await r.json()).tables; rendre();
+}
+
+function elTable(tb, dansPlan){
+  const cloche = tb.appel ? `<span class="cloche" title="${t('appel_'+tb.appel)}">${tb.appel==='addition'?'€':'🔔'}</span>` : '';
+  const style = dansPlan ? `left:${tb.x}%;top:${tb.y}%;` : '';
+  return `<div class="tb ${tb.forme} ${tb.statut} ${selection===tb.id?'sel':''}" data-id="${tb.id}" style="${style}">
+    ${cloche}<span>${esc(tb.numero)}</span><small>${tb.places} ${t('places')}</small></div>`;
+}
+
+function rendre(){
+  const placees = tables.filter(x=>x.x!==null && x.y!==null), libres = tables.filter(x=>x.x===null||x.y===null);
+  $('#plan').innerHTML = placees.map(x=>elTable(x,true)).join('') || `<div class="vide">${edition?'':'—'}</div>`;
+  $('#plateau').innerHTML = (patron && edition && libres.length) ? `<span>${t('non_placees')}</span>` + libres.map(x=>elTable(x,false)).join('') : '';
+  document.querySelectorAll('.tb').forEach(el=> brancher(el));
+  detail();
+}
+
+// Glisser-déposer (patron, mode édition) ; simple clic = sélection.
+function brancher(el){
+  const id = el.dataset.id; let deplace = false;
+  el.onpointerdown = ev=>{
+    selection = id; deplace = false;
+    if(!(patron && edition)){ el.onclick = ()=>{ detail(); document.querySelectorAll('.tb').forEach(e=>e.classList.toggle('sel',e.dataset.id===id)); }; return; }
+    ev.preventDefault(); el.setPointerCapture(ev.pointerId);
+    const plan = $('#plan');
+    const fantome = el.parentElement.id==='plateau' ? el.cloneNode(true) : null;
+    if(fantome){ fantome.style.position='absolute'; fantome.style.transform='translate(-50%,-50%)'; fantome.style.pointerEvents='none'; document.body.appendChild(fantome); }
+    const bouge = e=>{ deplace = true; const r = plan.getBoundingClientRect();
+      const x = Math.max(0,Math.min(100,(e.clientX-r.left)/r.width*100)), y = Math.max(0,Math.min(100,(e.clientY-r.top)/r.height*100));
+      if(fantome){ fantome.style.left=e.clientX+'px'; fantome.style.top=e.clientY+'px'; }
+      else { el.style.left=x+'%'; el.style.top=y+'%'; }
+      el._pos = {x,y,dedans: e.clientX>=r.left && e.clientX<=r.right && e.clientY>=r.top && e.clientY<=r.bottom}; };
+    const fin = async e=>{ el.removeEventListener('pointermove',bouge); el.removeEventListener('pointerup',fin);
+      if(fantome) fantome.remove();
+      if(deplace && el._pos && el._pos.dedans){ await patch(id,{x:Math.round(el._pos.x*10)/10,y:Math.round(el._pos.y*10)/10}); }
+      else if(!deplace){ detail(); document.querySelectorAll('.tb').forEach(e2=>e2.classList.toggle('sel',e2.dataset.id===id)); }
+      else charger(); };
+    el.addEventListener('pointermove',bouge); el.addEventListener('pointerup',fin);
+  };
+}
+async function patch(id, champs){ await fetch(`/restaurants/${resto}/tables/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify(champs)}); charger(); }
+
+function detail(){
+  const tb = tables.find(x=>x.id===selection), d = $('#detail');
+  if(!tb){ d.style.display='none'; return; }
+  d.style.display='flex';
+  let h = `<b style="font-size:1.1rem">${t('num')} ${esc(tb.numero)}</b><span style="color:var(--${tb.statut})">● ${t(tb.statut)}</span>`;
+  if(tb.reste_cents>0) h += `<span>${t('reste')} : ${euro(tb.reste_cents)}</span>`;
+  if(tb.appel) h += `<span style="color:#ef4444">${tb.appel==='addition'?'€':'🔔'} ${t('appel_'+tb.appel)}</span><button class="btn or" onclick="acquitter('${tb.id}')">${t('acquitter')}</button>`;
+  if(patron && edition) h += `
+    <label>${t('num')} <input id="d-num" value="${esc(tb.numero)}" onchange="patch('${tb.id}',{numero:this.value})"></label>
+    <label>${t('forme')} <select onchange="patch('${tb.id}',{forme:this.value})">${['carree','ronde','rect'].map(f=>`<option value="${f}" ${tb.forme===f?'selected':''}>${t(f)}</option>`).join('')}</select></label>
+    <label>${t('nb_places')} <input type="number" min="1" max="30" value="${tb.places}" onchange="patch('${tb.id}',{places:+this.value})"></label>
+    <button class="btn" onclick="patch('${tb.id}',{x:null,y:null})">${t('retirer')}</button>`;
+  d.innerHTML = h;
+}
+window.patch = patch;
+window.acquitter = async id => { await fetch(`/restaurants/${resto}/tables/${id}/appel/acquitter`, {method:'POST', headers:H()}); charger(); };
+
+function formulaire(){
+  $('#plan').innerHTML = `<div style="max-width:320px;margin:40px auto;display:grid;gap:8px">
+    <input id="e-nom" placeholder="${t('nom')}" style="padding:10px;border-radius:8px;border:1px solid var(--bord);background:var(--bg);color:var(--texte)">
+    <input id="e-code" type="password" placeholder="${t('code')}" style="padding:10px;border-radius:8px;border:1px solid var(--bord);background:var(--bg);color:var(--texte)">
+    <div class="err" id="e-err"></div><button class="btn or" onclick="connexion()">${t('entrer')}</button></div>`;
+}
+window.connexion = async ()=>{
+  const r = await fetch('/auth/equipe', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({restaurant_id:resto, nom:$('#e-nom').value, code:$('#e-code').value})});
+  if(!r.ok){ $('#e-err').textContent=t('mauvais'); return; }
+  localStorage.setItem('resto_equipe', JSON.stringify(await r.json())); location.reload();
+};
+
+function brancherWS(){
+  if(!resto || !session) return;
+  const ws = new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws/cuisine/${resto}?session=${encodeURIComponent(session)}`);
+  ws.onopen = ()=> $('#pastille').classList.remove('off');
+  ws.onmessage = ()=>{ if(!document.querySelector('.tb.sel') || !edition) charger(); };
+  ws.onclose = ()=>{ $('#pastille').classList.add('off'); setTimeout(brancherWS,3000); };
+}
+charger(); brancherWS();
+</script>
+</body>
+</html>

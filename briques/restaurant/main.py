@@ -356,6 +356,18 @@ def connexion(corps: Connexion):
             "session": auth.creer_session(compte["id"], compte["jeton_version"])}
 
 
+class MajTablePlan(BaseModel):
+    x: Optional[float] = None          # % du plan ; x ET y à null = retirer du plan
+    y: Optional[float] = None
+    forme: Optional[str] = None        # carree | ronde | rect
+    places: Optional[int] = None
+    numero: Optional[str] = None
+
+
+class Appel(BaseModel):
+    motif: str = "serveur"             # serveur | addition
+
+
 class ConnexionEquipe(BaseModel):
     restaurant_id: str
     nom: str
@@ -606,6 +618,34 @@ def qr_table(restaurant_id: str, table_id: str, request: Request,
 
 
 # ── Plats (la carte) ─────────────────────────────────────────────
+@app.get("/restaurants/{restaurant_id}/salle")
+def plan_salle(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    """Plan de salle : chaque table avec position, forme, places et STATUT en direct."""
+    _exige_resto(compte_id, restaurant_id)
+    return {"tables": stockage.plan_de_salle(compte_id, restaurant_id) or []}
+
+
+@app.patch("/restaurants/{restaurant_id}/tables/{table_id}")
+async def maj_table(restaurant_id: str, table_id: str, corps: MajTablePlan,
+                    compte_id: str = Depends(compte_actuel)):
+    """Place / configure une table sur le plan (patron seulement : hors liste blanche équipe)."""
+    _exige_resto(compte_id, restaurant_id)
+    r = stockage.maj_table_plan(compte_id, restaurant_id, table_id, corps.model_dump(exclude_unset=True))
+    if not r:
+        raise HTTPException(404, "Table introuvable.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "plan_modifie"})
+    return r
+
+
+@app.post("/restaurants/{restaurant_id}/tables/{table_id}/appel/acquitter")
+async def acquitter(restaurant_id: str, table_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if not stockage.acquitter_appel(compte_id, restaurant_id, table_id):
+        raise HTTPException(404, "Table introuvable.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "plan_modifie"})
+    return {"ok": True}
+
+
 @app.post("/restaurants/{restaurant_id}/plats")
 def creer_plat(restaurant_id: str, corps: PlatEntree, compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
@@ -1155,6 +1195,20 @@ async def commander(code: str, corps: Commander,
     return {"commandes": res["commandes"], "ruptures": res["ruptures"], "etat": etat}
 
 
+@app.post("/t/{code}/appeler")
+async def appeler_serveur(code: str, corps: Appel):
+    """Le client appelle le serveur ou demande l'addition (capability du QR). Prévient en
+    direct les écrans staff (salle, cuisine) ; effacé par le serveur ou à la clôture."""
+    t = _table_par_code(code)
+    r = stockage.poser_appel(t["id"], corps.motif)
+    if not r:
+        raise HTTPException(400, "Motif invalide (serveur | addition).")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(t["restaurant_id"]),
+                             {"type": "appel", "table_id": t["id"], "numero": t["numero"],
+                              "appel": corps.motif})
+    return {"ok": True, "appel": corps.motif}
+
+
 @app.get("/t/{code}/addition")
 def addition_client(code: str, x_table_session: Optional[str] = Header(None)):
     t = _table_par_code(code)
@@ -1319,6 +1373,12 @@ def front_back_office():
 def front_cuisine():
     """Écran cuisine plein écran (file des commandes en direct)."""
     return _page("cuisine.html")
+
+
+@app.get("/salle", response_class=HTMLResponse)
+def front_salle():
+    """Plan de salle plein écran (statuts en direct ; édition pour le patron)."""
+    return _page("salle.html")
 
 
 @app.get("/bar", response_class=HTMLResponse)
