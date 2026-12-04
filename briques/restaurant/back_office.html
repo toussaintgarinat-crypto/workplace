@@ -123,6 +123,7 @@
     <button data-o="avis"></button>
     <button data-o="cuisine"></button>
     <button data-o="bar"></button>
+    <button data-o="equipe"></button>
     <button data-o="reglages"></button>
   </div>
   <main id="vue"></main>
@@ -134,7 +135,7 @@ const T = {
   titre:"Restaurant", connexion:"Se connecter", inscription:"Créer un compte",
   vers_inscription:"Pas de compte ? Créer un compte", vers_connexion:"Déjà un compte ? Se connecter",
   nom_resto:"Nom du restaurant", deco:"Déconnexion", new_resto:"+ Restaurant",
-  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine", o_bar:"Bar", station_cuisine:"🍳 Cuisine", station_bar:"🍸 Bar", svc_entree:"Entrée", svc_plat:"Plat", svc_dessert:"Dessert",
+  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine", o_bar:"Bar", o_equipe:"Équipe", eq_nom:"Prénom", eq_code:"Code (4 car. min.)", eq_ajouter:"Ajouter", eq_aide:"Chaque membre se connecte sur l'écran cuisine/bar avec son prénom et son code. Cuisinier et barman : leur écran et les portions. Serveur : tables, addition, encaissement espèces.", eq_vide:"Aucun membre d'équipe.", eq_r_cuisinier:"Cuisinier", eq_r_barman:"Barman", eq_r_serveur:"Serveur", eq_actif:"Actif", eq_inactif:"Désactivé", eq_code_nouv:"Nouveau code", eq_suppr:"Supprimer", eq_lien:"Lien de connexion", station_cuisine:"🍳 Cuisine", station_bar:"🍸 Bar", svc_entree:"Entrée", svc_plat:"Plat", svc_dessert:"Dessert",
   avis_aucun:"Aucun avis pour l'instant. Les clients peuvent en laisser depuis la page Addition (QR de table).",
   avis_base:"sur la base de", avis_mot:"avis", anonyme:"Anonyme",
   ajouter_plat:"Ajouter un plat", nom:"Nom", desc:"Description", prix:"Prix (€)", ajouter:"Ajouter",
@@ -178,7 +179,7 @@ const T = {
   titre:"Restaurant", connexion:"Sign in", inscription:"Create account",
   vers_inscription:"No account? Create one", vers_connexion:"Have an account? Sign in",
   nom_resto:"Restaurant name", deco:"Sign out", new_resto:"+ Restaurant",
-  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen", o_bar:"Bar", station_cuisine:"🍳 Kitchen", station_bar:"🍸 Bar", svc_entree:"Starter", svc_plat:"Main", svc_dessert:"Dessert",
+  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen", o_bar:"Bar", o_equipe:"Team", eq_nom:"First name", eq_code:"Code (min. 4 chars)", eq_ajouter:"Add", eq_aide:"Each member signs in on the kitchen/bar screen with their first name and code. Cook and bartender: their screen and portions. Waiter: tables, bill, cash payment.", eq_vide:"No team member yet.", eq_r_cuisinier:"Cook", eq_r_barman:"Bartender", eq_r_serveur:"Waiter", eq_actif:"Active", eq_inactif:"Disabled", eq_code_nouv:"New code", eq_suppr:"Delete", eq_lien:"Sign-in link", station_cuisine:"🍳 Kitchen", station_bar:"🍸 Bar", svc_entree:"Starter", svc_plat:"Main", svc_dessert:"Dessert",
   avis_aucun:"No reviews yet. Customers can leave one from the Bill page (table QR).",
   avis_base:"based on", avis_mot:"reviews", anonyme:"Anonymous",
   ajouter_plat:"Add a dish", nom:"Name", desc:"Description", prix:"Price (€)", ajouter:"Add",
@@ -244,7 +245,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', equipe:'o_equipe', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -312,6 +313,7 @@ function rendre(){
   else if(onglet==='tables') vueTables();
   else if(onglet==='additions') vueAdditions();
   else if(onglet==='avis') vueAvis();
+  else if(onglet==='equipe') vueEquipe();
   else if(onglet==='reglages') vueReglages();
 }
 
@@ -673,6 +675,39 @@ window.imprimerTicket = ()=>{
 };
 
 // Avis clients (note 1–5 + commentaire), déposés via le QR de table → synthèse pour le resto.
+async function vueEquipe(){
+  const d = await (await fetch(`/restaurants/${restoActif}/equipe`, {headers:H()})).json();
+  const lien = `${location.origin}/cuisine?resto=${restoActif}`;
+  const lignes = d.equipe.length ? d.equipe.map(m=>`<div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b style="flex:1">${esc(m.nom)}</b>
+      <select class="champ" style="width:auto" onchange="majMembre('${m.id}',{role:this.value})">
+        ${['cuisinier','barman','serveur'].map(r=>`<option value="${r}" ${m.role===r?'selected':''}>${t('eq_r_'+r)}</option>`).join('')}</select>
+      <button class="bascule-pet ${m.actif?'on':''}" onclick="majMembre('${m.id}',{actif:${!m.actif}})">${m.actif?t('eq_actif'):t('eq_inactif')}</button>
+      <button class="bascule-pet" onclick="codeMembre('${m.id}')">${t('eq_code_nouv')}</button>
+      <button class="btn danger" onclick="supprMembre('${m.id}')">${t('eq_suppr')}</button></div>`).join('')
+    : `<div class="vide">${t('eq_vide')}</div>`;
+  $('#vue').innerHTML = `<h2>${t('o_equipe')}</h2>
+    <p class="liv-sub" style="color:#94a3b8;max-width:640px">${t('eq_aide')}</p>
+    <p class="liv-sub" style="color:#94a3b8">${t('eq_lien')} : <code>${esc(lien)}</code></p>
+    <div class="ligne-form">
+      <div><label>${t('eq_nom')}</label><input class="champ" id="m-nom"></div>
+      <div><label>Rôle</label><select class="champ" id="m-role">${['cuisinier','barman','serveur'].map(r=>`<option value="${r}">${t('eq_r_'+r)}</option>`).join('')}</select></div>
+      <div><label>${t('eq_code')}</label><input class="champ" id="m-code" type="password"></div>
+      <button class="btn or" onclick="ajouterMembre()">${t('eq_ajouter')}</button></div>
+    <div style="display:grid;gap:10px;margin-top:14px;max-width:760px">${lignes}</div>`;
+}
+window.ajouterMembre = async ()=>{
+  const r = await fetch(`/restaurants/${restoActif}/equipe`, {method:'POST', headers:H(),
+    body:JSON.stringify({nom:$('#m-nom').value, role:$('#m-role').value, code:$('#m-code').value})});
+  if(!r.ok){ alert((await r.json().catch(()=>({}))).detail || 'Erreur'); return; }
+  vueEquipe();
+};
+window.majMembre = async (id, champs)=>{ await fetch(`/restaurants/${restoActif}/equipe/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify(champs)}); vueEquipe(); };
+window.codeMembre = async id=>{ const v = await _demande(t('eq_code_nouv'), t('eq_code'), ''); if(!v) return; 
+  const r = await fetch(`/restaurants/${restoActif}/equipe/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify({code:v})});
+  if(!r.ok) alert((await r.json().catch(()=>({}))).detail || 'Erreur'); };
+window.supprMembre = async id=>{ if(!confirm(t('eq_suppr')+' ?')) return; await fetch(`/restaurants/${restoActif}/equipe/${id}`, {method:'DELETE', headers:H()}); vueEquipe(); };
+
 async function vueAvis(){
   $('#vue').innerHTML = `<h2>${t('o_avis')}</h2><div id="avis-corps" class="conv" style="max-width:640px">…</div>`;
   const r = await fetch(`/restaurants/${restoActif}/avis`, {headers:H()});

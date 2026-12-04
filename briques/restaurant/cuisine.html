@@ -65,21 +65,26 @@ const T = {
         annul_titre:"Annuler cette commande", confirm_annul:"Annuler cette commande ? Elle sortira de la cuisine et de l'addition.",
         pas_session:"Ouvrez l'écran cuisine depuis le back-office (session requise).",
         titre_bar:"Bar — commandes en direct", tous:"Tout", entree:"Entrées", plat:"Plats", dessert:"Desserts",
-        file:"Commandes", portions:"Portions du jour", illimite:"∞", saisir:"Portions restantes (vide = illimité) :", vide_port:"Aucun plat pour cette sélection." },
+        file:"Commandes", portions:"Portions du jour", illimite:"∞", saisir:"Portions restantes (vide = illimité) :", vide_port:"Aucun plat pour cette sélection.",
+        equipe_titre:"Connexion équipe", equipe_nom:"Prénom", equipe_code:"Code", equipe_ok:"Entrer", equipe_err:"Prénom ou code incorrect." },
   en: { titre:"Kitchen — live orders", table:"Table", prete:"Ready", servie:"Served",
         en_cuisine:"Preparing", est_prete:"Ready to serve", vide:"No pending orders.",
         annul_titre:"Cancel this order", confirm_annul:"Cancel this order? It will leave the kitchen and the bill.",
         pas_session:"Open the kitchen screen from the back-office (session required).",
         titre_bar:"Bar — live orders", tous:"All", entree:"Starters", plat:"Mains", dessert:"Desserts",
-        file:"Orders", portions:"Today's portions", illimite:"∞", saisir:"Portions left (empty = unlimited):", vide_port:"No dish for this selection." }
+        file:"Orders", portions:"Today's portions", illimite:"∞", saisir:"Portions left (empty = unlimited):", vide_port:"No dish for this selection.",
+        equipe_titre:"Team sign-in", equipe_nom:"First name", equipe_code:"Code", equipe_ok:"Enter", equipe_err:"Wrong name or code." }
 };
 let lang = localStorage.getItem('resto_lang') || 'fr';
 const t = k => T[lang][k];
 const params = new URLSearchParams(location.search);
 const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
-const session = localStorage.getItem('resto_session') || '';
+// Session : patron (back-office) sinon membre d'équipe (connexion nom + code, S268).
+let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
+const session = localStorage.getItem('resto_session') || (equipe && equipe.restaurant_id===resto ? equipe.session : '') || '';
 const $ = s => document.querySelector(s);
-const station = (params.get('station') || (location.pathname.startsWith('/bar') ? 'bar' : 'cuisine'));
+const roleEquipe = (!localStorage.getItem('resto_session') && equipe) ? equipe.role : null;
+const station = (roleEquipe==='barman' ? 'bar' : roleEquipe==='cuisinier' ? 'cuisine' : params.get('station') || (location.pathname.startsWith('/bar') ? 'bar' : 'cuisine'));
 let vue = 'file', service = 'tous', commandes = [], plats = [];
 const H = () => ({'Content-Type':'application/json', Authorization:'Bearer '+session});
 
@@ -91,15 +96,35 @@ function heure(iso){ try{ return new Date(iso).toLocaleTimeString(lang==='fr'?'f
 function esc(s){ return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 async function charger(){
-  if(!resto || !session){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
+  if(!resto){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
+  if(!session){ formulaireEquipe(); return; }
   const [rc, rp] = await Promise.all([
     fetch(`/restaurants/${resto}/cuisine?station=${station}`, {headers:H()}),
     fetch(`/restaurants/${resto}/plats`, {headers:H()})]);
+  if(rc.status===401){ localStorage.removeItem('resto_equipe'); formulaireEquipe(); return; }
   if(!rc.ok){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
   commandes = (await rc.json()).commandes;
   plats = rp.ok ? (await rp.json()).plats.filter(p=>p.station===station) : [];
   afficher();
 }
+
+function formulaireEquipe(){
+  $('#sous').innerHTML = '';
+  $('#grille').innerHTML = `<div class="cmd" style="grid-column:1/-1;max-width:340px;margin:40px auto">
+    <h3 style="margin-top:0">${t('equipe_titre')}</h3>
+    <input id="e-nom" placeholder="${t('equipe_nom')}" style="width:100%;margin-bottom:8px;padding:10px;border-radius:8px;border:1px solid var(--bord);background:var(--bg);color:var(--texte)">
+    <input id="e-code" type="password" placeholder="${t('equipe_code')}" style="width:100%;margin-bottom:8px;padding:10px;border-radius:8px;border:1px solid var(--bord);background:var(--bg);color:var(--texte)">
+    <div id="e-err" style="color:#ef4444;min-height:1.2em;margin-bottom:6px"></div>
+    <div class="actions"><button class="b-prete" onclick="connexionEquipe()">${t('equipe_ok')}</button></div></div>`;
+}
+window.connexionEquipe = async ()=>{
+  const r = await fetch('/auth/equipe', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({restaurant_id:resto, nom:$('#e-nom').value, code:$('#e-code').value})});
+  if(!r.ok){ $('#e-err').textContent = t('equipe_err'); return; }
+  localStorage.setItem('resto_equipe', JSON.stringify(await r.json()));
+  location.href = (equipe2()==='barman' ? '/bar' : '/cuisine') + '?resto=' + encodeURIComponent(resto);
+};
+const equipe2 = ()=>{ try{ return JSON.parse(localStorage.getItem('resto_equipe')).role; }catch(e){ return ''; } };
 
 // Les lignes d'une commande filtrées par service ; la commande disparaît si plus aucune ligne.
 const lignesVisibles = c => c.lignes.filter(l => service==='tous' || l.service===service);

@@ -104,6 +104,23 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
 - **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
   (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
 
+## Équipe & rôles (v0.16.0, S268)
+
+Le **patron** (compte restaurateur) crée des membres d'équipe dans l'onglet **Équipe** :
+prénom + rôle + code (4 caractères min., haché PBKDF2). Chaque membre se connecte sur
+`/cuisine?resto=<id>` (`POST /auth/equipe`) et reçoit un jeton **limité à son restaurant**.
+
+| Rôle | Peut |
+|---|---|
+| **cuisinier** | file de la **cuisine** (imposée serveur), changer le statut, régler les **portions** |
+| **barman** | idem pour le **bar** |
+| **serveur** | file (toutes stations), statuts, tables, addition, encaissement espèces, clôture, annulation |
+
+**Liste blanche fail-closed** (`domaine.role_autorise`) : tout le reste (carte, prix, réglages,
+tickets, avis, équipe, rail) → 403 ; un autre restaurant → 404. Un membre ne modifie d'un plat
+que `stock` et `disponible`. Changer le code, changer le rôle ou désactiver un membre **révoque
+ses anciens jetons** (version). Anti-brute-force sur la connexion équipe.
+
 ## Avis clients par QR (v0.10.0)
 
 Le client laisse un **avis** (note **1–5 ⭐ + commentaire** optionnel) directement depuis la page

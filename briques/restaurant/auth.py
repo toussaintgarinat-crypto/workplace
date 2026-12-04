@@ -137,3 +137,32 @@ def lire_jeton_table(jeton: str | None) -> dict | None:
     except ValueError:
         return None
     return {"table_id": table_id, "session_id": session_id} if table_id else None
+
+
+# ── Jetons d'ÉQUIPE (cuisinier / barman / serveur) — S268 ──
+def creer_jeton_membre(membre_id: str, version: int = 1) -> str:
+    """Jeton signé d'un membre d'équipe « m.membre_id.version.exp.signature ». `version` =
+    révocation (changer le code ou désactiver le membre l'incrémente / le ferme en base)."""
+    exp = int(time.time()) + DUREE_SESSION
+    corps = f"m.{membre_id}.{version}.{exp}".encode()
+    return f"m.{membre_id}.{version}.{exp}.{_signer(corps)}"
+
+
+def lire_jeton_membre(jeton: str | None) -> dict | None:
+    """Valide un jeton d'équipe → {membre_id, version} ou None (fail-closed)."""
+    if not jeton or not jeton.startswith("m."):
+        return None
+    try:
+        prefixe, membre_id, version_str, exp_str, sig = jeton.rsplit(".", 4)
+    except ValueError:
+        return None
+    corps = f"m.{membre_id}.{version_str}.{exp_str}".encode()
+    if prefixe != "m" or not hmac.compare_digest(sig, _signer(corps)):
+        return None
+    try:
+        if int(exp_str) < int(time.time()):
+            return None
+        version = int(version_str)
+    except ValueError:
+        return None
+    return {"membre_id": membre_id, "version": version} if membre_id else None

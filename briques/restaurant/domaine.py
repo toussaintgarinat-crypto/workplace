@@ -231,3 +231,34 @@ def normaliser_station(brut, categorie: str = "") -> str:
 def normaliser_service(brut, categorie: str = "") -> str:
     v = str(brut or "").strip().lower().replace("é", "e")
     return v if v in SERVICES else deduire_service(categorie)
+
+
+# ── Rôles d'équipe (S268) ─────────────────────────────────────────────────────────
+# Le PATRON est le compte restaurateur (tout). L'ÉQUIPE se connecte avec nom + code et n'a
+# accès qu'à une liste BLANCHE d'actions : tout ce qui n'y figure pas est refusé (fail-closed).
+import re as _re
+
+ROLES_EQUIPE = ("cuisinier", "barman", "serveur")
+
+_LECTURE_BASE = [("GET", r""), ("GET", r"/plats")]
+_STATUT = [("POST", r"/commandes/[^/]+/statut")]
+_PERMISSIONS: dict[str, list[tuple[str, str]]] = {
+    "cuisinier": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
+    "barman": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
+    "serveur": _LECTURE_BASE + _STATUT + [
+        ("GET", r"/cuisine"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
+        ("POST", r"/tables/[^/]+/paiement-especes"), ("POST", r"/tables/[^/]+/cloturer"),
+        ("DELETE", r"/commandes/[^/]+")],
+}
+# Champs de plat qu'un membre d'équipe peut changer (portions du jour, rupture) — jamais prix/carte.
+CHAMPS_PLAT_EQUIPE = ("stock", "disponible")
+# Station imposée à un rôle (None = toutes) : le cuisinier ne voit que la cuisine, le barman que le bar.
+STATION_DU_ROLE = {"cuisinier": "cuisine", "barman": "bar"}
+
+
+def role_autorise(role: str, methode: str, sous_chemin: str) -> bool:
+    """Vrai si `role` peut faire `methode` sur `sous_chemin` (relatif à /restaurants/{id})."""
+    for m, motif in _PERMISSIONS.get(role, []):
+        if m == methode.upper() and _re.fullmatch(motif, sous_chemin.rstrip("/") if sous_chemin != "/" else ""):
+            return True
+    return False

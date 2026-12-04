@@ -55,6 +55,14 @@ def _conn() -> sqlite3.Connection:
     c.execute("PRAGMA foreign_keys = ON")
     c.executescript(
         """
+        -- Équipe d'un restaurant (S268) : connexion par nom + code, rôle limité.
+        CREATE TABLE IF NOT EXISTS membres (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL,
+            role TEXT NOT NULL, code_hache TEXT NOT NULL,
+            jeton_version INTEGER NOT NULL DEFAULT 1, actif INTEGER NOT NULL DEFAULT 1,
+            cree_le TEXT);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_membre_nom ON membres(restaurant_id, nom COLLATE NOCASE);
+
         CREATE TABLE IF NOT EXISTS comptes (
             id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE,
             mot_de_passe TEXT NOT NULL, nom TEXT, jeton_version INTEGER NOT NULL DEFAULT 1,
@@ -1029,3 +1037,81 @@ def resume_avis(compte_id: str, restaurant_id: str, limite: int = 50) -> dict | 
     return {"moyenne": domaine.moyenne_notes(notes), "nombre": len(notes),
             "avis": [{"convive": r["convive"], "note": r["note"],
                       "commentaire": r["commentaire"] or "", "cree_le": r["cree_le"]} for r in rows]}
+
+
+# ── Équipe (S268) ────────────────────────────────────────────────
+def _membre_dict(r: sqlite3.Row) -> dict:
+    return {"id": r["id"], "restaurant_id": r["restaurant_id"], "nom": r["nom"],
+            "role": r["role"], "actif": bool(r["actif"])}
+
+
+def creer_membre(compte_id: str, restaurant_id: str, nom: str, role: str, code_hache: str) -> dict | None:
+    """Ajoute un membre d'équipe (réservé au propriétaire). None si resto d'autrui ;
+    ValueError si rôle invalide / nom vide / nom déjà pris."""
+    nom = (nom or "").strip()
+    if role not in domaine.ROLES_EQUIPE or not nom:
+        raise ValueError("Rôle ou nom invalide.")
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        mid = _id()
+        try:
+            c.execute("INSERT INTO membres (id, restaurant_id, nom, role, code_hache, cree_le) "
+                      "VALUES (?,?,?,?,?,?)", (mid, restaurant_id, nom, role, code_hache, _maintenant()))
+        except sqlite3.IntegrityError:
+            raise ValueError("Ce nom est déjà pris dans l'équipe.")
+        r = c.execute("SELECT * FROM membres WHERE id=?", (mid,)).fetchone()
+    return _membre_dict(r)
+
+
+def lister_membres(compte_id: str, restaurant_id: str) -> list | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        rows = c.execute("SELECT * FROM membres WHERE restaurant_id=? ORDER BY cree_le",
+                         (restaurant_id,)).fetchall()
+    return [_membre_dict(r) for r in rows]
+
+
+def maj_membre(compte_id: str, restaurant_id: str, membre_id: str, role: str | None = None,
+               actif: bool | None = None, code_hache: str | None = None) -> dict | None:
+    """Change rôle / activation / code. Tout changement de sécurité (code, désactivation,
+    rôle) incrémente la version → les anciens jetons du membre sont invalidés."""
+    if role is not None and role not in domaine.ROLES_EQUIPE:
+        raise ValueError("Rôle invalide.")
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT * FROM membres WHERE id=? AND restaurant_id=?",
+                      (membre_id, restaurant_id)).fetchone()
+        if not r:
+            return None
+        c.execute("UPDATE membres SET role=?, actif=?, code_hache=?, jeton_version=jeton_version+1 "
+                  "WHERE id=?", (role or r["role"], r["actif"] if actif is None else int(bool(actif)),
+                                 code_hache or r["code_hache"], membre_id))
+        r = c.execute("SELECT * FROM membres WHERE id=?", (membre_id,)).fetchone()
+    return _membre_dict(r)
+
+
+def supprimer_membre(compte_id: str, restaurant_id: str, membre_id: str) -> bool:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return False
+        return c.execute("DELETE FROM membres WHERE id=? AND restaurant_id=?",
+                         (membre_id, restaurant_id)).rowcount > 0
+
+
+def membre_par_id(membre_id: str) -> dict | None:
+    """Pour valider un jeton d'équipe : membre + version + actif (+ propriétaire du resto)."""
+    with _conn() as c:
+        r = c.execute("SELECT m.*, r.compte_id AS proprietaire FROM membres m "
+                      "JOIN restaurants r ON r.id = m.restaurant_id WHERE m.id=?",
+                      (membre_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def membre_pour_connexion(restaurant_id: str, nom: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM membres WHERE restaurant_id=? AND nom=? COLLATE NOCASE",
+                      (restaurant_id, (nom or "").strip())).fetchone()
+    return dict(r) if r else None

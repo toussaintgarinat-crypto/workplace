@@ -30,6 +30,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 import auth
+import domaine
 import carte_ia
 import rail
 import souvenir
@@ -75,20 +76,57 @@ def _anti_abus(cle: str):
 
 
 # ── Dépendance d'authentification (restaurateur) ─────────────────
-def compte_actuel(authorization: Optional[str] = Header(None),
+def _jeton(authorization: Optional[str], x_session: Optional[str]) -> str | None:
+    return (authorization or "").removeprefix("Bearer ").strip() or x_session
+
+
+def _membre_valide(jeton: str | None) -> dict | None:
+    """Membre d'équipe correspondant à un jeton « m.… » valide (actif, version à jour)."""
+    s = auth.lire_jeton_membre(jeton)
+    if not s:
+        return None
+    mb = stockage.membre_par_id(s["membre_id"])
+    if not mb or not mb["actif"] or mb["jeton_version"] != s["version"]:
+        return None
+    return mb
+
+
+def compte_actuel(request: Request, authorization: Optional[str] = Header(None),
                   x_session: Optional[str] = Header(None)) -> str:
     """Résout le compte connecté depuis le jeton de session (Bearer ou X-Session).
 
     Vérifie la crypto/expiration PUIS que la VERSION du jeton correspond à celle du compte
     en base : un changement de mot de passe ou « déconnexion partout » incrémente la version
-    et invalide tous les anciens jetons. Fail-closed : tout écart → 401."""
-    jeton = (authorization or "").removeprefix("Bearer ").strip() or x_session
+    et invalide tous les anciens jetons. Fail-closed : tout écart → 401.
+
+    S268 — un jeton d'ÉQUIPE (« m.… ») est résolu vers le compte PROPRIÉTAIRE de son restaurant
+    (pour réutiliser les fonctions cloisonnées), mais seulement sur SON restaurant et pour les
+    actions autorisées à son rôle (liste blanche `domaine.role_autorise`) — sinon 403/404."""
+    jeton = _jeton(authorization, x_session)
+    if jeton and jeton.startswith("m."):
+        mb = _membre_valide(jeton)
+        if not mb:
+            raise HTTPException(401, "Session équipe invalide ou révoquée.")
+        rid = request.path_params.get("restaurant_id")
+        if rid != mb["restaurant_id"]:
+            raise HTTPException(404, "Restaurant introuvable.")
+        prefixe = f"/restaurants/{rid}"
+        sous = request.url.path[len(prefixe):] if request.url.path.startswith(prefixe) else ""
+        if not domaine.role_autorise(mb["role"], request.method, sous):
+            raise HTTPException(403, "Action non autorisée pour votre rôle.")
+        request.state.role = mb["role"]
+        return mb["proprietaire"]
     s = auth.lire_session(jeton)
     if not s:
         raise HTTPException(401, "Session manquante ou invalide. Connectez-vous.")
     if stockage.version_compte(s["compte_id"]) != s["version"]:
         raise HTTPException(401, "Session révoquée. Reconnectez-vous.")
     return s["compte_id"]
+
+
+def _role_equipe(request: Request) -> str | None:
+    """Rôle d'équipe de l'appelant (None = patron/propriétaire)."""
+    return getattr(request.state, "role", None)
 
 
 # ── Authentification de SERVICE role-aware (capacités du Cœur, S167) ──────────────
@@ -318,6 +356,84 @@ def connexion(corps: Connexion):
             "session": auth.creer_session(compte["id"], compte["jeton_version"])}
 
 
+class ConnexionEquipe(BaseModel):
+    restaurant_id: str
+    nom: str
+    code: str
+
+
+class MembreEntree(BaseModel):
+    nom: str
+    role: str                       # cuisinier | barman | serveur
+    code: str                       # 4 caractères minimum
+
+
+class MajMembre(BaseModel):
+    role: Optional[str] = None
+    actif: Optional[bool] = None
+    code: Optional[str] = None
+
+
+@app.post("/auth/equipe")
+def connexion_equipe(corps: ConnexionEquipe):
+    """Connexion d'un membre d'équipe (cuisinier/barman/serveur) : restaurant + nom + code."""
+    _anti_abus(f"equipe:{corps.restaurant_id}:{corps.nom.strip().lower()}")
+    mb = stockage.membre_pour_connexion(corps.restaurant_id, corps.nom)
+    if (not mb or not mb["actif"]
+            or not auth.verifier_mot_de_passe(corps.code, mb["code_hache"])):
+        raise HTTPException(401, "Nom ou code incorrect.")
+    return {"session": auth.creer_jeton_membre(mb["id"], mb["jeton_version"]),
+            "role": mb["role"], "nom": mb["nom"], "restaurant_id": mb["restaurant_id"],
+            "station": domaine.STATION_DU_ROLE.get(mb["role"])}
+
+
+def _code_valide(code: str) -> str:
+    if len((code or "").strip()) < 4:
+        raise HTTPException(400, "Le code doit faire 4 caractères au minimum.")
+    return code.strip()
+
+
+@app.get("/restaurants/{restaurant_id}/equipe")
+def lister_equipe(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"equipe": stockage.lister_membres(compte_id, restaurant_id) or []}
+
+
+@app.post("/restaurants/{restaurant_id}/equipe")
+def ajouter_membre(restaurant_id: str, corps: MembreEntree, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    try:
+        mb = stockage.creer_membre(compte_id, restaurant_id, corps.nom, corps.role,
+                                   auth.hacher_mot_de_passe(_code_valide(corps.code)))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not mb:
+        raise HTTPException(404, "Restaurant introuvable.")
+    return mb
+
+
+@app.patch("/restaurants/{restaurant_id}/equipe/{membre_id}")
+def modifier_membre(restaurant_id: str, membre_id: str, corps: MajMembre,
+                    compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    code = auth.hacher_mot_de_passe(_code_valide(corps.code)) if corps.code is not None else None
+    try:
+        mb = stockage.maj_membre(compte_id, restaurant_id, membre_id, corps.role, corps.actif, code)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not mb:
+        raise HTTPException(404, "Membre introuvable.")
+    return mb
+
+
+@app.delete("/restaurants/{restaurant_id}/equipe/{membre_id}")
+def supprimer_membre(restaurant_id: str, membre_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if not stockage.supprimer_membre(compte_id, restaurant_id, membre_id):
+        raise HTTPException(404, "Membre introuvable.")
+    return {"supprime": True}
+
+
 @app.get("/auth/moi")
 def moi(compte_id: str = Depends(compte_actuel)):
     c = stockage.compte_par_id(compte_id)
@@ -508,10 +624,13 @@ def lister_plats(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
 
 
 @app.patch("/restaurants/{restaurant_id}/plats/{plat_id}")
-async def maj_plat(restaurant_id: str, plat_id: str, corps: MajPlat,
+async def maj_plat(request: Request, restaurant_id: str, plat_id: str, corps: MajPlat,
                    compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
-    p = stockage.maj_plat(compte_id, restaurant_id, plat_id, corps.model_dump(exclude_unset=True))
+    champs = corps.model_dump(exclude_unset=True)
+    if _role_equipe(request) and set(champs) - set(domaine.CHAMPS_PLAT_EQUIPE):
+        raise HTTPException(403, "Votre rôle ne peut changer que les portions et la disponibilité.")
+    p = stockage.maj_plat(compte_id, restaurant_id, plat_id, champs)
     if not p:
         raise HTTPException(404, "Plat introuvable.")
     # Une bascule de dispo / un prix / un stock change la carte vue par les clients : on
@@ -825,10 +944,12 @@ def service_avis(restaurant_id: str, limite: int = 50,
 
 # ── Cuisine (vue restaurateur) ───────────────────────────────────
 @app.get("/restaurants/{restaurant_id}/cuisine")
-def file_cuisine(restaurant_id: str, toutes: bool = False, station: str = "",
+def file_cuisine(request: Request, restaurant_id: str, toutes: bool = False, station: str = "",
                  compte_id: str = Depends(compte_actuel)):
-    """File d'une station : `?station=cuisine` ou `?station=bar` (vide = toutes)."""
+    """File d'une station : `?station=cuisine` ou `?station=bar` (vide = toutes). Un cuisinier
+    ne voit que la cuisine, un barman que le bar (imposé serveur, quoi que dise l'URL)."""
     _exige_resto(compte_id, restaurant_id)
+    station = domaine.STATION_DU_ROLE.get(_role_equipe(request) or "", station)
     cmds = stockage.lister_commandes_cuisine(compte_id, restaurant_id, actives_seulement=not toutes,
                                              station=station)
     return {"commandes": cmds or []}
@@ -1132,9 +1253,12 @@ def laisser_avis(code: str, corps: AvisEntree, x_table_session: Optional[str] = 
 async def ws_cuisine(ws: WebSocket, restaurant_id: str, session: str = ""):
     """Canal cuisine/tablette (STAFF) : exige une session valide (version à jour) ET la
     propriété du resto."""
-    s = auth.lire_session(session)
-    if (not s or stockage.version_compte(s["compte_id"]) != s["version"]
-            or not stockage.lire_restaurant(s["compte_id"], restaurant_id)):
+    mb = _membre_valide(session) if session.startswith("m.") else None
+    s = None if mb else auth.lire_session(session)
+    ok = (mb is not None and mb["restaurant_id"] == restaurant_id) or (
+        s and stockage.version_compte(s["compte_id"]) == s["version"]
+        and stockage.lire_restaurant(s["compte_id"], restaurant_id))
+    if not ok:
         await ws.close(code=4401)        # 4401 = non autorisé (fail-closed)
         return
     canal = diffuseur.canal_cuisine(restaurant_id)
