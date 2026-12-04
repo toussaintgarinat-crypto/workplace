@@ -187,3 +187,47 @@ def grouper_par_convive(plats: list | None, convive_defaut: str = "") -> list[tu
             ordre.append(conv)
         groupes[conv].append(item)
     return [(conv, groupes[conv]) for conv in ordre]
+
+
+# ── Stations (cuisine / bar) et services (entrée / plat / dessert) — S267 ────────────
+STATIONS = ("cuisine", "bar")
+SERVICES = ("entree", "plat", "dessert")
+
+
+def _sans_accent(s: str) -> str:
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFD", (s or "").lower())
+                   if unicodedata.category(ch) != "Mn")
+
+
+_MOTS_BAR = ("boisson", "bar", "vin", "biere", "cocktail", "soft", "alcool", "spiritueux",
+             "digestif", "aperitif", "cafe", "the ", "jus", "eau", "champagne", "whisky")
+_MOTS_ENTREE = ("entree", "starter", "apero", "tapas", "salade")
+_MOTS_DESSERT = ("dessert", "sucre", "glace", "patisserie", "gourmandise")
+
+
+def deduire_station(categorie: str) -> str:
+    """Station par défaut d'un plat d'après sa catégorie de carte (Boissons → bar)."""
+    c = _sans_accent(categorie) + " "
+    return "bar" if any(m in c for m in _MOTS_BAR) else "cuisine"
+
+
+def deduire_service(categorie: str) -> str:
+    """Service par défaut (entrée / plat / dessert) d'après la catégorie ; défaut = plat."""
+    c = _sans_accent(categorie)
+    if any(m in c for m in _MOTS_DESSERT):
+        return "dessert"
+    if any(m in c for m in _MOTS_ENTREE):
+        return "entree"
+    return "plat"
+
+
+def normaliser_station(brut, categorie: str = "") -> str:
+    """Station valide, sinon déduite de la catégorie (jamais d'erreur : défaut sûr)."""
+    v = str(brut or "").strip().lower()
+    return v if v in STATIONS else deduire_station(categorie)
+
+
+def normaliser_service(brut, categorie: str = "") -> str:
+    v = str(brut or "").strip().lower().replace("é", "e")
+    return v if v in SERVICES else deduire_service(categorie)

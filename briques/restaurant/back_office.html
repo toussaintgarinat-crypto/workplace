@@ -122,6 +122,7 @@
     <button data-o="additions"></button>
     <button data-o="avis"></button>
     <button data-o="cuisine"></button>
+    <button data-o="bar"></button>
     <button data-o="reglages"></button>
   </div>
   <main id="vue"></main>
@@ -133,7 +134,7 @@ const T = {
   titre:"Restaurant", connexion:"Se connecter", inscription:"Créer un compte",
   vers_inscription:"Pas de compte ? Créer un compte", vers_connexion:"Déjà un compte ? Se connecter",
   nom_resto:"Nom du restaurant", deco:"Déconnexion", new_resto:"+ Restaurant",
-  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine",
+  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine", o_bar:"Bar", station_cuisine:"🍳 Cuisine", station_bar:"🍸 Bar", svc_entree:"Entrée", svc_plat:"Plat", svc_dessert:"Dessert",
   avis_aucun:"Aucun avis pour l'instant. Les clients peuvent en laisser depuis la page Addition (QR de table).",
   avis_base:"sur la base de", avis_mot:"avis", anonyme:"Anonyme",
   ajouter_plat:"Ajouter un plat", nom:"Nom", desc:"Description", prix:"Prix (€)", ajouter:"Ajouter",
@@ -177,7 +178,7 @@ const T = {
   titre:"Restaurant", connexion:"Sign in", inscription:"Create account",
   vers_inscription:"No account? Create one", vers_connexion:"Have an account? Sign in",
   nom_resto:"Restaurant name", deco:"Sign out", new_resto:"+ Restaurant",
-  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen",
+  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen", o_bar:"Bar", station_cuisine:"🍳 Kitchen", station_bar:"🍸 Bar", svc_entree:"Starter", svc_plat:"Main", svc_dessert:"Dessert",
   avis_aucun:"No reviews yet. Customers can leave one from the Bill page (table QR).",
   avis_base:"based on", avis_mot:"reviews", anonyme:"Anonymous",
   ajouter_plat:"Add a dish", nom:"Name", desc:"Description", prix:"Price (€)", ajouter:"Add",
@@ -243,7 +244,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -305,6 +306,7 @@ document.querySelectorAll('.onglets button').forEach(b=> b.onclick = ()=>{ ongle
 // ── Rendu des onglets ────────────────────────────────────────
 function rendre(){
   if(onglet==='cuisine'){ window.open('/cuisine?resto='+restoActif, '_blank'); onglet='carte'; appliquer(); return; }
+  if(onglet==='bar'){ window.open('/bar?resto='+restoActif, '_blank'); onglet='carte'; appliquer(); return; }
   if(onglet==='carte') vueCarte();
   else if(onglet==='assistant') vueAssistant();
   else if(onglet==='tables') vueTables();
@@ -334,6 +336,8 @@ function plCarte(p){
       <button class="bascule-pet ${p.disponible?'on':''}" onclick="bascule('${p.id}','disponible',${!p.disponible})">${t('dispo')}</button>
       <button class="bascule-pet jour ${p.plat_du_jour?'on':''}" onclick="bascule('${p.id}','plat_du_jour',${!p.plat_du_jour})">${t('jour')}</button>
       <button class="bascule-pet" onclick="editerCategorie('${p.id}','${esc(p.categorie||'')}')">${t('categorie')}: ${esc(p.categorie||'—')}</button>
+      <button class="bascule-pet" onclick="bascule('${p.id}','station','${p.station==='bar'?'cuisine':'bar'}')">${t('station_'+(p.station||'cuisine'))}</button>
+      <button class="bascule-pet" onclick="bascule('${p.id}','service','${{entree:'plat',plat:'dessert',dessert:'entree'}[p.service||'plat']}')">${t('svc_'+(p.service||'plat'))}</button>
       <button class="bascule-pet ${aFormats?'on':''}" onclick="editerFormats('${p.id}')">${t('formats')}</button>
       <button class="bascule-pet ${(p.stock!==null&&p.stock!==undefined)?'on':''}" onclick="editerStock('${p.id}')">${libStock}</button>
     </div>

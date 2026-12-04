@@ -201,6 +201,8 @@ class PlatEntree(BaseModel):
     plat_du_jour: bool = False
     formats: list = []                 # tailles : [{taille:"50cl", prix_cents:700}] (vide = prix unique)
     stock: Optional[int] = None        # unités restantes ; None = stock illimité (défaut)
+    station: str = ""                  # cuisine | bar ; vide = déduit de la catégorie
+    service: str = ""                  # entree | plat | dessert ; vide = déduit de la catégorie
 
 
 class MajPlat(BaseModel):
@@ -213,6 +215,8 @@ class MajPlat(BaseModel):
     plat_du_jour: Optional[bool] = None
     formats: Optional[list] = None     # remplace les tailles ; [] = repasser en prix unique
     stock: Optional[int] = None        # réappro : entier = unités ; null = repasser en illimité
+    station: Optional[str] = None      # cuisine | bar
+    service: Optional[str] = None      # entree | plat | dessert
 
 
 class ReordonnerPlats(BaseModel):
@@ -491,7 +495,7 @@ def creer_plat(restaurant_id: str, corps: PlatEntree, compte_id: str = Depends(c
     _exige_resto(compte_id, restaurant_id)
     p = stockage.creer_plat(compte_id, restaurant_id, corps.nom, corps.description,
                             corps.prix_cents, corps.photo, corps.plat_du_jour, corps.categorie,
-                            corps.formats, corps.stock)
+                            corps.formats, corps.stock, corps.station, corps.service)
     if not p:
         raise HTTPException(404, "Restaurant introuvable.")
     return p
@@ -704,7 +708,7 @@ async def service_creer_plat(restaurant_id: str, corps: PlatEntree,
     compte_id = resoudre_compte_resto(ctx, restaurant_id)
     p = stockage.creer_plat(compte_id, restaurant_id, corps.nom, corps.description,
                             corps.prix_cents, corps.photo, corps.plat_du_jour, corps.categorie,
-                            corps.formats, corps.stock)
+                            corps.formats, corps.stock, corps.station, corps.service)
     if not p:
         raise HTTPException(404, "Restaurant introuvable.")
     await _diffuser_carte_modifiee(restaurant_id, {"type": "carte_modifiee", "plat": p})
@@ -765,12 +769,13 @@ def service_supprimer_table(restaurant_id: str, table_id: str,
 
 # ---- Cuisine (file, statut, annulation) ----
 @app.get("/service/restaurants/{restaurant_id}/cuisine")
-def service_cuisine(restaurant_id: str, toutes: bool = False,
+def service_cuisine(restaurant_id: str, toutes: bool = False, station: str = "",
                     ctx: ContexteService = Depends(service_garde)):
     """File cuisine (commandes actives, ou toutes si `toutes=true`) — pour retrouver l'id
     d'une commande avant de la passer « prête » ou de l'annuler. Lecture seule."""
     compte_id = resoudre_compte_resto(ctx, restaurant_id)
-    cmds = stockage.lister_commandes_cuisine(compte_id, restaurant_id, actives_seulement=not toutes)
+    cmds = stockage.lister_commandes_cuisine(compte_id, restaurant_id, actives_seulement=not toutes,
+                                             station=station)
     return {"commandes": cmds or []}
 
 
@@ -820,9 +825,12 @@ def service_avis(restaurant_id: str, limite: int = 50,
 
 # ── Cuisine (vue restaurateur) ───────────────────────────────────
 @app.get("/restaurants/{restaurant_id}/cuisine")
-def file_cuisine(restaurant_id: str, toutes: bool = False, compte_id: str = Depends(compte_actuel)):
+def file_cuisine(restaurant_id: str, toutes: bool = False, station: str = "",
+                 compte_id: str = Depends(compte_actuel)):
+    """File d'une station : `?station=cuisine` ou `?station=bar` (vide = toutes)."""
     _exige_resto(compte_id, restaurant_id)
-    cmds = stockage.lister_commandes_cuisine(compte_id, restaurant_id, actives_seulement=not toutes)
+    cmds = stockage.lister_commandes_cuisine(compte_id, restaurant_id, actives_seulement=not toutes,
+                                             station=station)
     return {"commandes": cmds or []}
 
 
@@ -1186,6 +1194,12 @@ def front_back_office():
 @app.get("/cuisine", response_class=HTMLResponse)
 def front_cuisine():
     """Écran cuisine plein écran (file des commandes en direct)."""
+    return _page("cuisine.html")
+
+
+@app.get("/bar", response_class=HTMLResponse)
+def front_bar():
+    """Écran bar plein écran : même page que la cuisine, filtrée sur la station « bar »."""
     return _page("cuisine.html")
 
 

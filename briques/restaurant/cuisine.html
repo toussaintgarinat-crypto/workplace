@@ -6,7 +6,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cuisine</title>
+<title>Cuisine / Bar</title>
 <style>
   :root { --bg:#0d1119; --carte:#161d2b; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8;
           --accent:#7c83ff; --ok:#34d399; --prete:#fbbf24; }
@@ -37,6 +37,16 @@
   .etiq { font-size:.72rem; font-weight:700; padding:2px 8px; border-radius:6px; }
   .etiq.prete { color:var(--prete); background:rgba(251,191,36,.14); }
   .vide { color:var(--doux); text-align:center; padding:80px 20px; grid-column:1/-1; }
+  .sous { display:flex; gap:6px; padding:12px 20px 0; flex-wrap:wrap; }
+  .sous button { background:var(--carte); border:1px solid var(--bord); color:var(--doux); border-radius:999px; padding:7px 14px; cursor:pointer; font-weight:600; }
+  .sous button.on { color:var(--accent); border-color:var(--accent); }
+  .sous .n { margin-left:6px; background:var(--accent); color:#0d1119; border-radius:999px; padding:0 7px; font-size:.75rem; }
+  .sous .sep { flex:1; }
+  .port { display:flex; align-items:center; gap:10px; background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:10px 14px; }
+  .port .nom { flex:1; font-weight:600; } .port .svc { color:var(--doux); font-size:.75rem; }
+  .port button { width:38px; height:38px; border-radius:10px; border:1px solid var(--bord); background:transparent; color:var(--texte); font-size:1.2rem; cursor:pointer; }
+  .port .val { min-width:54px; text-align:center; font-size:1.25rem; font-weight:800; cursor:pointer; }
+  .port .val.zero { color:#ef4444; } .port .val.inf { color:var(--doux); font-weight:600; }
 </style>
 </head>
 <body>
@@ -45,6 +55,7 @@
   <h1 id="titre">Cuisine</h1>
   <div class="lang"><button data-l="fr">FR</button><button data-l="en">EN</button></div>
 </header>
+<div class="sous" id="sous"></div>
 <div class="grille" id="grille"></div>
 
 <script>
@@ -52,11 +63,15 @@ const T = {
   fr: { titre:"Cuisine — commandes en direct", table:"Table", prete:"Prête", servie:"Servie",
         en_cuisine:"En préparation", est_prete:"Prête à servir", vide:"Aucune commande en attente.",
         annul_titre:"Annuler cette commande", confirm_annul:"Annuler cette commande ? Elle sortira de la cuisine et de l'addition.",
-        pas_session:"Ouvrez l'écran cuisine depuis le back-office (session requise)." },
+        pas_session:"Ouvrez l'écran cuisine depuis le back-office (session requise).",
+        titre_bar:"Bar — commandes en direct", tous:"Tout", entree:"Entrées", plat:"Plats", dessert:"Desserts",
+        file:"Commandes", portions:"Portions du jour", illimite:"∞", saisir:"Portions restantes (vide = illimité) :", vide_port:"Aucun plat pour cette sélection." },
   en: { titre:"Kitchen — live orders", table:"Table", prete:"Ready", servie:"Served",
         en_cuisine:"Preparing", est_prete:"Ready to serve", vide:"No pending orders.",
         annul_titre:"Cancel this order", confirm_annul:"Cancel this order? It will leave the kitchen and the bill.",
-        pas_session:"Open the kitchen screen from the back-office (session required)." }
+        pas_session:"Open the kitchen screen from the back-office (session required).",
+        titre_bar:"Bar — live orders", tous:"All", entree:"Starters", plat:"Mains", dessert:"Desserts",
+        file:"Orders", portions:"Today's portions", illimite:"∞", saisir:"Portions left (empty = unlimited):", vide_port:"No dish for this selection." }
 };
 let lang = localStorage.getItem('resto_lang') || 'fr';
 const t = k => T[lang][k];
@@ -64,9 +79,12 @@ const params = new URLSearchParams(location.search);
 const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
 const session = localStorage.getItem('resto_session') || '';
 const $ = s => document.querySelector(s);
+const station = (params.get('station') || (location.pathname.startsWith('/bar') ? 'bar' : 'cuisine'));
+let vue = 'file', service = 'tous', commandes = [], plats = [];
+const H = () => ({'Content-Type':'application/json', Authorization:'Bearer '+session});
 
 document.querySelectorAll('.lang button').forEach(b=> b.onclick = ()=>{ lang=b.dataset.l; localStorage.setItem('resto_lang',lang); appliquer(); });
-function appliquer(){ document.documentElement.lang=lang; $('#titre').textContent=t('titre');
+function appliquer(){ document.documentElement.lang=lang; $('#titre').textContent=t(station==='bar'?'titre_bar':'titre'); document.title=$('#titre').textContent;
   document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l===lang)); charger(); }
 
 function heure(iso){ try{ return new Date(iso).toLocaleTimeString(lang==='fr'?'fr-FR':'en-GB',{hour:'2-digit',minute:'2-digit'}); }catch(e){ return ''; } }
@@ -74,16 +92,61 @@ function esc(s){ return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>
 
 async function charger(){
   if(!resto || !session){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
-  const r = await fetch(`/restaurants/${resto}/cuisine`, {headers:{Authorization:'Bearer '+session}});
-  if(!r.ok){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
-  rendre((await r.json()).commandes);
+  const [rc, rp] = await Promise.all([
+    fetch(`/restaurants/${resto}/cuisine?station=${station}`, {headers:H()}),
+    fetch(`/restaurants/${resto}/plats`, {headers:H()})]);
+  if(!rc.ok){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
+  commandes = (await rc.json()).commandes;
+  plats = rp.ok ? (await rp.json()).plats.filter(p=>p.station===station) : [];
+  afficher();
+}
+
+// Les lignes d'une commande filtrées par service ; la commande disparaît si plus aucune ligne.
+const lignesVisibles = c => c.lignes.filter(l => service==='tous' || l.service===service);
+const SERVICES = station==='bar' ? [] : ['tous','entree','plat','dessert'];
+
+function afficher(){
+  const compte = sv => commandes.filter(c=>c.lignes.some(l=>sv==='tous'||l.service===sv)).length;
+  const sous = SERVICES.map(sv=>`<button class="${vue==='file'&&service===sv?'on':''}" onclick="choisir('file','${sv}')">${t(sv)}<span class="n">${compte(sv)}</span></button>`).join('');
+  $('#sous').innerHTML = sous + `<span class="sep"></span>`
+    + `<button class="${vue==='portions'?'on':''}" onclick="choisir('portions',service)">${t('portions')}</button>`;
+  if(vue==='portions') rendrePortions(); else rendre(commandes.filter(c=>lignesVisibles(c).length));
+}
+window.choisir = (v, sv) => { vue=v; service = sv; afficher(); };
+
+function rendrePortions(){
+  const liste = plats.filter(p=>service==='tous'||p.service===service);
+  if(!liste.length){ $('#grille').innerHTML = `<div class="vide">${t('vide_port')}</div>`; return; }
+  $('#grille').innerHTML = liste.map(p=>{
+    const inf = p.stock===null||p.stock===undefined;
+    const cls = inf ? 'inf' : (p.stock<=0 ? 'zero' : '');
+    return `<div class="port"><div class="nom">${esc(p.nom)}<div class="svc">${esc(t(p.service))}</div></div>
+      <button onclick="portion('${p.id}',-1)">−</button>
+      <span class="val ${cls}" onclick="saisir('${p.id}')">${inf?t('illimite'):p.stock}</span>
+      <button onclick="portion('${p.id}',1)">+</button></div>`; }).join('');
+}
+window.portion = async (id, delta) => {
+  const p = plats.find(x=>x.id===id); if(!p) return;
+  const base = (p.stock===null||p.stock===undefined) ? 0 : p.stock;
+  await majStock(id, Math.max(0, base+delta));
+};
+window.saisir = async id => {
+  const p = plats.find(x=>x.id===id); if(!p) return;
+  const v = prompt(t('saisir'), p.stock ?? ''); if(v===null) return;
+  const n = v.trim()==='' ? null : Math.max(0, parseInt(v,10)); 
+  if(n!==null && Number.isNaN(n)) return;
+  await majStock(id, n);
+};
+async function majStock(id, stock){
+  await fetch(`/restaurants/${resto}/plats/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify({stock})});
+  charger();
 }
 
 function rendre(cmds){
   if(!cmds.length){ $('#grille').innerHTML = `<div class="vide">${t('vide')}</div>`; return; }
   $('#grille').innerHTML = cmds.map(c=>{
     const prete = c.statut==='prete';
-    const lignes = c.lignes.map(l=>`<li><b>${l.quantite}×</b> ${esc(l.nom_plat)}</li>`).join('');
+    const lignes = lignesVisibles(c).map(l=>`<li><b>${l.quantite}×</b> ${esc(l.nom_plat)}${l.notes?` <i style="color:var(--doux)">(${esc(l.notes)})</i>`:''}</li>`).join('');
     const etiq = prete ? `<span class="etiq prete">${t('est_prete')}</span>` : '';
     const avance = prete
       ? `<button class="b-servie" onclick="statut('${c.id}','servie')">${t('servie')}</button>`

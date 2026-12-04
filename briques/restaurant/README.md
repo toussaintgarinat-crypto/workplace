@@ -92,6 +92,18 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
   `DELETE /restaurants/{id}/commandes/{commande_id}`, **réservé au propriétaire** (404 sur le
   resto d'autrui), diffusé aux écrans cuisine et à la table.
 
+## Stations, services & portions du jour (v0.15.0, S267)
+
+- **Deux écrans** : `/cuisine` et `/bar` (même page, filtrée par station). Chaque plat porte une
+  `station` (`cuisine` | `bar`) et un `service` (`entree` | `plat` | `dessert`), **déduits de la
+  catégorie** (Boissons → bar, Desserts → dessert…) et modifiables plat par plat (back-office).
+- **Une commande par station** : un panier mixte (plat + bière) crée deux commandes pour le même
+  convive ; chaque écran ne voit que ses lignes et son statut « prête » est indépendant.
+  L'addition reste commune. `GET /restaurants/{id}/cuisine?station=bar|cuisine`.
+- **Sous-onglets Tout / Entrées / Plats / Desserts** à la cuisine, avec compteur.
+- **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
+  (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
+
 ## Avis clients par QR (v0.10.0)
 
 Le client laisse un **avis** (note **1–5 ⭐ + commentaire** optionnel) directement depuis la page

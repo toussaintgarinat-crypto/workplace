@@ -78,6 +78,7 @@ def _conn() -> sqlite3.Connection:
             categorie TEXT DEFAULT '',
             formats TEXT DEFAULT '[]',
             stock INTEGER,
+            station TEXT DEFAULT 'cuisine', service TEXT DEFAULT 'plat',
             disponible INTEGER NOT NULL DEFAULT 1, plat_du_jour INTEGER NOT NULL DEFAULT 0,
             ordre INTEGER NOT NULL DEFAULT 0, cree_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_plat_resto ON plats(restaurant_id);
@@ -85,7 +86,8 @@ def _conn() -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS commandes (
             id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, table_id TEXT NOT NULL,
             session_id INTEGER NOT NULL DEFAULT 1,
-            convive TEXT, statut TEXT NOT NULL DEFAULT 'en_cuisine', cree_le TEXT);
+            convive TEXT, statut TEXT NOT NULL DEFAULT 'en_cuisine', cree_le TEXT,
+            station TEXT NOT NULL DEFAULT 'cuisine');
         CREATE INDEX IF NOT EXISTS idx_cmd_resto ON commandes(restaurant_id);
         CREATE INDEX IF NOT EXISTS idx_cmd_table ON commandes(table_id);
 
@@ -161,6 +163,17 @@ def _conn() -> sqlite3.Connection:
         # Stock optionnel : NULL = illimité (défaut) ; entier = unités restantes,
         # décompté ATOMIQUEMENT à la commande (anti-survente) → rupture auto à 0.
         c.execute("ALTER TABLE plats ADD COLUMN stock INTEGER")
+    if "station" not in pcol:
+        # S267 : station (cuisine|bar) et service (entree|plat|dessert) d'un plat. Les plats
+        # existants sont rattrapés depuis leur catégorie (Boissons → bar, Desserts → dessert…).
+        c.execute("ALTER TABLE plats ADD COLUMN station TEXT DEFAULT 'cuisine'")
+        c.execute("ALTER TABLE plats ADD COLUMN service TEXT DEFAULT 'plat'")
+        for pr in c.execute("SELECT id, categorie FROM plats").fetchall():
+            c.execute("UPDATE plats SET station=?, service=? WHERE id=?",
+                      (domaine.deduire_station(pr["categorie"]),
+                       domaine.deduire_service(pr["categorie"]), pr["id"]))
+    if "station" not in _colonnes("commandes"):
+        c.execute("ALTER TABLE commandes ADD COLUMN station TEXT NOT NULL DEFAULT 'cuisine'")
     if "session_id" not in _colonnes("commandes"):
         c.execute("ALTER TABLE commandes ADD COLUMN session_id INTEGER NOT NULL DEFAULT 1")
     if "notes" not in _colonnes("lignes"):
@@ -528,13 +541,18 @@ def _plat_dict(r: sqlite3.Row) -> dict:
             "categorie": (r["categorie"] or "") if "categorie" in r.keys() else "",
             "formats": _formats_de(r),
             "stock": stock, "epuise": stock is not None and stock <= 0,
+            "station": (r["station"] if "station" in r.keys() else None) or "cuisine",
+            "service": (r["service"] if "service" in r.keys() else None) or "plat",
             "disponible": bool(r["disponible"]), "plat_du_jour": bool(r["plat_du_jour"]),
             "ordre": r["ordre"]}
 
 
 def creer_plat(compte_id: str, restaurant_id: str, nom: str, description: str = "",
                prix_cents: int = 0, photo: str = "", plat_du_jour: bool = False,
-               categorie: str = "", formats=None, stock=None) -> dict | None:
+               categorie: str = "", formats=None, stock=None,
+               station: str = "", service: str = "") -> dict | None:
+    station = domaine.normaliser_station(station, categorie)
+    service = domaine.normaliser_service(service, categorie)
     formats = _normaliser_formats(formats)
     stock = _normaliser_stock(stock)
     # Avec des formats, le prix de carte = « à partir de » (le moins cher).
@@ -547,11 +565,11 @@ def creer_plat(compte_id: str, restaurant_id: str, nom: str, description: str = 
         ordre = (c.execute("SELECT COALESCE(MAX(ordre), 0) + 1 FROM plats WHERE restaurant_id=?",
                            (restaurant_id,)).fetchone()[0])
         c.execute("""INSERT INTO plats (id, restaurant_id, nom, description, prix_cents, photo,
-                     categorie, formats, stock, disponible, plat_du_jour, ordre, cree_le)
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     categorie, formats, stock, station, service, disponible, plat_du_jour,
+                     ordre, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                   (pid, restaurant_id, nom.strip() or "Plat", description.strip(),
                    max(0, int(prix_cents)), photo.strip(), (categorie or "").strip(),
-                   json.dumps(formats, ensure_ascii=False), stock,
+                   json.dumps(formats, ensure_ascii=False), stock, station, service,
                    1, 1 if plat_du_jour else 0, ordre, _maintenant()))
         r = c.execute("SELECT * FROM plats WHERE id=?", (pid,)).fetchone()
     return _plat_dict(r)
@@ -606,14 +624,20 @@ def maj_plat(compte_id: str, restaurant_id: str, plat_id: str, champs: dict) -> 
             d["formats"] = _normaliser_formats(champs["formats"])
             if d["formats"]:                       # prix de carte = « à partir de »
                 d["prix_cents"] = min(f["prix_cents"] for f in d["formats"])
+        if "station" in champs and champs["station"] is not None:
+            d["station"] = domaine.normaliser_station(champs["station"], d["categorie"])
+        if "service" in champs and champs["service"] is not None:
+            d["service"] = domaine.normaliser_service(champs["service"], d["categorie"])
         # Stock : présent dans `champs` ⇒ on l'applique, y compris None (= réappro illimité).
         if "stock" in champs:
             d["stock"] = _normaliser_stock(champs["stock"])
             d["epuise"] = d["stock"] is not None and d["stock"] <= 0
         c.execute("""UPDATE plats SET nom=?, description=?, prix_cents=?, photo=?,
-                     categorie=?, formats=?, stock=?, disponible=?, plat_du_jour=? WHERE id=? AND restaurant_id=?""",
+                     categorie=?, formats=?, stock=?, station=?, service=?, disponible=?,
+                     plat_du_jour=? WHERE id=? AND restaurant_id=?""",
                   (d["nom"], d["description"], d["prix_cents"], d["photo"], d["categorie"],
                    json.dumps(d["formats"], ensure_ascii=False), d["stock"],
+                   d["station"], d["service"],
                    1 if d["disponible"] else 0, 1 if d["plat_du_jour"] else 0,
                    plat_id, restaurant_id))
     return d
@@ -674,7 +698,8 @@ def _ligne_depuis_item(c: sqlite3.Connection, restaurant_id: str, item: dict,
         nom_plat = f'{r["nom"]} ({choisi["taille"]})'
         prix = choisi["prix_cents"]
     return {"id": _id(), "plat_id": r["id"], "nom_plat": nom_plat, "prix_cents": prix,
-            "quantite": q, "notes": (item.get("notes") or "").strip()}
+            "quantite": q, "notes": (item.get("notes") or "").strip(),
+            "station": (r["station"] or "cuisine"), "service": (r["service"] or "plat")}
 
 
 def creer_commandes(restaurant_id: str, table_id: str, plats: list,
@@ -700,19 +725,25 @@ def creer_commandes(restaurant_id: str, table_id: str, plats: list,
                       if (l := _ligne_depuis_item(c, restaurant_id, it, ruptures))]
             if not lignes:
                 continue
-            cmd_id = _id()
-            c.execute("INSERT INTO commandes (id, restaurant_id, table_id, session_id, convive, "
-                      "statut, cree_le) VALUES (?,?,?,?,?,?,?)",
-                      (cmd_id, restaurant_id, table_id, session_id, convive, "en_cuisine",
-                       _maintenant()))
-            for l in lignes:
-                c.execute("INSERT INTO lignes (id, commande_id, plat_id, nom_plat, prix_cents, "
-                          "quantite, notes) VALUES (?,?,?,?,?,?,?)",
-                          (l["id"], cmd_id, l["plat_id"], l["nom_plat"], l["prix_cents"],
-                           l["quantite"], l["notes"]))
-            commandes.append({"id": cmd_id, "convive": convive, "statut": "en_cuisine",
-                              "lignes": lignes,
-                              "total_cents": sum(l["prix_cents"] * l["quantite"] for l in lignes)})
+            # S267 : une commande PAR station (cuisine / bar) — chaque écran ne voit que ses
+            # lignes et son statut « prête » est indépendant ; l'addition reste par convive.
+            for station in domaine.STATIONS:
+                sel = [l for l in lignes if l["station"] == station]
+                if not sel:
+                    continue
+                cmd_id = _id()
+                c.execute("INSERT INTO commandes (id, restaurant_id, table_id, session_id, "
+                          "convive, statut, cree_le, station) VALUES (?,?,?,?,?,?,?,?)",
+                          (cmd_id, restaurant_id, table_id, session_id, convive, "en_cuisine",
+                           _maintenant(), station))
+                for l in sel:
+                    c.execute("INSERT INTO lignes (id, commande_id, plat_id, nom_plat, "
+                              "prix_cents, quantite, notes) VALUES (?,?,?,?,?,?,?)",
+                              (l["id"], cmd_id, l["plat_id"], l["nom_plat"], l["prix_cents"],
+                               l["quantite"], l["notes"]))
+                commandes.append({"id": cmd_id, "convive": convive, "statut": "en_cuisine",
+                                  "station": station, "lignes": sel,
+                                  "total_cents": sum(l["prix_cents"] * l["quantite"] for l in sel)})
     if not commandes:
         return None
     return {"commandes": commandes, "ruptures": ruptures}
@@ -733,18 +764,25 @@ def creer_commande(restaurant_id: str, table_id: str, convive: str, plats: list)
 
 
 def _lignes_de(c: sqlite3.Connection, cmd_id: str) -> list:
-    rows = c.execute("SELECT id, plat_id, nom_plat, prix_cents, quantite, notes "
-                     "FROM lignes WHERE commande_id=?", (cmd_id,)).fetchall()
+    rows = c.execute("SELECT l.id, l.plat_id, l.nom_plat, l.prix_cents, l.quantite, l.notes, "
+                     "COALESCE(p.service, 'plat') AS service "
+                     "FROM lignes l LEFT JOIN plats p ON p.id = l.plat_id "
+                     "WHERE l.commande_id=?", (cmd_id,)).fetchall()
     return [dict(r) for r in rows]
 
 
-def lister_commandes_cuisine(compte_id: str, restaurant_id: str, actives_seulement: bool = True) -> list | None:
-    """File cuisine (vue restaurateur). Par défaut, masque les commandes déjà servies."""
+def lister_commandes_cuisine(compte_id: str, restaurant_id: str, actives_seulement: bool = True,
+                             station: str = "") -> list | None:
+    """File cuisine ou bar (vue restaurateur). Par défaut, masque les commandes déjà servies.
+    `station` (cuisine|bar) filtre ; vide = toutes les stations."""
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
         sql = "SELECT * FROM commandes WHERE restaurant_id=?"
         params = [restaurant_id]
+        if station in domaine.STATIONS:
+            sql += " AND station=?"
+            params.append(station)
         if actives_seulement:
             sql += " AND statut != 'servie'"
         sql += " ORDER BY cree_le"
@@ -754,7 +792,7 @@ def lister_commandes_cuisine(compte_id: str, restaurant_id: str, actives_seuleme
             t = c.execute("SELECT numero FROM tables WHERE id=?", (r["table_id"],)).fetchone()
             out.append({"id": r["id"], "table_id": r["table_id"],
                         "table_numero": t["numero"] if t else "?", "convive": r["convive"],
-                        "statut": r["statut"], "cree_le": r["cree_le"],
+                        "statut": r["statut"], "cree_le": r["cree_le"], "station": r["station"],
                         "lignes": _lignes_de(c, r["id"])})
     return out
 
