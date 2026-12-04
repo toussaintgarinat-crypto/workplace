@@ -38,6 +38,7 @@ import auth
 import domaine
 import carte_ia
 import geocodage
+import plan_ia
 import rail
 import souvenir
 import stockage
@@ -642,6 +643,22 @@ async def maj_table(restaurant_id: str, table_id: str, corps: MajTablePlan,
         raise HTTPException(404, "Table introuvable.")
     await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "plan_modifie"})
     return r
+
+
+class AnalysePlan(BaseModel):
+    images: list[str] = Field(..., max_length=plan_ia.MAX_IMAGES)
+
+
+@app.post("/restaurants/{restaurant_id}/salle/analyser")
+async def analyser_plan(restaurant_id: str, corps: AnalysePlan, compte_id: str = Depends(compte_actuel)):
+    """Propose un plan de salle depuis des images extraites d'une vidéo (PATRON seul, hors liste
+    blanche des rôles). Ne modifie rien : le patron valide puis applique côté interface."""
+    _exige_resto(compte_id, restaurant_id)
+    erreur = plan_ia.verifier_images(corps.images)
+    if erreur:
+        raise HTTPException(422, erreur)
+    _anti_abus(f"plan:{compte_id}")
+    return await plan_ia.proposer(corps.images)
 
 
 @app.post("/restaurants/{restaurant_id}/tables/{table_id}/appel/acquitter")

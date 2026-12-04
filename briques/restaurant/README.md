@@ -104,6 +104,20 @@ Quatre touches pour rendre le service plus humain — trois côté convives, une
 - **Portions du jour** : la cuisine (ou le bar) règle le stock de chaque plat depuis son écran
   (− / + / saisie, vide = illimité) ; chaque commande le décompte en direct (mécanisme v0.6.0).
 
+## Plan de salle depuis une vidéo (v0.20.0, S272)
+
+- En mode « Modifier le plan » (patron), **🎥 Depuis une vidéo** : on filme la salle **vide** ; le navigateur
+  extrait ~12 images (aucune vidéo n'est envoyée), le serveur (`POST /salle/analyser`, patron seul) les
+  soumet à un modèle capable de lire des images via la Gateway et renvoie une **proposition**.
+- La proposition s'affiche en tables fantômes (pointillés) ; le patron l'**applique** ou l'annule.
+  Appliquer remplit d'abord les tables non placées, crée les manquantes, ne déplace **jamais** une
+  table déjà placée. Positions **approximatives** : on ajuste ensuite au glisser-déposer.
+- Modèles essayés dans l'ordre (`PLAN_VISION_MODEL`, CSV) : `free/nvidia/nemotron-3.5-super-vl`
+  (mesuré : 5 tables sur 5 sur une image de test) puis `free/google/gemma-4-31b-it`. Repli
+  honnête : modèle indisponible ou réponse illisible → plan vide + message, jamais de table inventée.
+- Images validées (JPEG/PNG/WebP en data-URL uniquement — pas d'URL distante, 16 max, 700 Ko chacune).
+  Les images quittent la brique vers le modèle : d'où la consigne de filmer sans clients ni visages.
+
 ## Stock de produits, recettes & fournisseurs (v0.19.0, S271)
 
 - Onglet **Stock** (patron seul) : **produits** avec unité (kg, L, caisse…), stock, **seuil d'alerte**,

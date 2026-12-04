@@ -44,15 +44,18 @@
   #detail input, #detail select { background:var(--bg); color:var(--texte); border:1px solid var(--bord); border-radius:8px; padding:7px 10px; width:90px; }
   .vide { color:var(--doux); text-align:center; padding:60px 20px; }
   .err { color:#ef4444; min-height:1.2em; }
+  .tb.fantome { background:transparent; border:3px dashed #fbbf24; color:#fbbf24; pointer-events:none; opacity:.9; }
+  #propo { display:none; margin-top:12px; background:var(--carte); border:1px solid #fbbf24; border-radius:14px; padding:12px 16px; gap:10px; align-items:center; flex-wrap:wrap; }
 </style>
 </head>
 <body>
 <header>
   <span class="pastille off" id="pastille"></span><h1 id="titre">Salle</h1>
   <button class="btn" id="b-edit" style="display:none"></button>
+  <button class="btn" id="b-video" style="display:none"></button><input type="file" id="f-video" accept="video/*" capture="environment" style="display:none">
   <div class="legende" id="legende"></div>
 </header>
-<div class="zone"><div id="plan"></div><div id="plateau"></div><div id="detail"></div></div>
+<div class="zone"><div id="plan"></div><div id="plateau"></div><div id="propo"></div><div id="detail"></div></div>
 
 <script>
 const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fin:"Terminer",
@@ -60,12 +63,16 @@ const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fi
   places:"places", reste:"Reste", appel_serveur:"appelle le serveur", appel_addition:"demande l'addition",
   acquitter:"Appel traité", forme:"Forme", carree:"Carrée", ronde:"Ronde", rect:"Rectangle", nb_places:"Places", num:"N°",
   retirer:"Retirer du plan", non_placees:"Non placées (glisser sur le plan) :", pas_session:"Ouvrez la salle depuis le back-office ou connectez-vous.",
-  nom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Prénom ou code incorrect.", enreg:"OK" },
+  nom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Prénom ou code incorrect.", enreg:"OK",
+  video:"🎥 Depuis une vidéo", analyse:"Analyse de la vidéo…", appliquer:"Appliquer ce plan", annuler:"Annuler", propose:"tables repérées (positions APPROXIMATIVES : ajustez ensuite en les glissant). Les tables déjà placées ne bougent pas.",
+  consent:"Filmez la salle VIDE (sans clients ni visages) en la parcourant lentement. Environ 12 images seront envoyées à un modèle d'IA pour repérer les tables. Continuer ?", vidlu:"Vidéo illisible dans ce navigateur." },
  en:{ titre:"Floor — live tables", edit:"Edit plan", fin:"Done", libre:"Free", commande:"Ordered", en_repas:"Dining",
   a_encaisser:"To pay", a_cloturer:"To close", places:"seats", reste:"Due", appel_serveur:"is calling a waiter", appel_addition:"asks for the bill",
   acquitter:"Call handled", forme:"Shape", carree:"Square", ronde:"Round", rect:"Rectangle", nb_places:"Seats", num:"No.",
   retirer:"Remove from plan", non_placees:"Unplaced (drag onto the plan):", pas_session:"Open the floor from the back-office or sign in.",
-  nom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", enreg:"OK" } };
+  nom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", enreg:"OK",
+  video:"🎥 From a video", analyse:"Analysing the video…", appliquer:"Apply this plan", annuler:"Cancel", propose:"tables detected (APPROXIMATE positions: drag to adjust afterwards). Tables already placed do not move.",
+  consent:"Film the EMPTY room (no customers or faces), walking slowly. About 12 frames will be sent to an AI model to spot the tables. Continue?", vidlu:"This browser cannot read the video." } };
 const lang = localStorage.getItem('resto_lang') || 'fr'; const t = k => T[lang][k] ?? k;
 const params = new URLSearchParams(location.search);
 const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
@@ -77,12 +84,15 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const euro = c => (c/100).toFixed(2).replace('.',',')+' €';
 const STATUTS = ['libre','commande','en_repas','a_encaisser','a_cloturer'];
-let tables = [], edition = false, selection = null;
+let tables = [], edition = false, selection = null, proposition = null;
 
 $('#titre').textContent = t('titre');
 $('#legende').innerHTML = STATUTS.map(s=>`<span><i style="background:var(--${s})"></i>${t(s)}</span>`).join('');
 if(patron){ const b=$('#b-edit'); b.style.display=''; b.textContent=t('edit');
-  b.onclick=()=>{ edition=!edition; b.textContent=t(edition?'fin':'edit'); b.classList.toggle('on',edition); rendre(); }; }
+  b.onclick=()=>{ edition=!edition; b.textContent=t(edition?'fin':'edit'); b.classList.toggle('on',edition); if(!edition) proposition=null; rendre(); };
+  const bv=$('#b-video'); bv.textContent=t('video');
+  bv.onclick=()=>{ if(confirm(t('consent'))) $('#f-video').click(); };
+  $('#f-video').onchange=e=>{ if(e.target.files[0]) depuisVideo(e.target.files[0]); e.target.value=''; }; }
 
 async function charger(){
   if(!resto){ $('#plan').innerHTML=`<div class="vide">${t('pas_session')}</div>`; return; }
@@ -102,7 +112,14 @@ function elTable(tb, dansPlan){
 
 function rendre(){
   const placees = tables.filter(x=>x.x!==null && x.y!==null), libres = tables.filter(x=>x.x===null||x.y===null);
-  $('#plan').innerHTML = placees.map(x=>elTable(x,true)).join('') || `<div class="vide">${edition?'':'—'}</div>`;
+  $('#plan').innerHTML = placees.map(x=>elTable(x,true)).join('')
+    + (proposition||[]).map((p,i)=>`<div class="tb fantome ${p.forme}" style="left:${p.x}%;top:${p.y}%"><span>${i+1}</span><small>${p.places} ${t('places')}</small></div>`).join('')
+    || `<div class="vide">${edition?'':'—'}</div>`;
+  if(patron) $('#b-video').style.display = edition ? '' : 'none';
+  const po=$('#propo');
+  po.style.display = proposition ? 'flex' : 'none';
+  if(proposition) po.innerHTML = `<b>${proposition.length}</b> <span>${t('propose')}</span>
+    <button class="btn or" onclick="appliquerPlan()">${t('appliquer')}</button><button class="btn" onclick="proposition=null;rendre()">${t('annuler')}</button>`;
   $('#plateau').innerHTML = (patron && edition && libres.length) ? `<span>${t('non_placees')}</span>` + libres.map(x=>elTable(x,false)).join('') : '';
   document.querySelectorAll('.tb').forEach(el=> brancher(el));
   detail();
@@ -149,6 +166,50 @@ function detail(){
 }
 window.patch = patch;
 window.acquitter = async id => { await fetch(`/restaurants/${resto}/tables/${id}/appel/acquitter`, {method:'POST', headers:H()}); charger(); };
+
+
+// ── Plan depuis une vidéo (patron) : images extraites ICI, analyse côté serveur, validation manuelle ──
+async function imagesDeVideo(file){
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.src = URL.createObjectURL(file);
+  await new Promise((ok,ko)=>{ v.onloadedmetadata = ok; v.onerror = ()=>ko(new Error('video')); });
+  const d = isFinite(v.duration) ? v.duration : 0;
+  if(!d || !v.videoWidth) throw new Error('video');
+  const N = 12, w = Math.min(768, v.videoWidth), c = document.createElement('canvas');
+  c.width = w; c.height = Math.round(v.videoHeight*w/v.videoWidth);
+  const ctx = c.getContext('2d'), out = [];
+  for(let i=0;i<N;i++){
+    v.currentTime = d*(i+0.5)/N;
+    await new Promise(r=>{ v.onseeked = r; });
+    ctx.drawImage(v,0,0,c.width,c.height); out.push(c.toDataURL('image/jpeg',0.7));
+  }
+  URL.revokeObjectURL(v.src); return out;
+}
+async function depuisVideo(file){
+  const po = $('#propo'); po.style.display='flex'; po.textContent = t('analyse');
+  try{
+    const images = await imagesDeVideo(file);
+    const r = await fetch(`/restaurants/${resto}/salle/analyser`, {method:'POST', headers:H(), body:JSON.stringify({images})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ po.textContent = d.detail || 'Erreur'; return; }
+    if(!d.tables.length){ po.textContent = d.note || '—'; return; }
+    proposition = d.tables; rendre();
+  }catch(e){ po.textContent = t('vidlu'); }
+}
+window.appliquerPlan = async ()=>{
+  const num = x=>parseInt(String(x.numero).replace(/\D/g,''))||0;
+  const libres = tables.filter(x=>x.x===null||x.y===null).sort((a,b)=>num(a)-num(b));
+  let prochain = Math.max(0, ...tables.map(num)) + 1;
+  for(const p of proposition){
+    let tb = libres.shift();
+    if(!tb){
+      const r = await fetch(`/restaurants/${resto}/tables`, {method:'POST', headers:H(), body:JSON.stringify({numero:String(prochain++)})});
+      if(!r.ok) continue; tb = await r.json();
+    }
+    await fetch(`/restaurants/${resto}/tables/${tb.id}`, {method:'PATCH', headers:H(), body:JSON.stringify({x:p.x, y:p.y, forme:p.forme, places:p.places})});
+  }
+  proposition = null; charger();
+};
 
 function formulaire(){
   $('#plan').innerHTML = `<div style="max-width:320px;margin:40px auto;display:grid;gap:8px">
