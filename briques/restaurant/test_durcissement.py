@@ -1,0 +1,105 @@
+"""S273 — durcissement : verrou par station, /sante dynamique, audit des routes publiques."""
+import json
+import pathlib
+import uuid
+
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+import main
+
+client = TestClient(main.app)
+
+
+def _patron():
+    r = client.post("/auth/inscription", json={
+        "email": f"du-{uuid.uuid4().hex[:8]}@exemple.fr", "mot_de_passe": "motdepasse1",
+        "nom_restaurant": "Chez Dur"}).json()
+    return {"Authorization": f"Bearer {r['session']}"}, r["restaurant"]["id"]
+
+
+def _membre(h, resto, nom, role):
+    assert client.post(f"/restaurants/{resto}/equipe", headers=h,
+                       json={"nom": nom, "role": role, "code": "1234"}).status_code == 200
+    c = client.post("/auth/equipe", json={"restaurant_id": resto, "nom": nom, "code": "1234"}).json()
+    return {"Authorization": f"Bearer {c['session']}"}
+
+
+def _commande_mixte(h, resto):
+    table = client.post(f"/restaurants/{resto}/tables", headers=h, json={"numero": "1"}).json()
+    plat = client.post(f"/restaurants/{resto}/plats", headers=h,
+                       json={"nom": "Steak", "prix_cents": 2000, "categorie": "Plats"}).json()
+    biere = client.post(f"/restaurants/{resto}/plats", headers=h,
+                        json={"nom": "Bière", "prix_cents": 500, "categorie": "Boissons"}).json()
+    r = client.post(f"/t/{table['code']}/commander", json={"convive": "Sarah", "plats": [
+        {"plat_id": plat["id"], "quantite": 1}, {"plat_id": biere["id"], "quantite": 1}]})
+    assert r.status_code == 200, r.text
+    cmds = client.get(f"/restaurants/{resto}/cuisine", headers=h).json()["commandes"]
+    return {c["station"]: c["id"] for c in cmds}
+
+
+def test_verrou_station_cuisinier_et_barman():
+    h, resto = _patron()
+    par_station = _commande_mixte(h, resto)
+    assert set(par_station) == {"cuisine", "bar"}
+    cuisinier = _membre(h, resto, "Cathy", "cuisinier")
+    barman = _membre(h, resto, "Bob", "barman")
+    url = lambda cid: f"/restaurants/{resto}/commandes/{cid}/statut"
+    # Le cuisinier ne touche pas au bar, le barman pas à la cuisine.
+    assert client.post(url(par_station["bar"]), headers=cuisinier, json={"statut": "prete"}).status_code == 403
+    assert client.post(url(par_station["cuisine"]), headers=barman, json={"statut": "prete"}).status_code == 403
+    # Chacun gère sa station.
+    assert client.post(url(par_station["cuisine"]), headers=cuisinier, json={"statut": "prete"}).status_code == 200
+    assert client.post(url(par_station["bar"]), headers=barman, json={"statut": "prete"}).status_code == 200
+    # Le patron garde la main sur tout.
+    assert client.post(url(par_station["bar"]), headers=h, json={"statut": "servie"}).status_code == 200
+
+
+def test_sante_lit_la_version_du_manifeste():
+    attendu = json.loads((pathlib.Path(main.__file__).parent / "manifest.json").read_text())["version"]
+    assert client.get("/sante").json()["version"] == attendu
+    assert main.app.version == attendu
+
+
+# Routes SANS authentification de compte : chacune est justifiée ici. Toute nouvelle route
+# publique non listée fait échouer le test suivant (revue obligatoire).
+PUBLIQUES = {
+    ("GET", "/sante"): "sonde de santé",
+    ("POST", "/auth/inscription"): "création de compte",
+    ("POST", "/auth/connexion"): "connexion patron",
+    ("POST", "/auth/equipe"): "connexion équipe (nom+code)",
+    ("GET", "/t/{code}"): "client : sa table (code secret du QR)",
+    ("POST", "/t/{code}/demarrer"): "client : sa table",
+    ("POST", "/t/{code}/rejoindre"): "client : sa table",
+    ("POST", "/t/{code}/commander"): "client : sa table",
+    ("POST", "/t/{code}/appeler"): "client : sa table",
+    ("GET", "/t/{code}/addition"): "client : sa table",
+    ("POST", "/t/{code}/payer"): "client : sa table",
+    ("POST", "/t/{code}/nommer"): "client : sa table",
+    ("GET", "/t/{code}/resume"): "client : sa table",
+    ("POST", "/t/{code}/avis"): "client : sa table",
+    ("GET", "/manipulation_directe.js"): "asset statique",
+    ("GET", "/"): "page statique",
+    ("GET", "/r/{restaurant_id}/vente"): "carte publique emporter/livraison",
+    ("POST", "/r/{restaurant_id}/vente/adresse"): "vente à distance : vérif zone",
+    ("POST", "/r/{restaurant_id}/vente/commander"): "vente à distance : création",
+    ("GET", "/r/{restaurant_id}/vente/suivi/{code}"): "suivi par code secret de la vente",
+    ("GET", "/commander/{restaurant_id}"): "page statique",
+    ("GET", "/cuisine"): "page statique (données derrière auth)",
+    ("GET", "/salle"): "page statique (données derrière auth)",
+    ("GET", "/bar"): "page statique (données derrière auth)",
+    ("GET", "/carte/{code}"): "page statique client",
+}
+
+
+def test_aucune_route_publique_non_justifiee():
+    trouvees = set()
+    for r in main.app.routes:
+        if not isinstance(r, APIRoute):
+            continue
+        deps = [d.call.__name__ for d in r.dependant.dependencies]
+        if "compte_actuel" in deps or "service_garde" in deps:
+            continue
+        for m in r.methods:
+            trouvees.add((m, r.path))
+    assert trouvees == set(PUBLIQUES), (trouvees ^ set(PUBLIQUES))

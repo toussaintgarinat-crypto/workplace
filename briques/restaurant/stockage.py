@@ -891,12 +891,20 @@ def lister_commandes_cuisine(compte_id: str, restaurant_id: str, actives_seuleme
     return out
 
 
-def maj_statut_commande(compte_id: str, restaurant_id: str, commande_id: str, statut: str) -> dict | None:
+def maj_statut_commande(compte_id: str, restaurant_id: str, commande_id: str, statut: str,
+                        station: str = "") -> dict | str | None:
+    """`station` non vide : verrou (cuisinier/barman) → "autre_station" si la commande
+    appartient à une autre station."""
     if statut not in ("en_cuisine", "prete", "servie"):
         return None
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
+        if station:
+            cr = c.execute("SELECT station FROM commandes WHERE id=? AND restaurant_id=?",
+                           (commande_id, restaurant_id)).fetchone()
+            if cr and cr["station"] != station:
+                return "autre_station"
         cur = c.execute("UPDATE commandes SET statut=? WHERE id=? AND restaurant_id=?",
                         (statut, commande_id, restaurant_id))
         if cur.rowcount == 0:

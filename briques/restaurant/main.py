@@ -22,6 +22,7 @@ import logging
 import os
 import sqlite3
 from datetime import datetime, timedelta
+import json
 from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -45,7 +46,16 @@ import stockage
 import vente_distance as vd
 from temps_reel import diffuseur
 
-app = FastAPI(title="Restaurant — commande & paiement à table", version="0.12.0")
+def _lire_version() -> str:
+    """Version unique = celle du manifeste (plus de numéro en dur qui dérive)."""
+    try:
+        return json.loads((Path(__file__).parent / "manifest.json").read_text())["version"]
+    except Exception:
+        return "inconnue"
+
+
+VERSION = _lire_version()
+app = FastAPI(title="Restaurant — commande & paiement à table", version=VERSION)
 
 # Origines navigateur autorisées (CSV via CORS_ORIGINS). Défaut "*" = dev/démo.
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()] or ["*"]
@@ -332,7 +342,7 @@ class AvisEntree(BaseModel):
 # ── Santé ────────────────────────────────────────────────────────
 @app.get("/sante")
 def sante():
-    return {"ok": True, "brique": "restaurant", "version": "0.11.0"}
+    return {"ok": True, "brique": "restaurant", "version": VERSION}
 
 
 # ── Auth ─────────────────────────────────────────────────────────
@@ -1020,9 +1030,13 @@ def file_cuisine(request: Request, restaurant_id: str, toutes: bool = False, sta
 
 
 async def _changer_statut_commande(compte_id: str, restaurant_id: str,
-                                   commande_id: str, statut: str) -> dict:
-    """Change le statut d'une commande (règle partagée) + diffusion cuisine & table."""
-    res = stockage.maj_statut_commande(compte_id, restaurant_id, commande_id, statut)
+                                   commande_id: str, statut: str, station: str = "") -> dict:
+    """Change le statut d'une commande (règle partagée) + diffusion cuisine & table.
+    `station` non vide = verrou : la commande doit appartenir à cette station (403 sinon)."""
+    res = stockage.maj_statut_commande(compte_id, restaurant_id, commande_id, statut,
+                                       station=station)
+    if res == "autre_station":
+        raise HTTPException(403, "Cette commande n'est pas de votre station.")
     if not res:
         raise HTTPException(404, "Commande introuvable ou statut invalide.")
     await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id),
@@ -1048,10 +1062,12 @@ async def _annuler_commande(compte_id: str, restaurant_id: str, commande_id: str
 
 
 @app.post("/restaurants/{restaurant_id}/commandes/{commande_id}/statut")
-async def changer_statut(restaurant_id: str, commande_id: str, corps: StatutCommande,
-                         compte_id: str = Depends(compte_actuel)):
+async def changer_statut(request: Request, restaurant_id: str, commande_id: str,
+                         corps: StatutCommande, compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
-    return await _changer_statut_commande(compte_id, restaurant_id, commande_id, corps.statut)
+    station = domaine.STATION_DU_ROLE.get(_role_equipe(request) or "", "")
+    return await _changer_statut_commande(compte_id, restaurant_id, commande_id, corps.statut,
+                                          station=station)
 
 
 @app.delete("/restaurants/{restaurant_id}/commandes/{commande_id}")
