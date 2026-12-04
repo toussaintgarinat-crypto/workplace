@@ -298,6 +298,12 @@ le plat reste à prix unique (comportement inchangé). Édition dans le back-off
 **Formats** : `25cl=3.50, 50cl=7, 1L=13, Girafe 2,5L=28` ; vider = repasser en prix unique) et via
 les capacités `restaurant_plat_ajouter/_modifier` (param `formats`). Stockés en JSON sur le plat.
 
+## Durcissement (v0.21.0, S273)
+- **Verrou par station** : un cuisinier ne change que les commandes `cuisine`, un barman que `bar` (403 sinon) ; le patron garde la main. Vaut aussi pour les commandes d'emporter/livraison.
+- **Audit des routes publiques** (`test_durcissement.py`) : toute route sans compte est listée et justifiée ; une nouvelle route non listée fait échouer le test. Un QR ne donne accès qu'à SA table (autres tables, jetons croisés, surfaces staff).
+- **`/sante`** lit la version dans `manifest.json`.
+- **RGPD** : une vente terminée/annulée depuis plus de `retention_jours` (défaut 30, 1–3650, réglable dans Livraison) perd nom, téléphone, adresse, position, notes (et le prénom recopié dans ses commandes). Montants et lignes conservés. La purge s'exécute à la lecture des ventes et à la création d'une vente (pas de tâche de fond).
+
 ## Multi-tenant (cloisonnement)
 
 `Compte → Restaurant(s) → Tables / Plats / Commandes / Paiements`. Toute lecture/écriture

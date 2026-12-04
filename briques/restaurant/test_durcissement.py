@@ -103,3 +103,62 @@ def test_aucune_route_publique_non_justifiee():
         for m in r.methods:
             trouvees.add((m, r.path))
     assert trouvees == set(PUBLIQUES), (trouvees ^ set(PUBLIQUES))
+
+
+# ── Audit clients : un QR ne donne accès qu'à SA table ───────────────────────────
+def _resto_avec_tables(nb=2):
+    h, resto = _patron()
+    plat = client.post(f"/restaurants/{resto}/plats", headers=h,
+                       json={"nom": "Plat", "prix_cents": 1000, "categorie": "Plats"}).json()
+    tables = [client.post(f"/restaurants/{resto}/tables", headers=h, json={"numero": str(i + 1)}).json()
+              for i in range(nb)]
+    return h, resto, plat, tables
+
+
+def test_un_qr_ne_montre_que_sa_table():
+    h, resto, plat, (t1, t2) = _resto_avec_tables()
+    client.post(f"/t/{t2['code']}/commander", json={"convive": "Voisin-secret", "plats": [
+        {"plat_id": plat["id"], "quantite": 3}]})
+    for route in (f"/t/{t1['code']}", f"/t/{t1['code']}/addition"):
+        corps = client.get(route).text
+        assert "Voisin-secret" not in corps
+        assert t2["code"] not in corps and t2["id"] not in corps
+    add = client.get(f"/t/{t1['code']}/addition").json()
+    assert add["total_cents"] == 0
+    # Le client ne voit aucun champ interne.
+    vue = client.get(f"/t/{t1['code']}").text.lower()
+    for interdit in ("compte_id", "mot_de_passe", "jeton_version", "email", "hash"):
+        assert interdit not in vue, interdit
+
+
+def test_codes_inconnus_donnent_404_partout():
+    for m, r in (("get", "/t/zzz"), ("get", "/t/zzz/addition"), ("get", "/t/zzz/resume"),
+                 ("post", "/t/zzz/commander"), ("post", "/t/zzz/payer"), ("post", "/t/zzz/avis"),
+                 ("post", "/t/zzz/appeler"), ("post", "/t/zzz/nommer")):
+        rep = getattr(client, m)(r, **({"json": {}} if m == "post" else {}))
+        assert rep.status_code in (404, 422), (r, rep.status_code)
+        assert rep.status_code != 200
+
+
+def test_jeton_d_une_table_refuse_sur_une_autre_table_a_code_requis():
+    h, resto, plat, (t1, t2) = _resto_avec_tables()
+    client.patch(f"/restaurants/{resto}", headers=h, json={"pin_requis": True})
+    d1 = client.post(f"/t/{t1['code']}/demarrer", json={}).json()
+    client.post(f"/t/{t2['code']}/demarrer", json={})
+    jeton1 = main.auth.creer_jeton_table(t1["id"], 1)
+    hdr = {"X-Table-Session": jeton1}
+    assert client.get(f"/t/{t1['code']}/addition", headers=hdr).status_code == 200
+    assert client.get(f"/t/{t2['code']}/addition", headers=hdr).status_code == 403
+    assert client.get(f"/t/{t2['code']}/addition").status_code == 403
+    assert client.post(f"/t/{t2['code']}/commander", headers=hdr, json={
+        "convive": "x", "plats": [{"plat_id": plat["id"], "quantite": 1}]}).status_code == 403
+
+
+def test_surfaces_staff_refusent_l_anonyme_et_le_jeton_de_table():
+    h, resto, plat, (t1, _) = _resto_avec_tables()
+    jeton = main.auth.creer_jeton_table(t1["id"], 1)
+    for hdr in ({}, {"Authorization": "Bearer " + jeton}):
+        for route in (f"/restaurants/{resto}/cuisine", f"/restaurants/{resto}/tables",
+                      f"/restaurants/{resto}/ventes", f"/restaurants/{resto}/avis",
+                      f"/restaurants/{resto}/tables/{t1['id']}/addition"):
+            assert client.get(route, headers=hdr).status_code in (401, 403), route

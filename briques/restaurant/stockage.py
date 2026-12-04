@@ -1361,6 +1361,25 @@ def _purger_ventes_expirees(c: sqlite3.Connection, restaurant_id: str) -> None:
         c.execute("UPDATE ventes SET statut='annulee', maj_le=? WHERE id=?", (_maintenant(), v["id"]))
 
 
+def _anonymiser_ventes_anciennes(c: sqlite3.Connection, restaurant_id: str) -> None:
+    """RGPD : une vente TERMINÉE ou ANNULÉE depuis plus de `retention_jours` perd nom, téléphone,
+    adresse, position et notes (y compris le prénom recopié dans ses commandes). Montants,
+    lignes et statut restent : la comptabilité n'est pas touchée. Idempotent."""
+    r = c.execute("SELECT vente_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    if not r:
+        return
+    jours = _cfg_depuis_ligne(r)["retention_jours"]
+    limite = (datetime.now(timezone.utc) - timedelta(days=jours)).isoformat()
+    ids = [v["id"] for v in c.execute(
+        "SELECT id FROM ventes WHERE restaurant_id=? AND statut IN ('terminee','annulee') "
+        "AND maj_le < ? AND (client_nom != '' OR client_tel != '' OR COALESCE(adresse,'') != '' "
+        "OR COALESCE(notes,'') != '' OR lat IS NOT NULL)", (restaurant_id, limite)).fetchall()]
+    for vid in ids:
+        c.execute("UPDATE ventes SET client_nom='', client_tel='', adresse='', notes='', "
+                  "lat=NULL, lon=NULL WHERE id=?", (vid,))
+        c.execute("UPDATE commandes SET convive='' WHERE vente_id=?", (vid,))
+
+
 def reserver_vente(restaurant_id: str, cfg: dict, ouvert: bool, mode: str, client_nom: str,
                    client_tel: str, adresse: str, position: dict | None, distance_km: float | None,
                    pret_pour: str, notes: str, items: list) -> dict:
@@ -1371,6 +1390,7 @@ def reserver_vente(restaurant_id: str, cfg: dict, ouvert: bool, mode: str, clien
     ruptures: list[str] = []
     with _conn() as c:
         _purger_ventes_expirees(c, restaurant_id)
+        _anonymiser_ventes_anciennes(c, restaurant_id)
         lignes = []
         for it in items:
             l = _ligne_depuis_item(c, restaurant_id, it, ruptures)
@@ -1474,6 +1494,7 @@ def lister_ventes(compte_id: str, restaurant_id: str, actives_seulement: bool = 
         if not _possede(c, compte_id, restaurant_id):
             return None
         _purger_ventes_expirees(c, restaurant_id)
+        _anonymiser_ventes_anciennes(c, restaurant_id)
         sql = "SELECT * FROM ventes WHERE restaurant_id=? AND paye_le IS NOT NULL"
         if actives_seulement:
             sql += " AND statut IN ('en_preparation','prete','en_livraison')"

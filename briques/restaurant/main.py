@@ -1584,6 +1584,7 @@ class MajVenteCfg(BaseModel):
     en_pause: Optional[bool] = None
     horaires: Optional[dict] = None
     fuseau: Optional[str] = None
+    retention_jours: Optional[int] = None
 
 
 class LigneVente(BaseModel):

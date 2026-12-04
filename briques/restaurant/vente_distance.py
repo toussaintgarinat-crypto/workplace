@@ -26,6 +26,7 @@ CONFIG_DEFAUT = {
     "rayon_km": 3.0, "frais_cents": 0, "franco_cents": 0, "minimum_cents": 0,
     "prep_min": 20, "trajet_min": 15, "en_pause": False,
     "fuseau": "Europe/Paris", "horaires": {},
+    "retention_jours": 30,     # RGPD : anonymisation des ventes terminées après N jours
 }
 
 
@@ -151,6 +152,8 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
         cfg["trajet_min"] = _entier(brut["trajet_min"], cfg["trajet_min"], 0, 240)
     if "horaires" in brut and brut["horaires"] is not None:
         cfg["horaires"] = normaliser_horaires(brut["horaires"])
+    if "retention_jours" in brut and brut["retention_jours"] is not None:
+        cfg["retention_jours"] = _entier(brut["retention_jours"], cfg["retention_jours"], 1, 3650)
     if "fuseau" in brut and brut["fuseau"]:
         cfg["fuseau"] = str(brut["fuseau"]).strip()[:64]
     return cfg
