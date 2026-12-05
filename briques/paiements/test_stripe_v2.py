@@ -125,3 +125,16 @@ def test_v2_lit_la_reponse_stripe_du_sdk_12_corps_json_dans_data():
     s = fournisseurs.Stripe.__new__(fournisseurs.Stripe)
     s._client_v2 = _Client()
     assert s._v2("get", "/v2/core/accounts/acct_v2_9") == {"id": "acct_v2_9"}
+
+
+def test_v2_accepte_aussi_un_corps_deja_decode():
+    class _Reponse:
+        data = {"id": "acct_v2_8"}       # le SDK 12 renvoie le corps déjà décodé
+
+    class _Client:
+        def raw_request(self, methode, url, **params):
+            return _Reponse()
+
+    s = fournisseurs.Stripe.__new__(fournisseurs.Stripe)
+    s._client_v2 = _Client()
+    assert s._v2("get", "/v2/core/accounts/acct_v2_8") == {"id": "acct_v2_8"}
