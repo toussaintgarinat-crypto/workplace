@@ -8,7 +8,7 @@ d'autres prestataires plus tard. Deux fournisseurs :
                démo, les tests et le développement souverain.
   • `Stripe` : réel, **mode test** dès qu'une clé `sk_test_`/`rk_test_` est fournie (LIVE =
                clé `sk_live_` + validation plateforme Stripe + KYC vendeurs = étape externe).
-               Connect via **controller properties** (recommandation Stripe : pas le label legacy
+               Connect via **Accounts v2** (S274 ; configuration `recipient`, pas le label legacy
                « Express ») + **destination charges** (`transfer_data.destination` +
                `application_fee_amount` = la commission plateforme). Import `stripe` PARESSEUX :
                le mock et les tests tournent sans le SDK installé.
@@ -27,6 +27,9 @@ import time
 import domaine
 
 PUBLIC_URL = os.getenv("PAIEMENTS_PUBLIC_URL", "http://localhost:6020")
+# Accounts v2 (S274) : Stripe l'exige pour les nouvelles plateformes Connect. Le compte y répond
+# aujourd'hui sous une version `.preview` ; surchargeable sans rebuild si Stripe la fige.
+STRIPE_V2_VERSION = os.getenv("STRIPE_V2_VERSION", "2026-09-30.preview")
 
 
 def _ref(prefixe: str) -> str:
@@ -98,44 +101,65 @@ class Stripe:
     def __init__(self, cle: str):
         import stripe  # paresseux : seul le vrai rail charge le SDK
         self._stripe = stripe
-        stripe.api_key = cle
+        stripe.api_key = cle                       # API v1 : paiements, remboursements
+        # Client dédié à l'API v2 (comptes connectés) : version `.preview` propre à ces appels,
+        # sans toucher à la version utilisée pour les paiements v1.
+        self._client_v2 = stripe.StripeClient(cle, stripe_version=STRIPE_V2_VERSION)
+
+    # ── Couture API v2 (le SDK 12 n'a pas les helpers `v2.core.accounts` : on passe par
+    #    `raw_request`, qui détecte `/v2/` et envoie du JSON). Seule méthode à substituer en test.
+    def _v2(self, methode: str, url: str, **params) -> dict:
+        r = self._client_v2.raw_request(methode, url, **params)
+        return r.to_dict() if hasattr(r, "to_dict") else dict(r)
 
     def creer_compte(self, infos: dict) -> dict:
-        # Controller properties : la plateforme assume les pertes et collecte les exigences ;
-        # le vendeur a un tableau de bord « express ». (Stripe recommande Accounts v2 pour les
-        # nouvelles plateformes — à confirmer lors du branchement LIVE ; l'API controller est le
-        # bon vocabulaire entre-temps.)
-        acct = self._stripe.Account.create(
-            country=infos.get("pays", "FR"),
-            email=infos.get("email") or None,
-            controller={
-                "losses": {"payments": "application"},
-                "fees": {"payer": "application"},
-                "stripe_dashboard": {"type": "express"},
-                "requirement_collection": "stripe",
-            },
-            capabilities={"card_payments": {"requested": True},
-                          "transfers": {"requested": True}},
+        # Accounts v2 : configuration `recipient` (reçoit les transferts = destination charges),
+        # la plateforme assume pertes et frais, le vendeur a un tableau de bord « express ».
+        # `contact_email` est OBLIGATOIRE avec `recipient` : celui du vendeur, sinon le contact
+        # par défaut de la plateforme (PAIEMENTS_EMAIL_DEFAUT) ; jamais d'adresse inventée.
+        email = (infos.get("email") or os.getenv("PAIEMENTS_EMAIL_DEFAUT") or "").strip()
+        if not email:
+            raise ValueError("email requis : Stripe exige un contact pour un compte connecté "
+                             "(renseignez `email` ou PAIEMENTS_EMAIL_DEFAUT).")
+        acct = self._v2(
+            "post", "/v2/core/accounts",
+            display_name=infos.get("nom") or "Vendeur",
+            contact_email=email,
+            dashboard="express",
+            identity={"country": (infos.get("pays") or "FR").lower()},
+            defaults={"responsibilities": {"fees_collector": "application",
+                                           "losses_collector": "application"}},
+            configuration={"recipient": {"capabilities": {
+                "stripe_balance": {"stripe_transfers": {"requested": True}}}}},
             metadata={"solution": infos.get("solution", "")},
         )
-        return {"ref_externe": acct.id, "statut": self._statut(acct)}
+        return {"ref_externe": acct["id"], "statut": domaine.COMPTE_INCOMPLET}
 
     def lien_onboarding(self, compte: dict) -> dict:
-        lien = self._stripe.AccountLink.create(
+        lien = self._v2(
+            "post", "/v2/core/account_links",
             account=compte["ref_externe"],
-            refresh_url=f"{PUBLIC_URL}/comptes-connectes/{compte['id']}/onboarding",
-            return_url=f"{PUBLIC_URL}/comptes-connectes/{compte['id']}",
-            type="account_onboarding",
+            use_case={"type": "account_onboarding", "account_onboarding": {
+                "configurations": ["recipient"],
+                "refresh_url": f"{PUBLIC_URL}/comptes-connectes/{compte['id']}/onboarding",
+                "return_url": f"{PUBLIC_URL}/comptes-connectes/{compte['id']}",
+            }},
         )
-        return {"url": lien.url, "mode": "stripe"}
+        return {"url": lien["url"], "mode": "stripe"}
 
     def statut_compte(self, compte: dict) -> dict:
-        acct = self._stripe.Account.retrieve(compte["ref_externe"])
+        acct = self._v2("get", f"/v2/core/accounts/{compte['ref_externe']}",
+                        include=["configuration.recipient"])
         statut = self._statut(acct)
         return {"statut": statut, "peut_encaisser": domaine.compte_peut_encaisser(statut)}
 
-    def _statut(self, acct) -> str:
-        return domaine.COMPTE_ACTIF if getattr(acct, "charges_enabled", False) else domaine.COMPTE_INCOMPLET
+    @staticmethod
+    def _statut(acct: dict) -> str:
+        """Actif ⇔ la capacité de RECEVOIR des transferts est active (c'est elle qui rend les
+        destination charges possibles)."""
+        cap = (((acct.get("configuration") or {}).get("recipient") or {})
+               .get("capabilities") or {}).get("stripe_balance", {}).get("stripe_transfers", {})
+        return domaine.COMPTE_ACTIF if cap.get("status") == "active" else domaine.COMPTE_INCOMPLET
 
     def creer_paiement(self, compte: dict, montant_cents: int, devise: str,
                        commission_cents: int, description: str) -> dict:

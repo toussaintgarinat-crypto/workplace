@@ -101,8 +101,11 @@ def config(_sol: str = Depends(solution_actuelle)):
 def creer_compte(corps: CompteEntree, sol: str = Depends(solution_actuelle)):
     """Crée un compte connecté (un vendeur, ex. un restaurateur) chez le fournisseur, puis le
     persiste pour cette solution. Statut initial : onboarding à terminer."""
-    res = fournisseurs.fournisseur().creer_compte(
-        {"nom": corps.nom, "email": corps.email, "pays": corps.pays, "solution": sol})
+    try:
+        res = fournisseurs.fournisseur().creer_compte(
+            {"nom": corps.nom, "email": corps.email, "pays": corps.pays, "solution": sol})
+    except ValueError as e:                       # donnée manquante exigée par le fournisseur
+        raise HTTPException(422, str(e))
     compte = stockage.creer_compte(sol, res["ref_externe"], res["statut"],
                                    nom=corps.nom, email=corps.email, pays=corps.pays)
     return compte

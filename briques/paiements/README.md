@@ -26,7 +26,7 @@ Le SDK `stripe` est importé **paresseusement** : le mock et les tests tournent 
 
 ### Bonnes pratiques Stripe suivies
 - **Onboarding hébergé** (Account Links) : on ne collecte **aucune PII** nous-mêmes.
-- **Controller properties** (pas le label legacy « Express ») : la plateforme assume les pertes et
+- **Accounts v2** (`/v2/core/accounts`, S274 — Stripe ne recommande plus `/v1/accounts` et le refuse sur les plateformes récentes) : configuration `recipient` + capacité `stripe_balance.stripe_transfers`, `dashboard: express`. La plateforme assume les pertes et
   les frais, le vendeur a un tableau de bord « express ».
 - **Destination charges** : `transfer_data.destination` + `application_fee_amount` (la commission).
 - **Webhooks à signature vérifiée** : aucun événement traité sans signature (sinon 503/400).
@@ -66,6 +66,8 @@ supérieure au brut → net ≥ 0). Le statut d'un paiement suit une **machine �
 | `API_KEYS` | clés des solutions autorisées (CSV) | vide (dev ouvert) |
 | `STRIPE_SECRET_KEY` | clé Stripe (préférer `rk_`) ; **vide ⇒ mock** | vide |
 | `STRIPE_WEBHOOK_SECRET` | secret de signature des webhooks | vide |
+| `PAIEMENTS_EMAIL_DEFAUT` | contact plateforme si le vendeur n'a pas d'email (Stripe l'exige avec `recipient`) | vide (422) |
+| `STRIPE_V2_VERSION` | version d'API des appels v2 (`.preview`) | `2026-09-30.preview` |
 | `PAIEMENTS_PUBLIC_URL` | URL publique (liens d'onboarding) | `http://localhost:6020` |
 | `PAIEMENTS_DB` | chemin SQLite | `/data/paiements.db` |
 | `CORS_ORIGINS` | origines navigateur (CSV) | `*` |

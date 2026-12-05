@@ -2,7 +2,7 @@
   "nom": "paiements",
   "famille": "metier",
   "carte": "encaisser",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Rail d'argent multi-tenant et provider-agnostique (Stripe Connect). Possède les comptes connectés des vendeurs (onboarding hébergé), l'encaissement avec COMMISSION PLATEFORME (destination charge + application_fee), les remboursements et les webhooks signés. CAGNOTTE universelle par ID (S166) : objectif partageable où plusieurs payeurs contribuent en ligne (via le rail) ET où la caisse/POS notifie les paiements en espèces/CB physiques (« client réfractaire ») pour faire baisser le reste en temps réel, sans surpaiement. Réutilisable par plusieurs solutions (restaurant, Forge, marketplaces), chacune isolée par sa clé API. Le SPLIT/addition partagée reste dans la brique appelante. Fournisseur MOCK honnête par défaut (aucun argent ne bouge), Stripe réel dès qu'une clé est fournie (test puis live = étape externe : validation plateforme + KYC vendeurs).",
   "role": "paiements",
   "couche": "backend",
