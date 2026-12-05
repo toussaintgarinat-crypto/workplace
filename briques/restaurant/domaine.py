@@ -266,7 +266,9 @@ def role_autorise(role: str, methode: str, sous_chemin: str) -> bool:
 
 
 # ── Plan de salle : statut d'une table (S269) ─────────────────────────────────────
-FORMES_TABLE = ("carree", "ronde", "rect")
+FORMES_TABLE = ("carree", "ronde", "rect", "ovale", "longue", "comptoir")
+# Capacité proposée à la création selon la forme (modifiable ensuite, bornée 1–30).
+PLACES_PAR_DEFAUT = {"carree": 4, "ronde": 4, "rect": 6, "ovale": 6, "longue": 10, "comptoir": 8}
 APPELS = ("serveur", "addition")
 STATUTS_TABLE = ("libre", "commande", "en_repas", "a_encaisser", "a_cloturer")
 

@@ -31,6 +31,15 @@
   .tb.carree { width:82px; height:82px; border-radius:14px; }
   .tb.rect { width:130px; height:74px; border-radius:14px; }
   .tb.ronde { width:88px; height:88px; border-radius:50%; }
+  .tb.ovale { width:118px; height:78px; border-radius:50%; }
+  .tb.longue { width:200px; height:60px; border-radius:12px; }
+  .tb.comptoir { width:240px; height:46px; border-radius:26px 26px 8px 8px; }
+  .tb b { font-size:.95rem; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tb .interne { font-size:.62rem; font-weight:700; opacity:.7; }
+  #ajout { display:none; margin-top:12px; background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:12px 16px; gap:10px; align-items:center; flex-wrap:wrap; }
+  #ajout input, #ajout select { background:var(--bg); color:var(--texte); border:1px solid var(--bord); border-radius:8px; padding:7px 10px; }
+  #ajout input[type=number] { width:80px; }
+  .fixe { font-size:.8rem; color:var(--doux); border:1px dashed var(--bord); border-radius:8px; padding:5px 9px; }
   .tb small { font-weight:600; font-size:.7rem; opacity:.8; }
   .tb.libre { background:var(--libre); color:var(--texte); }
   .tb.commande { background:var(--commande); } .tb.en_repas { background:var(--en_repas); }
@@ -55,20 +64,22 @@
   <button class="btn" id="b-video" style="display:none"></button><input type="file" id="f-video" accept="video/*" capture="environment" style="display:none">
   <div class="legende" id="legende"></div>
 </header>
-<div class="zone"><div id="plan"></div><div id="plateau"></div><div id="propo"></div><div id="detail"></div></div>
+<div class="zone"><div id="plan"></div><div id="ajout"></div><div id="plateau"></div><div id="propo"></div><div id="detail"></div></div>
 
 <script>
 const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fin:"Terminer",
   libre:"Libre", commande:"Commandé", en_repas:"En repas", a_encaisser:"À encaisser", a_cloturer:"À clôturer",
   places:"places", reste:"Reste", appel_serveur:"appelle le serveur", appel_addition:"demande l'addition",
-  acquitter:"Appel traité", forme:"Forme", carree:"Carrée", ronde:"Ronde", rect:"Rectangle", nb_places:"Places", num:"N°",
+  acquitter:"Appel traité", forme:"Forme", carree:"Carrée", ronde:"Ronde", rect:"Rectangle", ovale:"Ovale", longue:"Longue (banquet)", comptoir:"Comptoir / bar", nb_places:"Places", num:"N°",
+  nom_table:"Nom", interne:"N° interne", interne_aide:"fixe : ne change jamais", ajouter:"+ Ajouter la table", nom_ph:"Nom (facultatif)", supprimer:"Supprimer la table", conf_suppr:"Supprimer cette table ? Son QR code ne fonctionnera plus. Le numéro interne ne sera jamais réattribué.", ajout_titre:"Nouvelle table",
   retirer:"Retirer du plan", non_placees:"Non placées (glisser sur le plan) :", pas_session:"Ouvrez la salle depuis le back-office ou connectez-vous.",
   nom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Prénom ou code incorrect.", enreg:"OK",
   video:"🎥 Depuis une vidéo", analyse:"Analyse de la vidéo…", appliquer:"Appliquer ce plan", annuler:"Annuler", propose:"tables repérées (positions APPROXIMATIVES : ajustez ensuite en les glissant). Les tables déjà placées ne bougent pas.",
   consent:"Filmez la salle VIDE (sans clients ni visages) en la parcourant lentement. Environ 12 images seront envoyées à un modèle d'IA pour repérer les tables. Continuer ?", vidlu:"Vidéo illisible dans ce navigateur." },
  en:{ titre:"Floor — live tables", edit:"Edit plan", fin:"Done", libre:"Free", commande:"Ordered", en_repas:"Dining",
   a_encaisser:"To pay", a_cloturer:"To close", places:"seats", reste:"Due", appel_serveur:"is calling a waiter", appel_addition:"asks for the bill",
-  acquitter:"Call handled", forme:"Shape", carree:"Square", ronde:"Round", rect:"Rectangle", nb_places:"Seats", num:"No.",
+  acquitter:"Call handled", forme:"Shape", carree:"Square", ronde:"Round", rect:"Rectangle", ovale:"Oval", longue:"Long (banquet)", comptoir:"Counter / bar", nb_places:"Seats", num:"No.",
+  nom_table:"Name", interne:"Internal no.", interne_aide:"fixed: never changes", ajouter:"+ Add table", nom_ph:"Name (optional)", supprimer:"Delete table", conf_suppr:"Delete this table? Its QR code will stop working. The internal number will never be reused.", ajout_titre:"New table",
   retirer:"Remove from plan", non_placees:"Unplaced (drag onto the plan):", pas_session:"Open the floor from the back-office or sign in.",
   nom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", enreg:"OK",
   video:"🎥 From a video", analyse:"Analysing the video…", appliquer:"Apply this plan", annuler:"Cancel", propose:"tables detected (APPROXIMATE positions: drag to adjust afterwards). Tables already placed do not move.",
@@ -84,6 +95,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const euro = c => (c/100).toFixed(2).replace('.',',')+' €';
 const STATUTS = ['libre','commande','en_repas','a_encaisser','a_cloturer'];
+const FORMES = ['carree','ronde','rect','ovale','longue','comptoir'];
+const PLACES_DEFAUT = {carree:4, ronde:4, rect:6, ovale:6, longue:10, comptoir:8};
 let tables = [], edition = false, selection = null, proposition = null;
 
 $('#titre').textContent = t('titre');
@@ -107,7 +120,7 @@ function elTable(tb, dansPlan){
   const cloche = tb.appel ? `<span class="cloche" title="${t('appel_'+tb.appel)}">${tb.appel==='addition'?'€':'🔔'}</span>` : '';
   const style = dansPlan ? `left:${tb.x}%;top:${tb.y}%;` : '';
   return `<div class="tb ${tb.forme} ${tb.statut} ${selection===tb.id?'sel':''}" data-id="${tb.id}" style="${style}">
-    ${cloche}<span>${esc(tb.numero)}</span><small>${tb.places} ${t('places')}</small></div>`;
+    ${cloche}<b>${esc(tb.numero)}</b><span class="interne">#${tb.numero_interne ?? ''}</span><small>${tb.places} ${t('places')}</small></div>`;
 }
 
 function rendre(){
@@ -116,6 +129,7 @@ function rendre(){
     + (proposition||[]).map((p,i)=>`<div class="tb fantome ${p.forme}" style="left:${p.x}%;top:${p.y}%"><span>${i+1}</span><small>${p.places} ${t('places')}</small></div>`).join('')
     || `<div class="vide">${edition?'':'—'}</div>`;
   if(patron) $('#b-video').style.display = edition ? '' : 'none';
+  barreAjout();
   const po=$('#propo');
   po.style.display = proposition ? 'flex' : 'none';
   if(proposition) po.innerHTML = `<b>${proposition.length}</b> <span>${t('propose')}</span>
@@ -154,17 +168,47 @@ function detail(){
   const tb = tables.find(x=>x.id===selection), d = $('#detail');
   if(!tb){ d.style.display='none'; return; }
   d.style.display='flex';
-  let h = `<b style="font-size:1.1rem">${t('num')} ${esc(tb.numero)}</b><span style="color:var(--${tb.statut})">● ${t(tb.statut)}</span>`;
+  let h = `<b style="font-size:1.1rem">${esc(tb.numero)}</b><span class="fixe" title="${t('interne_aide')}">${t('interne')} #${tb.numero_interne ?? '?'}</span><span style="color:var(--${tb.statut})">● ${t(tb.statut)}</span>`;
   if(tb.reste_cents>0) h += `<span>${t('reste')} : ${euro(tb.reste_cents)}</span>`;
   if(tb.appel) h += `<span style="color:#ef4444">${tb.appel==='addition'?'€':'🔔'} ${t('appel_'+tb.appel)}</span><button class="btn or" onclick="acquitter('${tb.id}')">${t('acquitter')}</button>`;
   if(patron && edition) h += `
-    <label>${t('num')} <input id="d-num" value="${esc(tb.numero)}" onchange="patch('${tb.id}',{numero:this.value})"></label>
-    <label>${t('forme')} <select onchange="patch('${tb.id}',{forme:this.value})">${['carree','ronde','rect'].map(f=>`<option value="${f}" ${tb.forme===f?'selected':''}>${t(f)}</option>`).join('')}</select></label>
+    <label>${t('nom_table')} <input id="d-num" value="${esc(tb.numero)}" maxlength="40" style="width:150px" onchange="patch('${tb.id}',{numero:this.value})"></label>
+    <label>${t('forme')} <select onchange="patch('${tb.id}',{forme:this.value})">${FORMES.map(f=>`<option value="${f}" ${tb.forme===f?'selected':''}>${t(f)}</option>`).join('')}</select></label>
     <label>${t('nb_places')} <input type="number" min="1" max="30" value="${tb.places}" onchange="patch('${tb.id}',{places:+this.value})"></label>
-    <button class="btn" onclick="patch('${tb.id}',{x:null,y:null})">${t('retirer')}</button>`;
+    <button class="btn" onclick="patch('${tb.id}',{x:null,y:null})">${t('retirer')}</button>
+    <button class="btn" style="color:#ef4444" onclick="supprimerTable('${tb.id}')">${t('supprimer')}</button>`;
   d.innerHTML = h;
 }
 window.patch = patch;
+
+// ── Ajout manuel d'une table (patron, mode édition) ──
+function barreAjout(){
+  const a = $('#ajout');
+  if(!(patron && edition)){ a.style.display='none'; return; }
+  if(a.dataset.pret) { a.style.display='flex'; return; }   // ne pas écraser la saisie en cours
+  a.dataset.pret = '1'; a.style.display = 'flex';
+  a.innerHTML = `<b>${t('ajout_titre')}</b>
+    <input id="a-nom" maxlength="40" placeholder="${t('nom_ph')}">
+    <select id="a-forme" onchange="$('#a-places').value=PLACES_DEFAUT[this.value]">${FORMES.map(f=>`<option value="${f}">${t(f)}</option>`).join('')}</select>
+    <label>${t('nb_places')} <input id="a-places" type="number" min="1" max="30" value="4"></label>
+    <button class="btn or" onclick="ajouterTable()">${t('ajouter')}</button>`;
+}
+window.PLACES_DEFAUT = PLACES_DEFAUT;
+window.ajouterTable = async ()=>{
+  const nb = tables.filter(x=>x.x!==null && x.y!==null).length;
+  // Décalage en escalier pour ne pas empiler les nouvelles tables au même endroit.
+  const x = 20 + (nb*9) % 60, y = 20 + (nb*13) % 60;
+  const r = await fetch(`/restaurants/${resto}/tables`, {method:'POST', headers:H(), body:JSON.stringify({
+    numero: $('#a-nom').value.trim(), forme: $('#a-forme').value, places: +$('#a-places').value || undefined, x, y})});
+  if(!r.ok){ alert((await r.json().catch(()=>({}))).detail || 'Erreur'); return; }
+  const nouvelle = await r.json(); selection = nouvelle.id; $('#a-nom').value = '';
+  await charger();
+};
+window.supprimerTable = async id => {
+  if(!confirm(t('conf_suppr'))) return;
+  await fetch(`/restaurants/${resto}/tables/${id}`, {method:'DELETE', headers:H()});
+  selection = null; charger();
+};
 window.acquitter = async id => { await fetch(`/restaurants/${resto}/tables/${id}/appel/acquitter`, {method:'POST', headers:H()}); charger(); };
 
 

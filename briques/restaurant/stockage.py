@@ -212,6 +212,14 @@ def _conn() -> sqlite3.Connection:
         for col, typ in (("x", "REAL"), ("y", "REAL"), ("forme", "TEXT DEFAULT 'carree'"),
                          ("places", "INTEGER DEFAULT 4"), ("appel", "TEXT"), ("appel_le", "TEXT")):
             c.execute(f"ALTER TABLE tables ADD COLUMN {col} {typ}")
+    if "numero_interne" not in _colonnes("tables"):
+        # S276 : numéro INTERNE du restaurant, fixe (jamais modifié ni réutilisé), distinct du
+        # NOM affiché (`numero`, choisi par le restaurateur). Le compteur vit sur le restaurant
+        # pour ne jamais redonner un numéro après suppression.
+        c.execute("ALTER TABLE tables ADD COLUMN numero_interne INTEGER")
+    if "prochain_numero_table" not in _colonnes("restaurants"):
+        c.execute("ALTER TABLE restaurants ADD COLUMN prochain_numero_table INTEGER")
+    _numeroter_tables(c)
     pcol = _colonnes("plats")
     if "categorie" not in pcol:
         c.execute("ALTER TABLE plats ADD COLUMN categorie TEXT DEFAULT ''")
@@ -450,21 +458,53 @@ def compte_du_restaurant(restaurant_id: str) -> str | None:
 
 
 # ── Tables (+ QR) ────────────────────────────────────────────────
-def creer_table(compte_id: str, restaurant_id: str, numero: str) -> dict | None:
+def _numeroter_tables(c: sqlite3.Connection) -> None:
+    """Donne un numéro interne aux tables qui n'en ont pas (bases d'avant S276), dans l'ordre de
+    création, puis cale le compteur du restaurant. Idempotent : ne touche jamais un numéro posé."""
+    restos = [r[0] for r in c.execute(
+        "SELECT DISTINCT restaurant_id FROM tables WHERE numero_interne IS NULL")]
+    for rid in restos:
+        pose = c.execute("SELECT COALESCE(MAX(numero_interne), 0) FROM tables WHERE restaurant_id=?",
+                         (rid,)).fetchone()[0]
+        for (tid,) in c.execute("SELECT id FROM tables WHERE restaurant_id=? AND numero_interne IS NULL "
+                                "ORDER BY cree_le, rowid", (rid,)).fetchall():
+            pose += 1
+            c.execute("UPDATE tables SET numero_interne=? WHERE id=?", (pose, tid))
+        c.execute("UPDATE restaurants SET prochain_numero_table=? WHERE id=? AND "
+                  "(prochain_numero_table IS NULL OR prochain_numero_table<=?)", (pose + 1, rid, pose))
+
+
+def creer_table(compte_id: str, restaurant_id: str, numero: str = "", forme: str | None = None,
+                places: int | None = None, x=None, y=None) -> dict | None:
+    """Crée une table. `numero_interne` est alloué ATOMIQUEMENT (même transaction que l'insertion)
+    et ne change plus jamais. `numero` est le NOM affiché ; vide → le numéro interne."""
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
+        r = c.execute("SELECT prochain_numero_table FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+        interne = r["prochain_numero_table"] or (c.execute(
+            "SELECT COALESCE(MAX(numero_interne), 0) FROM tables WHERE restaurant_id=?",
+            (restaurant_id,)).fetchone()[0] + 1)
+        c.execute("UPDATE restaurants SET prochain_numero_table=? WHERE id=?", (interne + 1, restaurant_id))
+        nom = str(numero or "").strip() or str(interne)
+        forme_n = domaine.normaliser_forme(forme)
+        nb = domaine.PLACES_PAR_DEFAUT[forme_n] if places is None else max(1, min(30, int(places)))
+        px, py = domaine.borner_pct(x), domaine.borner_pct(y)
+        if px is None or py is None:
+            px = py = None                       # sans position complète : table non placée
         tid, code = _id(), _code_table()
-        c.execute("INSERT INTO tables (id, restaurant_id, numero, code, cree_le) VALUES (?,?,?,?,?)",
-                  (tid, restaurant_id, str(numero).strip() or "?", code, _maintenant()))
-    return {"id": tid, "restaurant_id": restaurant_id, "numero": str(numero).strip() or "?", "code": code}
+        c.execute("INSERT INTO tables (id, restaurant_id, numero, code, cree_le, numero_interne, "
+                  "forme, places, x, y) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (tid, restaurant_id, nom, code, _maintenant(), interne, forme_n, nb, px, py))
+    return {"id": tid, "restaurant_id": restaurant_id, "numero": nom, "numero_interne": interne,
+            "code": code, "forme": forme_n, "places": nb, "x": px, "y": py}
 
 
 def lister_tables(compte_id: str, restaurant_id: str) -> list | None:
     with _conn() as c:
         if not _possede(c, compte_id, restaurant_id):
             return None
-        rows = c.execute("SELECT id, numero, code, cree_le FROM tables WHERE restaurant_id=? "
+        rows = c.execute("SELECT id, numero, numero_interne, code, cree_le FROM tables WHERE restaurant_id=? "
                          "ORDER BY cree_le", (restaurant_id,)).fetchall()
     return [dict(r) for r in rows]
 
@@ -1231,7 +1271,8 @@ def plan_de_salle(compte_id: str, restaurant_id: str) -> list | None:
     out = []
     for t, nb, attente in sortie:
         etat = etat_table(restaurant_id, t["id"]) if nb else {"total_cents": 0, "reste_cents": 0}
-        out.append({"id": t["id"], "numero": t["numero"], "code": t["code"],
+        out.append({"id": t["id"], "numero": t["numero"], "numero_interne": t["numero_interne"],
+                    "code": t["code"],
                     "x": t["x"], "y": t["y"], "forme": t["forme"] or "carree",
                     "places": t["places"] or 4, "appel": t["appel"], "appel_le": t["appel_le"],
                     "total_cents": etat["total_cents"], "reste_cents": etat["reste_cents"],

@@ -298,6 +298,19 @@ le plat reste à prix unique (comportement inchangé). Édition dans le back-off
 **Formats** : `25cl=3.50, 50cl=7, 1L=13, Girafe 2,5L=28` ; vider = repasser en prix unique) et via
 les capacités `restaurant_plat_ajouter/_modifier` (param `formats`). Stockés en JSON sur le plat.
 
+## Plan de salle modifiable à la main (v0.22.0, S276)
+
+- **Ajouter une table depuis le plan** (mode « Modifier le plan », patron) : nom facultatif, **forme**
+  (carrée, ronde, rectangle, **ovale, longue/banquet, comptoir/bar**) et places (proposées selon la
+  forme, bornées 1–30). La table apparaît sur le plan, à glisser ensuite. Suppression possible.
+- **Deux identifiants distincts** : le **numéro interne** (`numero_interne`) est attribué par le
+  restaurant dans l'ordre (1, 2, 3…), **fixe** — jamais modifiable via l'API, **jamais réutilisé**
+  même après suppression (compteur `prochain_numero_table` sur le restaurant) ; le **nom affiché**
+  (`numero`, ex. « Terrasse 3 ») est choisi et modifiable à tout moment. Sans nom, le nom = le numéro
+  interne. Les tables existantes sont numérotées au démarrage dans l'ordre de création.
+- `POST /restaurants/{id}/tables` accepte `numero` (nom), `forme`, `places`, `x`, `y` (tous
+  facultatifs) ; `numero_interne` est renvoyé par la création, la liste et `/salle`.
+
 ## Durcissement (v0.21.0, S273)
 - **Verrou par station** : un cuisinier ne change que les commandes `cuisine`, un barman que `bar` (403 sinon) ; le patron garde la main. Vaut aussi pour les commandes d'emporter/livraison.
 - **Audit des routes publiques** (`test_durcissement.py`) : toute route sans compte est listée et justifiée ; une nouvelle route non listée fait échouer le test. Un QR ne donne accès qu'à SA table (autres tables, jetons croisés, surfaces staff).

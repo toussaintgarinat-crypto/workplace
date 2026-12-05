@@ -245,7 +245,11 @@ class MajRestaurant(BaseModel):
 
 
 class CreerTable(BaseModel):
-    numero: str
+    numero: str = ""                   # NOM affiché ; vide → numéro interne
+    forme: Optional[str] = None        # carree | ronde | rect | ovale | longue | comptoir
+    places: Optional[int] = None
+    x: Optional[float] = None          # % du plan ; x ET y requis pour placer la table
+    y: Optional[float] = None
 
 
 class PlatEntree(BaseModel):
@@ -377,7 +381,7 @@ def connexion(corps: Connexion):
 class MajTablePlan(BaseModel):
     x: Optional[float] = None          # % du plan ; x ET y à null = retirer du plan
     y: Optional[float] = None
-    forme: Optional[str] = None        # carree | ronde | rect
+    forme: Optional[str] = None        # carree | ronde | rect | ovale | longue | comptoir
     places: Optional[int] = None
     numero: Optional[str] = None
 
@@ -584,11 +588,13 @@ def activer_rail(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
 
 # ── Tables (+ QR) ────────────────────────────────────────────────
 @app.post("/restaurants/{restaurant_id}/tables")
-def creer_table(restaurant_id: str, corps: CreerTable, compte_id: str = Depends(compte_actuel)):
+async def creer_table(restaurant_id: str, corps: CreerTable, compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
-    t = stockage.creer_table(compte_id, restaurant_id, corps.numero)
+    t = stockage.creer_table(compte_id, restaurant_id, corps.numero, corps.forme, corps.places,
+                             corps.x, corps.y)
     if not t:
         raise HTTPException(404, "Restaurant introuvable.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "plan_modifie"})
     return t
 
 
@@ -932,13 +938,15 @@ def service_supprimer_plat(restaurant_id: str, plat_id: str,
 
 # ---- Tables (créer, lister, supprimer) ----
 @app.post("/service/restaurants/{restaurant_id}/tables")
-def service_creer_table(restaurant_id: str, corps: CreerTable,
-                        ctx: ContexteService = Depends(service_garde)):
+async def service_creer_table(restaurant_id: str, corps: CreerTable,
+                              ctx: ContexteService = Depends(service_garde)):
     """Crée une table (numéro visible) + son code d'accès. ACTION."""
     compte_id = resoudre_compte_resto(ctx, restaurant_id)
-    t = stockage.creer_table(compte_id, restaurant_id, corps.numero)
+    t = stockage.creer_table(compte_id, restaurant_id, corps.numero, corps.forme, corps.places,
+                             corps.x, corps.y)
     if not t:
         raise HTTPException(404, "Restaurant introuvable.")
+    await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "plan_modifie"})
     return t
 
 
