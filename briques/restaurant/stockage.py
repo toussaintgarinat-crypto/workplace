@@ -133,6 +133,16 @@ def _conn() -> sqlite3.Connection:
             total_cents INTEGER NOT NULL, moyen TEXT, paye_le TEXT, cree_le TEXT, maj_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_vente_resto ON ventes(restaurant_id, cree_le);
 
+        -- Paiements de TABLE en cours de règlement par carte (S275) : le convive a ouvert un
+        -- paiement dans le rail mais l'argent n'a pas encore bougé. La ligne `paiements` (ce qui
+        -- solde l'addition) n'est écrite qu'à la CONFIRMATION du rail, jamais avant.
+        CREATE TABLE IF NOT EXISTS paiements_attente (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, table_id TEXT NOT NULL,
+            convive TEXT, mode TEXT NOT NULL, parts INTEGER NOT NULL DEFAULT 0,
+            montant_demande_cents INTEGER NOT NULL DEFAULT 0,
+            pourboire_cents INTEGER NOT NULL DEFAULT 0, charge_cents INTEGER NOT NULL,
+            rail_paiement_id TEXT NOT NULL, statut TEXT NOT NULL DEFAULT 'attente', cree_le TEXT);
+
         -- Approvisionnement (S271) : fournisseurs, produits en stock, recettes, mouvements, bons.
         CREATE TABLE IF NOT EXISTS fournisseurs (
             id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL,
@@ -183,6 +193,9 @@ def _conn() -> sqlite3.Connection:
         # n'importe quel restaurant) ; 'tenant' (défaut) = cloisonné à ses propres restos.
         # Le Cœur transmet l'identité de l'appelant en X-Compte-Id ; service_garde lit ce rôle.
         c.execute("ALTER TABLE comptes ADD COLUMN role TEXT NOT NULL DEFAULT 'tenant'")
+    if "rail_paiement_id" not in _colonnes("ventes"):
+        # S275 : paiement du rail ouvert pour cette vente (carte à confirmer par le client).
+        c.execute("ALTER TABLE ventes ADD COLUMN rail_paiement_id TEXT")
     if "tva_taux" not in _colonnes("restaurants"):
         c.execute("ALTER TABLE restaurants ADD COLUMN tva_taux REAL NOT NULL DEFAULT 10.0")
     if "pin_requis" not in _colonnes("restaurants"):
@@ -1335,6 +1348,7 @@ class _Refus(Exception):
 
 
 DELAI_ATTENTE_PAIEMENT_MIN = 15
+GRACE_RAIL_MIN = 10      # marge laissée au réconciliateur pour annuler un paiement carte ouvert
 
 
 def _cfg_depuis_ligne(r) -> dict:
@@ -1396,8 +1410,15 @@ def _purger_ventes_expirees(c: sqlite3.Connection, restaurant_id: str) -> None:
     libère son stock : sinon un panier abandonné bloquerait des plats indéfiniment."""
     limite = (datetime.now(timezone.utc)
               - timedelta(minutes=DELAI_ATTENTE_PAIEMENT_MIN)).isoformat()
+    # Une vente à paiement CARTE ouvert n'expire pas ici : c'est le réconciliateur qui l'annule
+    # (en annulant d'abord le paiement du rail, sinon un client lent pourrait payer une commande
+    # déjà supprimée). Filet de sécurité : au-delà de la grâce, on l'annule quand même.
+    grace = (datetime.now(timezone.utc)
+             - timedelta(minutes=DELAI_ATTENTE_PAIEMENT_MIN + GRACE_RAIL_MIN)).isoformat()
     for v in c.execute("SELECT id FROM ventes WHERE restaurant_id=? AND "
-                       "statut='attente_paiement' AND cree_le < ?", (restaurant_id, limite)).fetchall():
+                       "statut='attente_paiement' AND ((rail_paiement_id IS NULL AND cree_le < ?) "
+                       "OR (rail_paiement_id IS NOT NULL AND cree_le < ?))",
+                       (restaurant_id, limite, grace)).fetchall():
         _restituer_stock(c, v["id"])
         c.execute("UPDATE ventes SET statut='annulee', maj_le=? WHERE id=?", (_maintenant(), v["id"]))
 
@@ -1513,6 +1534,69 @@ def _vente_dict(c: sqlite3.Connection, r, complet: bool) -> dict:
                   "adresse": r["adresse"], "distance_km": r["distance_km"],
                   "notes": r["notes"], "moyen": r["moyen"], "paye_le": r["paye_le"]})
     return d
+
+
+def lier_paiement_vente(vente_id: str, rail_paiement_id: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE ventes SET rail_paiement_id=? WHERE id=? AND statut='attente_paiement'",
+                  (rail_paiement_id, vente_id))
+
+
+def vente_rail_par_code(restaurant_id: str, code: str) -> dict | None:
+    """(id, statut, rail_paiement_id, cree_le) d'une vente par son code de suivi — pour confirmer
+    son paiement carte. Le code est la capability du client ; rien d'autre n'est exposé."""
+    with _conn() as c:
+        r = c.execute("SELECT id, restaurant_id, statut, rail_paiement_id, cree_le FROM ventes "
+                      "WHERE restaurant_id=? AND code_suivi=?", (restaurant_id, code)).fetchone()
+    return dict(r) if r else None
+
+
+def ventes_en_attente_rail() -> list[dict]:
+    """Toutes les ventes dont le paiement carte est ouvert (pour le réconciliateur)."""
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, restaurant_id, statut, rail_paiement_id, cree_le FROM ventes "
+            "WHERE statut='attente_paiement' AND rail_paiement_id IS NOT NULL").fetchall()]
+
+
+def vente_expiree(cree_le: str) -> bool:
+    limite = (datetime.now(timezone.utc) - timedelta(minutes=DELAI_ATTENTE_PAIEMENT_MIN)).isoformat()
+    return (cree_le or "") < limite
+
+
+# ── Paiements de table par carte en attente de confirmation (S275) ──
+def creer_paiement_attente(restaurant_id: str, table_id: str, convive: str, mode: str, parts: int,
+                           montant_demande_cents: int, pourboire_cents: int, charge_cents: int,
+                           rail_paiement_id: str) -> str:
+    pid = _id()
+    with _conn() as c:
+        c.execute("INSERT INTO paiements_attente (id, restaurant_id, table_id, convive, mode, parts, "
+                  "montant_demande_cents, pourboire_cents, charge_cents, rail_paiement_id, cree_le) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (pid, restaurant_id, table_id, convive, mode, int(parts or 0),
+                   int(montant_demande_cents or 0), max(0, int(pourboire_cents or 0)),
+                   int(charge_cents), rail_paiement_id, _maintenant()))
+    return pid
+
+
+def paiement_attente(attente_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM paiements_attente WHERE id=?", (attente_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def paiements_attente_ouverts() -> list[dict]:
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM paiements_attente WHERE statut='attente'").fetchall()]
+
+
+def clore_paiement_attente(attente_id: str, statut: str) -> bool:
+    """Passe 'attente' → 'regle'/'annule', UNE seule fois (True pour le seul appel gagnant) :
+    deux confirmations simultanées (client + réconciliateur) ne soldent jamais deux fois."""
+    with _conn() as c:
+        return c.execute("UPDATE paiements_attente SET statut=? WHERE id=? AND statut='attente'",
+                         (statut, attente_id)).rowcount == 1
 
 
 def vente_par_id(vente_id: str) -> dict | None:

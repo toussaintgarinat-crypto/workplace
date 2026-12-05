@@ -280,7 +280,7 @@ def test_paiement_rail_reussi(monkeypatch):
     monkeypatch.setattr(main.rail, "configure", lambda: True)
     monkeypatch.setattr(stockage, "rail_compte_de", lambda rid: "cpt")
     vus = []
-    monkeypatch.setattr(main.rail, "encaisser", lambda c, m, d="": vus.append(m) or {"id": "p"})
+    monkeypatch.setattr(main.rail, "encaisser", lambda c, m, d="": vus.append(m) or {"id": "p", "statut": "paye"})
     r = _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche")
     assert r.status_code == 200 and r.json()["demo"] is False and vus == [2100]
 

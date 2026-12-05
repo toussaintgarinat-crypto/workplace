@@ -73,9 +73,11 @@ def statut_compte(compte_id: str) -> dict | None:
 
 
 def encaisser(compte_id: str, montant_cents: int, description: str = "") -> dict:
-    """Encaisse `montant_cents` en ligne via le rail, vers le compte connecté du restaurant,
-    en prélevant la commission plateforme. Renvoie le paiement du rail. Lève ValueError
-    (refus du rail) ou httpx.HTTPError (injoignable) → l'appelant fait le repli mock."""
+    """Ouvre un paiement dans le rail, vers le compte connecté du restaurant, en prélevant la
+    commission plateforme. Renvoie le paiement du rail : en MOCK il est déjà `paye` ; en STRIPE
+    il est `cree` avec un `client_secret` (+ `cle_publique`) — l'argent ne bouge QU'APRÈS la
+    confirmation par la carte du client (Stripe.js), que l'appelant relit via `lire_paiement`.
+    Lève ValueError (refus du rail) ou httpx.HTTPError (injoignable) → repli mock."""
     base = _base()
     with httpx.Client(timeout=_TIMEOUT) as cl:
         r = cl.post(f"{base}/paiements", headers=_entetes(), json={
@@ -84,3 +86,42 @@ def encaisser(compte_id: str, montant_cents: int, description: str = "") -> dict
     if r.status_code >= 400:
         raise ValueError(f"rail a refusé l'encaissement ({r.status_code})")
     return r.json()
+
+
+def est_paye(paiement: dict | None) -> bool:
+    return bool(paiement) and paiement.get("statut") == "paye"
+
+
+def lire_paiement(paiement_id: str) -> dict | None:
+    """État d'un paiement du rail (relu chez le prestataire côté rail), ou None si le rail est
+    injoignable / ne le connaît pas. None n'est JAMAIS un « payé » : l'appelant réessaie."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.get(f"{base}/paiements/{paiement_id}", headers=_entetes())
+        return r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def annuler_paiement(paiement_id: str) -> dict | None:
+    """Abandonne un paiement jamais encaissé (client parti). Renvoie son état final (un
+    paiement déjà payé reste `paye`) ou None si le rail est injoignable."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.post(f"{base}/paiements/{paiement_id}/annuler", headers=_entetes())
+        return r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def rembourser(paiement_id: str) -> bool:
+    """Rembourse un paiement payé (ex. la commande ne peut plus être honorée). True si fait."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.post(f"{base}/paiements/{paiement_id}/rembourser", headers=_entetes())
+        return r.status_code == 200
+    except httpx.HTTPError:
+        return False

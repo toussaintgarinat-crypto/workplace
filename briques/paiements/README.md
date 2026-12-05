@@ -66,6 +66,7 @@ supérieure au brut → net ≥ 0). Le statut d'un paiement suit une **machine �
 | `API_KEYS` | clés des solutions autorisées (CSV) | vide (dev ouvert) |
 | `STRIPE_SECRET_KEY` | clé Stripe (préférer `rk_`) ; **vide ⇒ mock** | vide |
 | `STRIPE_WEBHOOK_SECRET` | secret de signature des webhooks | vide |
+| `STRIPE_PUBLISHABLE_KEY` | clé publiable `pk_…` renvoyée avec le `client_secret` (S275) : Stripe.js saisit la carte côté navigateur. Sans elle, pas de paiement carte côté client. | vide |
 | `PAIEMENTS_EMAIL_DEFAUT` | contact plateforme si le vendeur n'a pas d'email (Stripe l'exige avec `recipient`) | vide (422) |
 | `STRIPE_V2_VERSION` | version d'API des appels v2 (`.preview`) | `2026-09-30.preview` |
 | `PAIEMENTS_PUBLIC_URL` | URL publique (liens d'onboarding) | `http://localhost:6020` |
@@ -86,3 +87,7 @@ python -m pytest -q   # domaine pur, isolation multi-tenant, parcours mock compl
 - Pas encore branchée à la brique `restaurant` (le restaurant garde son paiement mock interne) :
   le **branchement** restaurant→paiements est l'incrément suivant.
 - Onboarding mock = page interne qui active le compte (aucun KYC réel — c'est affiché).
+
+
+## Paiement par carte de bout en bout (S275)
+`POST /paiements` renvoie `client_secret` + `cle_publique` ; `GET /paiements/{id}` **relit le PaymentIntent chez Stripe** tant qu'il est `cree` (ne dépend pas du webhook) ; `POST /paiements/{id}/annuler` ferme un paiement jamais confirmé. Le restaurant ne solde une addition / ne lance une commande en cuisine qu'après relecture `paye`.

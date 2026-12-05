@@ -177,7 +177,7 @@ def creer_paiement(corps: PaiementEntree, sol: str = Depends(solution_actuelle))
         sol, compte["id"], res["ref_externe"], rep["brut"], rep["commission"], rep["net"],
         corps.devise, res["statut"], corps.description)
     # Extras non persistés du fournisseur (client_secret Stripe, libellé mock).
-    extras = {k: res[k] for k in ("client_secret", "mode", "message") if k in res}
+    extras = {k: res[k] for k in ("client_secret", "cle_publique", "mode", "message") if k in res}
     return paiement | extras
 
 
@@ -191,6 +191,38 @@ def lire_paiement(paiement_id: str, sol: str = Depends(solution_actuelle)):
     p = stockage.lire_paiement(sol, paiement_id)
     if not p:
         raise HTTPException(404, "Paiement introuvable.")
+    return _rafraichir_paiement(sol, p)
+
+
+def _rafraichir_paiement(sol: str, p: dict) -> dict:
+    """Un paiement encore « créé » (carte pas encore confirmée) est RELU chez le prestataire :
+    la lecture ne dépend donc pas de l'arrivée du webhook. Indisponibilité du prestataire →
+    on rend l'état stocké (jamais un faux « payé »)."""
+    if p["statut"] != domaine.PAIEMENT_CREE:
+        return p
+    try:
+        nouveau = fournisseurs.fournisseur().statut_paiement(p)
+    except Exception:
+        return p
+    if nouveau != p["statut"] and domaine.transition_paiement_permise(p["statut"], nouveau):
+        stockage.maj_statut_paiement(p["id"], nouveau)
+        return stockage.lire_paiement(sol, p["id"]) or p
+    return p
+
+
+@app.post("/paiements/{paiement_id}/annuler")
+def annuler_paiement(paiement_id: str, sol: str = Depends(solution_actuelle)):
+    """Abandonne un paiement jamais encaissé (client parti, réservation expirée) : le
+    PaymentIntent est annulé chez le prestataire, il ne pourra plus être confirmé. Refuse
+    un paiement déjà payé (c'est un remboursement)."""
+    p = stockage.lire_paiement(sol, paiement_id)
+    if not p:
+        raise HTTPException(404, "Paiement introuvable.")
+    p = _rafraichir_paiement(sol, p)
+    if p["statut"] == domaine.PAIEMENT_CREE:
+        fournisseurs.fournisseur().annuler_paiement(p)
+        stockage.maj_statut_paiement(p["id"], domaine.PAIEMENT_ECHOUE)
+        p = stockage.lire_paiement(sol, paiement_id) or p
     return p
 
 

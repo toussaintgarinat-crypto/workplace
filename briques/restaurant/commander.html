@@ -61,10 +61,22 @@
   .etape.cours .pt { background:var(--accent); color:#0f1420; } .etape.cours { color:var(--accent); font-weight:700; }
   .num { font-size:2.2rem; font-weight:800; text-align:center; margin:6px 0; }
   a.lien { color:var(--accent2); }
+  #carte-paiement { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; padding:20px; z-index:50; }
+  #carte-paiement .boite { background:var(--carte); border:1px solid var(--bord); border-radius:16px; padding:18px; width:100%; max-width:420px; max-height:90vh; overflow:auto; }
+  #carte-paiement h3 { margin:0 0 6px; }
+  #carte-element { margin:12px 0; min-height:60px; }
+  #carte-msg { color:var(--ko); font-size:.88rem; min-height:1.2em; margin:6px 0; }
+  #carte-paiement .btn { width:100%; }
+  #carte-paiement .btn.sec { background:transparent; border:1px solid var(--bord); margin-top:8px; }
 </style>
 </head>
 <body>
 <header><div class="resto" id="nom">…</div><div class="sous" id="sous"></div></header>
+<div id="carte-paiement"><div class="boite">
+  <h3>Paiement par carte</h3><div class="sous" id="carte-total"></div>
+  <div id="carte-element"></div><div id="carte-msg"></div>
+  <button class="btn" id="carte-ok">Payer</button><button class="btn sec" id="carte-annuler">Annuler</button>
+</div></div>
 <main id="app"><div class="bandeau">Chargement…</div></main>
 <div class="pied" id="pied" hidden><button class="btn" id="payer"></button></div>
 
@@ -111,8 +123,9 @@ async function suivi(code) {
   $('#app').innerHTML = `
     <div class="num">Commande #${v.numero}</div>
     <div class="sous" style="text-align:center">${v.mode === 'livraison' ? '🛵 Livraison' : '🥡 À emporter'} · prévue vers ${esc(hhmm(v.pret_pour))}</div>
+    ${v.statut === 'attente_paiement' ? '<div class="bandeau demo">Paiement en cours de vérification… Cette page se met à jour toute seule.</div>' : ''}
     ${v.statut === 'annulee'
-      ? '<div class="bandeau ko">Cette commande a été annulée par le restaurant. Contactez-le pour le remboursement.</div>'
+      ? '<div class="bandeau ko">Cette commande a été annulée. Si vous avez été débité, contactez le restaurant pour le remboursement.</div>'
       : `<div class="etapes">${etapes.map((e, k) => `<div class="etape ${k < i || v.statut === 'terminee' ? 'fait' : k === i ? 'cours' : ''}"><div class="pt">${k < i || v.statut === 'terminee' ? '✓' : k + 1}</div>${e[1]}</div>`).join('')}</div>`}
     <div class="bloc"><h3>Détail</h3>
       ${v.lignes.map(l => `<div class="total-ligne"><span>${l.quantite} × ${esc(l.nom_plat)}</span><span>${eur(l.prix_cents * l.quantite)}</span></div>`).join('')}
@@ -223,6 +236,46 @@ function choisirMode(m) {
   rendreCreneaux(); rendreTotaux();
 }
 
+// ── Paiement par carte (S275) ───────────────────────────────────
+// La carte est saisie dans le Payment Element de Stripe (aucune donnée de carte chez nous). Après
+// confirmation, le SERVEUR relit le paiement côté rail : la commande ne part en cuisine qu'à ce moment.
+let _stripePromesse = null;
+function chargerStripe() {
+  if (window.Stripe) return Promise.resolve(window.Stripe);
+  return _stripePromesse ||= new Promise((ok, ko) => {
+    const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/';
+    sc.onload = () => ok(window.Stripe); sc.onerror = () => { _stripePromesse = null; ko(new Error('stripe.js')); };
+    document.head.appendChild(sc);
+  });
+}
+function fenetreCarte(paiement, total) {
+  const m = $('#carte-paiement'), msg = $('#carte-msg'), ok = $('#carte-ok'), ann = $('#carte-annuler');
+  $('#carte-total').textContent = 'Total : ' + eur(total);
+  msg.textContent = ''; ok.disabled = false; ok.textContent = 'Payer ' + eur(total); m.style.display = 'flex';
+  return new Promise(async resolve => {
+    const fin = v => { m.style.display = 'none'; $('#carte-element').innerHTML = ''; resolve(v); };
+    ann.onclick = () => fin(false);
+    let Stripe;
+    try { Stripe = await chargerStripe(); } catch { msg.textContent = 'Paiement par carte indisponible.'; ok.disabled = true; return; }
+    const stripe = Stripe(paiement.cle_publique);
+    const elements = stripe.elements({clientSecret: paiement.client_secret, locale: 'fr'});
+    elements.create('payment').mount('#carte-element');
+    ok.onclick = async () => {
+      ok.disabled = true; msg.textContent = 'Paiement en cours…';
+      const {error, paymentIntent} = await stripe.confirmPayment({elements, redirect: 'if_required'});
+      if (error) { msg.textContent = error.message || 'Le paiement a échoué.'; ok.disabled = false; return; }
+      fin(!!paymentIntent && ['succeeded', 'processing'].includes(paymentIntent.status));
+    };
+  });
+}
+async function confirmerVente(code) {
+  for (let i = 0; i < 8; i++) {
+    try { const c = await appel(API + '/suivi/' + encodeURIComponent(code) + '/confirmer', {method:'POST'}); if (c.etat === 'payee') return true; if (c.etat === 'annulee') return false; } catch {}
+    await new Promise(z => setTimeout(z, 1500));
+  }
+  return false;
+}
+
 async function payer() {
   if (envoi) return;
   envoi = true; rendreTotaux();
@@ -233,6 +286,20 @@ async function payer() {
     plats: lignesPanier().map(l => ({plat_id: l.plat_id, quantite: l.quantite, format: l.format || ''}))};
   try {
     const r = await appel(API + '/commander', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(corps)});
+    if (r.a_payer) {
+      ecrire(CLE, r.code_suivi);
+      const passe = await fenetreCarte(r.paiement, r.total_cents);
+      if (!passe) {
+        // Carte refusée / fenêtre fermée : rien n'est parti en cuisine. Le stock réservé est rendu
+        // à l'expiration (le paiement ouvert est alors annulé côté rail).
+        envoi = false; ecrire(CLE, null);
+        alert('Le paiement n’a pas abouti. Vous n’avez pas été débité.');
+        return charger(true);
+      }
+      // Carte confirmée par Stripe : on suit la commande même si la relecture du rail tarde (le
+      // réconciliateur la lancera en cuisine dès que le paiement est confirmé côté serveur).
+      await confirmerVente(r.code_suivi);
+    }
     ecrire(CLE, r.code_suivi);
     history.replaceState(null, '', location.pathname + '?s=' + encodeURIComponent(r.code_suivi));
     envoi = false; panier = {};

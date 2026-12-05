@@ -44,6 +44,12 @@ def resoudre_cle() -> str | None:
     return os.getenv("STRIPE_SECRET_KEY") or None
 
 
+def cle_publique() -> str | None:
+    """Clé PUBLIABLE Stripe (`pk_`) : faite pour être lue par le navigateur (Stripe.js).
+    Jamais la clé secrète. None → pas de paiement par carte côté client."""
+    return os.getenv("STRIPE_PUBLISHABLE_KEY") or None
+
+
 def _mask(cle: str) -> str:
     return cle[:7] + "…" + cle[-4:] if len(cle) > 12 else "***"
 
@@ -57,6 +63,7 @@ def etat_config() -> dict:
     mode = ("test" if "_test_" in cle else "live" if "_live_" in cle else "inconnu")
     return {"configure": True, "fournisseur": "stripe", "mode": mode, "indice_cle": _mask(cle),
             "webhook_verifie": bool(os.getenv("STRIPE_WEBHOOK_SECRET")),
+            "cle_publique": bool(cle_publique()),
             "message": f"Stripe configuré (clé {mode})."}
 
 
@@ -88,6 +95,12 @@ class Mock:
 
     def rembourser(self, paiement: dict) -> dict:
         return {"ref_externe": _ref("re_mock"), "statut": domaine.PAIEMENT_REMBOURSE, "mode": "mock"}
+
+    def statut_paiement(self, paiement: dict) -> str:
+        return paiement["statut"]          # le mock est payé d'emblée : rien à relire
+
+    def annuler_paiement(self, paiement: dict) -> None:
+        return None
 
 
 # ── Fournisseur STRIPE (réel, paresseux) ─────────────────────────
@@ -177,7 +190,24 @@ class Stripe:
         )
         statut = domaine.PAIEMENT_PAYE if pi.status == "succeeded" else domaine.PAIEMENT_CREE
         return {"ref_externe": pi.id, "statut": statut, "client_secret": pi.client_secret,
-                "mode": "stripe"}
+                "cle_publique": cle_publique(), "mode": "stripe"}
+
+    def statut_paiement(self, paiement: dict) -> str:
+        """Relit le PaymentIntent chez Stripe (source de vérité, indépendante du webhook) et
+        le traduit dans nos états. `succeeded` ⇒ payé ; `canceled` ⇒ échoué ; sinon inchangé."""
+        pi = self._stripe.PaymentIntent.retrieve(paiement["ref_externe"])
+        if pi.status == "succeeded":
+            return domaine.PAIEMENT_PAYE
+        if pi.status == "canceled":
+            return domaine.PAIEMENT_ECHOUE
+        return paiement["statut"]
+
+    def annuler_paiement(self, paiement: dict) -> None:
+        """Annule un PaymentIntent jamais confirmé (client parti) : il ne pourra plus être payé."""
+        try:
+            self._stripe.PaymentIntent.cancel(paiement["ref_externe"])
+        except Exception:                    # déjà payé/annulé : rien à faire, l'état se relit
+            pass
 
     def rembourser(self, paiement: dict) -> dict:
         r = self._stripe.Refund.create(payment_intent=paiement["ref_externe"],

@@ -359,3 +359,7 @@ python -m pytest -q   # auth, isolation multi-tenant, parcours, temps réel, QR,
   côté Cœur = épopée multi-tenant à venir ;
 - l'import de carte dépend de la brique `vision` (OCR) + Gateway (LLM) : sans elles, repli honnête ;
 - interface **FR / EN** (extension multilingue ultérieure).
+
+
+## Paiement par carte (S275)
+Rail Stripe actif : `/t/{code}/payer` et `/r/{id}/vente/commander` renvoient `a_payer` + `paiement{client_secret, cle_publique}` ; la page ouvre le Payment Element Stripe. La vente/l'addition ne sont réglées qu'après `…/confirmer` (le serveur relit le rail) ou par le **réconciliateur** (toutes les 20 s, `RESTAURANT_RECONCILIATEUR=0` pour le couper), qui annule aussi les paiements ouverts expirés (15 min vente, 30 min table). Rail mock : comportement inchangé (payé d'emblée, bandeau démo). Prérequis HP : `STRIPE_PUBLISHABLE_KEY=pk_test_…` dans le `.env` racine.

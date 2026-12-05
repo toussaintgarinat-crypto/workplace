@@ -132,6 +132,12 @@
   .qte .v { font-size:1.3rem; font-weight:800; min-width:24px; text-align:center; }
   .modal .pied { display:flex; gap:10px; margin-top:20px; }
   .modal .pied .annul { flex:none; width:auto; padding:15px 18px; background:transparent; border:1px solid var(--bord); color:var(--doux); border-radius:12px; font-weight:700; cursor:pointer; }
+
+/* S275 — fenêtre de paiement par carte (Stripe Payment Element) */
+#modal-carte .boite{max-width:420px;width:92%}
+#carte-element{margin:12px 0;min-height:60px}
+#carte-msg{font-size:.85rem;margin:6px 0;min-height:1.2em;color:#f87171}
+#modal-carte .secondaire{background:transparent;border:1px solid var(--bord,#2a3346);color:inherit;margin-top:8px}
 </style>
 </head>
 <body>
@@ -170,6 +176,17 @@
   </div>
 </div>
 
+<!-- Paiement par carte (S275) -->
+<div class="modal centre" id="modal-carte" style="display:none">
+  <div class="boite">
+    <h3 id="carte-titre"></h3>
+    <div id="carte-element"></div>
+    <div id="carte-msg"></div>
+    <button class="gros" id="carte-ok"></button>
+    <button class="gros secondaire" id="carte-annuler"></button>
+  </div>
+</div>
+
 <script>
 const T = {
   fr: { carte:"Carte", panier:"Panier", addition:"Addition", devise:"fr-FR",
@@ -185,7 +202,7 @@ const T = {
         renommer_qui:"Nouveau nom", valider:"Valider",
         ma_part:"ma part", du:"Dû", paye:"Payé", reste:"Reste à payer", payer:"Payer",
         regle:"Réglé ✓", en_attente:"En attente", total_table:"Reste sur la table",
-        demo:"Paiement de démonstration (aucun débit réel)", rien_addition:"Aucune commande pour l'instant.",
+        demo:"Paiement de démonstration (aucun débit réel)", carte_titre:"Paiement par carte", carte_payer:"Payer", carte_annuler:"Annuler", carte_traitement:"Paiement en cours…", carte_verif:"Vérification du paiement…", carte_echec:"Le paiement a échoué. Vous n'avez pas été débité.", carte_indispo:"Paiement par carte indisponible.", rien_addition:"Aucune commande pour l'instant.",
         dont_tva:"dont TVA", pourboire:"Pourboire", sans:"Sans", des:"dès",
         repartir:"Partager autrement", repartir_sous:"Réglez ce qu'il reste sur la table comme vous voulez :",
         rep_egal:"Partage égal", rep_libre:"Montant libre", nb_convives:"À combien partagez-vous ?",
@@ -216,7 +233,7 @@ nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         renommer_qui:"New name", valider:"Confirm",
         ma_part:"my share", du:"Due", paye:"Paid", reste:"Left to pay", payer:"Pay",
         regle:"Settled ✓", en_attente:"Pending", total_table:"Left on the table",
-        demo:"Demo payment (no real charge)", rien_addition:"No orders yet.",
+        demo:"Demo payment (no real charge)", carte_titre:"Card payment", carte_payer:"Pay", carte_annuler:"Cancel", carte_traitement:"Processing…", carte_verif:"Checking payment…", carte_echec:"Payment failed. You were not charged.", carte_indispo:"Card payment unavailable.", rien_addition:"No orders yet.",
         dont_tva:"incl. VAT", pourboire:"Tip", sans:"None", des:"from",
         repartir:"Split differently", repartir_sous:"Settle what's left on the table however you like:",
         rep_egal:"Split evenly", rep_libre:"Custom amount", nb_convives:"How many are splitting?",
@@ -530,6 +547,7 @@ async function chargerAddition(){
   const r = await fetch('/t/'+code+'/addition', {headers:entetes(false)});
   if(r.status===403){ gererPorte(); return; }   // code exigé et pas (encore) rejoint
   const e = await r.json();
+  paiementReel = !!e.paiement_reel;
   const corps = $('#addition-corps'); if(!corps) return;
   if(!e.convives.length){ corps.innerHTML = carteTablee(e) + `<div class="vide">${t('rien_addition')}</div>`; return; }
   corps.innerHTML = carteTablee(e) + e.convives.map(c=>{
@@ -546,7 +564,7 @@ async function chargerAddition(){
       const tip = Math.round(c.reste_cents*pourboirePct/100);
       bloc = `<div class="tips">${tips}</div>
         <button class="gros" style="margin-top:10px" onclick="payer('${esc(c.convive)}',${c.reste_cents})">${t('payer')} · ${euro(c.reste_cents+tip)}</button>
-        <div class="demo">${t('demo')}</div>`;
+        ${noteDemo()}`;
     }
     return `<div class="conv ${aMoi?'moi':''}"><div class="tete"><span>${esc(c.convive)}${aMoi?' · '+t('ma_part'):''}</span>${etat}</div>
       ${det}<div class="ligne" style="margin-top:8px;color:var(--texte);font-weight:700"><span>${t('du')}</span><span>${euro(c.du_cents)}</span></div>
@@ -594,18 +612,75 @@ window.nommerTablee = () => {
   });
 };
 
+// ── Paiement par carte (S275) ────────────────────────────────────────────────
+// Le serveur ouvre le paiement et renvoie un client_secret ; la carte est saisie dans le Payment
+// Element de Stripe (aucune donnée de carte ne touche notre serveur). Après confirmation, c'est le
+// SERVEUR qui relit le paiement côté rail : l'addition n'est soldée qu'à ce moment-là.
+let paiementReel = false;
+function noteDemo(){ return paiementReel ? '' : `<div class="demo">${t('demo')}</div>`; }
+let _stripePromesse = null;
+function chargerStripe(){
+  if(window.Stripe) return Promise.resolve(window.Stripe);
+  return _stripePromesse ||= new Promise((ok, ko)=>{
+    const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/';
+    sc.onload = ()=> ok(window.Stripe); sc.onerror = ()=> { _stripePromesse = null; ko(new Error('stripe.js')); };
+    document.head.appendChild(sc);
+  });
+}
+// Affiche la fenêtre de carte. Résout true si Stripe a confirmé le paiement, false sinon.
+async function fenetreCarte(paiement){
+  const m = $('#modal-carte'), msg = $('#carte-msg'), ok = $('#carte-ok'), ann = $('#carte-annuler');
+  $('#carte-titre').textContent = t('carte_titre'); ok.textContent = t('carte_payer'); ann.textContent = t('carte_annuler');
+  msg.textContent = ''; ok.disabled = false; m.style.display = 'flex';
+  let Stripe;
+  try { Stripe = await chargerStripe(); } catch { msg.textContent = t('carte_indispo'); }
+  return new Promise(resolve=>{
+    const fin = v => { m.style.display='none'; $('#carte-element').innerHTML=''; resolve(v); };
+    ann.onclick = () => fin(false);
+    if(!Stripe){ ok.disabled = true; return; }
+    const stripe = Stripe(paiement.cle_publique);
+    const elements = stripe.elements({clientSecret: paiement.client_secret, locale: lang});
+    elements.create('payment').mount('#carte-element');
+    ok.onclick = async () => {
+      ok.disabled = true; msg.textContent = t('carte_traitement');
+      const {error, paymentIntent} = await stripe.confirmPayment({elements, redirect:'if_required'});
+      if(error){ msg.textContent = error.message || t('carte_echec'); ok.disabled = false; return; }
+      fin(!!paymentIntent && ['succeeded','processing'].includes(paymentIntent.status));
+    };
+  });
+}
+// POST /payer avec gestion du paiement carte. Renvoie true si l'addition a bougé.
+async function envoyerPaiement(corps){
+  const r = await fetch('/t/'+code+'/payer', {method:'POST', headers:entetes(true), body:JSON.stringify(corps)});
+  if(!r.ok) return false;
+  const j = await r.json();
+  if(!j.a_payer) return true;                          // démo / rail simulé : déjà enregistré
+  const passe = await fenetreCarte(j.paiement);
+  if(!passe){
+    await fetch('/t/'+code+'/payer/'+j.attente_id+'/abandonner', {method:'POST', headers:entetes(false)});
+    return false;
+  }
+  // Stripe dit « payé » : le serveur relit le rail (quelques tentatives, le temps du virement).
+  for(let i=0;i<8;i++){
+    const c = await fetch('/t/'+code+'/payer/'+j.attente_id+'/confirmer', {method:'POST', headers:entetes(false)});
+    if(c.ok && (await c.json()).etat === 'regle') return true;
+    await new Promise(z=>setTimeout(z,1500));
+  }
+  return false;
+}
+
 // ── Tournée (S85) : un convive régale toute la table ─────────────────────────
 function boutonTournee(e){
   return `<div class="conv tournee-carte">
     <button class="gros tournee" onclick="payerTournee(${e.reste_cents})">🍻 ${t('tournee')} · ${euro(e.reste_cents)}</button>
-    <div class="demo">${t('demo')}</div></div>`;
+    ${noteDemo()}</div>`;
 }
 window.payerTournee = async (reste) => {
   if(!reste || reste<=0) return;
   const convive = conviveCourant || convives[0] || '';
-  const r = await fetch('/t/'+code+'/payer', {method:'POST', headers:entetes(true),
-    body:JSON.stringify({convive, mode:'tournee', pourboire_cents:0})});
-  if(r.ok){ alert(t('tournee_msg')); chargerAddition(); }
+  const ok = await envoyerPaiement({convive, mode:'tournee', pourboire_cents:0});
+  if(ok){ alert(t('tournee_msg')); }
+  chargerAddition();
 };
 
 // ── Souvenir de soirée (S85) : résumé festif via le LLM, repli factuel honnête ──
@@ -666,7 +741,7 @@ function panneauRepartition(e){
       <div class="ligne" style="margin-top:10px"><span>${t('rep_libre')}</span>
         <input id="rep-montant" inputmode="decimal" placeholder="${t('montant_ex')}" style="width:90px;text-align:right">&nbsp;€</div>
       <button class="gros" style="margin-top:10px" onclick="payerLibre()">${t('payer_libre')}</button>`}
-    <div class="demo">${t('demo')}</div></div>`;
+    ${noteDemo()}</div>`;
 }
 window.setRepMode = m => { repMode = m; chargerAddition(); };
 window.setRepNb = d => { repNb = Math.max(1, repNb + d); chargerAddition(); };
@@ -677,16 +752,15 @@ window.payerLibre = () => {
 };
 async function paiementReparti(extra){
   const convive = conviveCourant || convives[0] || '';
-  await fetch('/t/'+code+'/payer', {method:'POST', headers:entetes(true),
-    body:JSON.stringify(Object.assign({convive, pourboire_cents:0}, extra))});
+  await envoyerPaiement(Object.assign({convive, pourboire_cents:0}, extra));
   chargerAddition();
 }
 window.setTip = p => { pourboirePct = p; chargerAddition(); };
 window.payer = async (convive, reste) => {
   const tip = Math.round((reste||0)*pourboirePct/100);
-  await fetch('/t/'+code+'/payer', {method:'POST', headers:entetes(true),
-    body:JSON.stringify({convive, pourboire_cents:tip})});
-  pourboirePct = 0; chargerAddition();
+  const ok = await envoyerPaiement({convive, pourboire_cents:tip});
+  if(ok) pourboirePct = 0;
+  chargerAddition();
 };
 
 // ── Modale de nom (création / renommage d'un convive) ─────────────────────

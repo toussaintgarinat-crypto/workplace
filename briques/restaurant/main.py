@@ -21,7 +21,7 @@ import io
 import logging
 import os
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from typing import Optional
@@ -71,6 +71,52 @@ def _verifier_prod():
     # Garantit le compte admin de service (id déterministe = ADMIN_COMPTE_ID), pour que
     # l'assistant soit reconnu god-mode dès le premier appel /service (S167). Idempotent.
     stockage.ensure_admin(os.getenv("ADMIN_COMPTE_ID", "admin"))
+
+
+_TACHES: set = set()
+
+
+@app.on_event("startup")
+async def _demarrer_reconciliateur():
+    """Réconciliateur des paiements carte (S275) : rattrape le client qui a payé puis fermé la page."""
+    if os.getenv("RESTAURANT_RECONCILIATEUR", "1") != "0":
+        t = asyncio.create_task(_boucle_reconciliation())
+        _TACHES.add(t)           # référence forte : sinon le ramasse-miettes peut tuer la tâche
+        t.add_done_callback(_TACHES.discard)
+
+
+_LOG = logging.getLogger("restaurant.paiements")
+RECONCILIATION_PERIODE_S = 20
+
+
+async def reconcilier_paiements() -> int:
+    """Un tour : relit au rail chaque paiement carte ouvert (ventes + tables). Renvoie le nombre
+    d'éléments traités. Ne lève jamais : un rail en panne se réessaie au tour suivant."""
+    n = 0
+    if not rail.configure():
+        return 0
+    for v in await asyncio.to_thread(stockage.ventes_en_attente_rail):
+        try:
+            await _finaliser_vente(v)
+            n += 1
+        except Exception as e:                        # noqa: BLE001
+            _LOG.warning(f"[S275] réconciliation vente {v['id']} : {type(e).__name__}")
+    for a in await asyncio.to_thread(stockage.paiements_attente_ouverts):
+        try:
+            await _finaliser_paiement_table(a)
+            n += 1
+        except Exception as e:                        # noqa: BLE001
+            _LOG.warning(f"[S275] réconciliation paiement {a['id']} : {type(e).__name__}")
+    return n
+
+
+async def _boucle_reconciliation():
+    while True:
+        await asyncio.sleep(RECONCILIATION_PERIODE_S)
+        try:
+            await reconcilier_paiements()
+        except Exception:                             # noqa: BLE001
+            pass
 
 
 # ── Anti-brute-force minimal (en mémoire) sur les routes d'auth ──
@@ -1261,7 +1307,10 @@ async def appeler_serveur(code: str, corps: Appel):
 def addition_client(code: str, x_table_session: Optional[str] = Header(None)):
     t = _table_par_code(code)
     _exige_adhesion(t, x_table_session)
-    return stockage.etat_table(t["restaurant_id"], t["id"])
+    # `paiement_reel` : la carte est réellement débitée (rail actif) — sinon la page affiche
+    # honnêtement « paiement de démonstration ».
+    reel = bool(stockage.rail_compte_de(t["restaurant_id"]) and rail.configure())
+    return stockage.etat_table(t["restaurant_id"], t["id"]) | {"paiement_reel": reel}
 
 
 @app.post("/t/{code}/payer")
@@ -1275,20 +1324,38 @@ async def payer(code: str, corps: PayerPart, x_table_session: Optional[str] = He
     _exige_adhesion(t, x_table_session)
     rid = t["restaurant_id"]
 
-    # Branchement rail : si activé, on charge d'ABORD le rail (le vrai argent), PUIS on écrit
-    # le paiement local. Le montant est calculé une fois (règle anti-surpaiement partagée).
+    # Branchement rail : si activé, on ouvre d'ABORD le paiement dans le rail (le vrai argent),
+    # PUIS on écrit le paiement local. Le montant est calculé une fois (règle anti-surpaiement
+    # partagée). Le pourboire fait partie de ce que la carte débite.
     via_rail = False
     rail_compte = stockage.rail_compte_de(rid)
     if rail_compte and rail.configure():
-        _, montant = stockage.prevoir_paiement(rid, t["id"], corps.convive, corps.mode,
-                                               corps.parts, corps.montant_cents)
+        convive, montant = stockage.prevoir_paiement(rid, t["id"], corps.convive, corps.mode,
+                                                     corps.parts, corps.montant_cents)
         if montant <= 0:
             raise HTTPException(400, "Rien à payer (déjà réglé, table soldée ou montant nul).")
+        pourboire = max(0, int(corps.pourboire_cents or 0))
         try:
-            rail.encaisser(rail_compte, montant, f"Restaurant — table {t['id']}")
+            paiement = await asyncio.to_thread(rail.encaisser, rail_compte, montant + pourboire,
+                                               f"Restaurant — table {t['id']}")
             via_rail = True
         except (httpx.HTTPError, ValueError):
             via_rail = False   # rail injoignable / compte pas prêt → repli mock honnête
+        else:
+            if not rail.est_paye(paiement):
+                # Rail RÉEL : paiement seulement OUVERT. L'addition n'est soldée qu'à la
+                # confirmation relue côté rail (/payer/{attente}/confirmer ou réconciliateur).
+                if not paiement.get("client_secret") or not paiement.get("cle_publique"):
+                    await asyncio.to_thread(rail.annuler_paiement, paiement["id"])
+                    raise HTTPException(502, "Le paiement par carte n'est pas disponible pour le "
+                                             "moment. Vous n'avez pas été débité.")
+                attente = stockage.creer_paiement_attente(
+                    rid, t["id"], convive, corps.mode, corps.parts, corps.montant_cents,
+                    pourboire, montant + pourboire, paiement["id"])
+                return {"a_payer": True, "attente_id": attente, "demo": False,
+                        "montant_cents": montant, "pourboire_cents": pourboire,
+                        "paiement": {"client_secret": paiement["client_secret"],
+                                     "cle_publique": paiement["cle_publique"]}}
 
     res = stockage.enregistrer_paiement(rid, t["id"], corps.convive,
                                         "rail" if via_rail else "mock",
@@ -1297,10 +1364,87 @@ async def payer(code: str, corps: PayerPart, x_table_session: Optional[str] = He
     if not res:
         raise HTTPException(400, "Rien à payer (déjà réglé, table soldée ou montant nul).")
     etat = stockage.etat_table(rid, t["id"])
-    await diffuseur.diffuser(diffuseur.canal_table(t["id"]), {"type": "paiement", "etat": etat})
-    await diffuseur.diffuser(diffuseur.canal_cuisine(rid),
-                             {"type": "paiement", "table_id": t["id"], "etat": etat})
+    await _diffuser_paiement_table(rid, t["id"], etat)
     return {"paiement": res, "etat": etat, "demo": not via_rail}
+
+
+async def _diffuser_paiement_table(rid: str, table_id: str, etat: dict) -> None:
+    await diffuseur.diffuser(diffuseur.canal_table(table_id), {"type": "paiement", "etat": etat})
+    await diffuseur.diffuser(diffuseur.canal_cuisine(rid),
+                             {"type": "paiement", "table_id": table_id, "etat": etat})
+
+
+DELAI_ATTENTE_CARTE_TABLE_MIN = 30
+
+
+async def _finaliser_paiement_table(a: dict) -> str:
+    """Rapproche UN paiement de table par carte de l'état réel du rail → 'regle' | 'attente' |
+    'annule'. N'écrit le règlement local QU'après lecture `paye` côté rail, et une seule fois
+    (clore_paiement_attente est atomique). Si l'addition a entre-temps été soldée par d'autres,
+    la carte est remboursée plutôt que de garder l'argent sans contrepartie."""
+    if a["statut"] != "attente":
+        return "regle" if a["statut"] == "regle" else "annule"
+    p = await asyncio.to_thread(rail.lire_paiement, a["rail_paiement_id"])
+    if p is None:
+        return "attente"
+    if p.get("statut") == "cree":
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(a["cree_le"])).total_seconds() / 60
+        if age < DELAI_ATTENTE_CARTE_TABLE_MIN:
+            return "attente"
+        p = await asyncio.to_thread(rail.annuler_paiement, a["rail_paiement_id"])
+        if p is None:
+            return "attente"
+    if p.get("statut") == "paye":
+        if not stockage.clore_paiement_attente(a["id"], "regle"):
+            return "regle"           # un autre appel l'a déjà soldé
+        res = await asyncio.to_thread(
+            stockage.enregistrer_paiement, a["restaurant_id"], a["table_id"], a["convive"], "rail",
+            a["pourboire_cents"], a["mode"], a["parts"], a["montant_demande_cents"])
+        if not res:
+            await asyncio.to_thread(rail.rembourser, a["rail_paiement_id"])   # plus rien à devoir
+        elif res["montant_cents"] + a["pourboire_cents"] < a["charge_cents"]:
+            # Reste plus faible que prévu (un autre convive a payé entre-temps) : l'écart est
+            # signalé au restaurateur dans les logs, le remboursement partiel n'existe pas au rail.
+            _LOG.warning(f"[S275] paiement {a['rail_paiement_id']} : {a['charge_cents']} débités, "
+                  f"{res['montant_cents'] + a['pourboire_cents']} imputés (à régulariser).")
+        await _diffuser_paiement_table(a["restaurant_id"], a["table_id"],
+                                       stockage.etat_table(a["restaurant_id"], a["table_id"]))
+        return "regle"
+    if p.get("statut") in ("echoue", "rembourse"):
+        stockage.clore_paiement_attente(a["id"], "annule")
+        return "annule"
+    return "attente"
+
+
+@app.post("/t/{code}/payer/{attente_id}/confirmer")
+async def payer_confirmer(code: str, attente_id: str, x_table_session: Optional[str] = Header(None)):
+    """Après la confirmation de la carte (Stripe.js) : relit le paiement côté rail avant de
+    solder l'addition. Le navigateur n'est pas cru."""
+    t = _table_par_code(code)
+    _exige_adhesion(t, x_table_session)
+    a = stockage.paiement_attente(attente_id)
+    if not a or a["table_id"] != t["id"]:
+        raise HTTPException(404, "Paiement introuvable.")
+    etat = await _finaliser_paiement_table(a)
+    return {"etat": etat, "table": stockage.etat_table(t["restaurant_id"], t["id"])}
+
+
+@app.post("/t/{code}/payer/{attente_id}/abandonner")
+async def payer_abandonner(code: str, attente_id: str, x_table_session: Optional[str] = Header(None)):
+    """Le convive ferme la fenêtre de carte : on annule le paiement ouvert (sauf s'il est déjà
+    passé — alors on le solde, l'argent a bougé)."""
+    t = _table_par_code(code)
+    _exige_adhesion(t, x_table_session)
+    a = stockage.paiement_attente(attente_id)
+    if not a or a["table_id"] != t["id"]:
+        raise HTTPException(404, "Paiement introuvable.")
+    if a["statut"] == "attente":
+        p = await asyncio.to_thread(rail.annuler_paiement, a["rail_paiement_id"])
+        if p is not None and p.get("statut") != "paye":
+            stockage.clore_paiement_attente(a["id"], "annule")
+        else:
+            await _finaliser_paiement_table(a)
+    return {"etat": (stockage.paiement_attente(attente_id) or a)["statut"]}
 
 
 @app.post("/t/{code}/nommer")
@@ -1779,13 +1923,32 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     moyen = "mock"
     if pay == "rail":
         try:
-            await asyncio.to_thread(rail.encaisser, stockage.rail_compte_de(restaurant_id),
-                                    vente["total_cents"], f"Commande #{vente['numero']} ({mode})")
+            paiement = await asyncio.to_thread(
+                rail.encaisser, stockage.rail_compte_de(restaurant_id), vente["total_cents"],
+                f"Commande #{vente['numero']} ({mode})")
             moyen = "rail"
         except (httpx.HTTPError, ValueError):
             if not _mock_autorise():
                 await asyncio.to_thread(stockage.abandonner_vente, vente["id"])
                 raise HTTPException(502, "Le paiement a échoué. Vous n'avez pas été débité ; réessayez.")
+        else:
+            if not rail.est_paye(paiement):
+                # Rail RÉEL (Stripe) : le paiement est seulement OUVERT. Rien ne part en cuisine et
+                # la vente n'est pas « payée » tant que la carte n'est pas confirmée ET relue côté
+                # rail (confirmation du client, ou réconciliateur s'il a fermé la page).
+                if not paiement.get("client_secret") or not paiement.get("cle_publique"):
+                    await asyncio.to_thread(rail.annuler_paiement, paiement["id"])
+                    await asyncio.to_thread(stockage.abandonner_vente, vente["id"])
+                    raise HTTPException(502, "Le paiement par carte n'est pas disponible pour le moment. "
+                                             "Vous n'avez pas été débité.")
+                await asyncio.to_thread(stockage.lier_paiement_vente, vente["id"], paiement["id"])
+                if vente["ruptures"]:
+                    await _diffuser_carte_modifiee(restaurant_id, {"type": "rupture", "plats": vente["ruptures"]})
+                return {"code_suivi": vente["code_suivi"], "numero": vente["numero"], "mode": mode,
+                        "total_cents": vente["total_cents"], "frais_cents": vente["frais_cents"],
+                        "pret_pour": pret_pour, "demo": False, "a_payer": True,
+                        "paiement": {"client_secret": paiement["client_secret"],
+                                     "cle_publique": paiement["cle_publique"]}}
     confirme = await asyncio.to_thread(stockage.confirmer_paiement_vente, vente["id"], moyen)
     if not confirme:
         # Réservation expirée pendant le paiement : à rembourser par le restaurateur (le rail
@@ -1800,6 +1963,54 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     return {"code_suivi": vente["code_suivi"], "numero": vente["numero"], "mode": mode,
             "total_cents": vente["total_cents"], "frais_cents": vente["frais_cents"],
             "pret_pour": pret_pour, "demo": moyen == "mock"}
+
+
+async def _finaliser_vente(v: dict) -> str:
+    """Rapproche UNE vente à paiement carte ouvert de l'état réel du rail. Renvoie
+    'payee' | 'attente' | 'annulee'. Seul un paiement relu `paye` côté rail met la commande en
+    cuisine ; rail injoignable = on attend (jamais un faux « payé »). Idempotent."""
+    if v["statut"] == "annulee":
+        return "annulee"
+    if v["statut"] != "attente_paiement":
+        return "payee"
+    if not v.get("rail_paiement_id"):
+        return "attente"
+    p = await asyncio.to_thread(rail.lire_paiement, v["rail_paiement_id"])
+    if p is None:
+        return "attente"
+    if p.get("statut") == "cree" and stockage.vente_expiree(v["cree_le"]):
+        # Trop tard : on ferme le paiement AVANT de rendre le stock, pour qu'il ne puisse plus
+        # être confirmé. La réponse du rail tranche une éventuelle course (payé entre-temps).
+        p = await asyncio.to_thread(rail.annuler_paiement, v["rail_paiement_id"])
+        if p is None:
+            return "attente"
+    if p.get("statut") == "paye":
+        confirme = await asyncio.to_thread(stockage.confirmer_paiement_vente, v["id"], "rail")
+        if not confirme:       # annulée entre-temps alors que payée : à rembourser
+            await asyncio.to_thread(rail.rembourser, v["rail_paiement_id"])
+            return "annulee"
+        await diffuseur.diffuser(diffuseur.canal_cuisine(v["restaurant_id"]),
+                                 {"type": "vente", "vente": {"id": confirme["id"],
+                                                             "numero": confirme["numero"],
+                                                             "mode": confirme["mode"]}})
+        return "payee"
+    if p.get("statut") in ("echoue", "rembourse"):
+        await asyncio.to_thread(stockage.abandonner_vente, v["id"])
+        await _diffuser_carte_modifiee(v["restaurant_id"], {"type": "carte_modifiee"})
+        return "annulee"
+    return "attente"
+
+
+@app.post("/r/{restaurant_id}/vente/suivi/{code}/confirmer")
+async def vente_confirmer(request: Request, restaurant_id: str, code: str):
+    """Appelé par la page après la confirmation de la carte (Stripe.js). Le navigateur n'est
+    PAS cru : on relit le paiement côté rail avant de lancer la commande en cuisine."""
+    _limiter_vente(request, "confirmer", 60)
+    v = stockage.vente_rail_par_code(restaurant_id, code)
+    if not v:
+        raise HTTPException(404, "Commande introuvable.")
+    etat = await _finaliser_vente(v)
+    return {"etat": etat}
 
 
 @app.get("/r/{restaurant_id}/vente/suivi/{code}")
