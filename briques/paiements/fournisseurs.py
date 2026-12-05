@@ -19,6 +19,7 @@ de sécurité Stripe).
 """
 from __future__ import annotations
 
+import json
 import os
 import random
 import string
@@ -110,7 +111,10 @@ class Stripe:
     #    `raw_request`, qui détecte `/v2/` et envoie du JSON). Seule méthode à substituer en test.
     def _v2(self, methode: str, url: str, **params) -> dict:
         r = self._client_v2.raw_request(methode, url, **params)
-        return r.to_dict() if hasattr(r, "to_dict") else dict(r)
+        # SDK 12 : `StripeResponse` (corps JSON dans `.data`) ; versions plus récentes : objet.
+        if hasattr(r, "data") and not hasattr(r, "to_dict"):
+            return json.loads(r.data) if isinstance(r.data, (str, bytes)) else dict(r.data)
+        return r.to_dict()
 
     def creer_compte(self, infos: dict) -> dict:
         # Accounts v2 : configuration `recipient` (reçoit les transferts = destination charges),

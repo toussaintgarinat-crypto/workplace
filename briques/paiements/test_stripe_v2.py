@@ -112,3 +112,16 @@ def test_route_creation_compte_refuse_en_422_si_le_fournisseur_exige_un_email(mo
     r = TestClient(main.app).post("/comptes-connectes", headers={"X-API-Key": "sol-422"},
                                   json={"nom": "Sans mail"})
     assert r.status_code == 422 and "email" in r.json()["detail"]
+
+
+def test_v2_lit_la_reponse_stripe_du_sdk_12_corps_json_dans_data():
+    class _Reponse:                      # forme de `StripeResponse` (SDK 12) : pas de to_dict
+        data = '{"id": "acct_v2_9"}'
+
+    class _Client:
+        def raw_request(self, methode, url, **params):
+            return _Reponse()
+
+    s = fournisseurs.Stripe.__new__(fournisseurs.Stripe)
+    s._client_v2 = _Client()
+    assert s._v2("get", "/v2/core/accounts/acct_v2_9") == {"id": "acct_v2_9"}
