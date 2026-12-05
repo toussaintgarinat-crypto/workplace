@@ -24,7 +24,7 @@ import domaine
 import fournisseurs
 import stockage
 
-app = FastAPI(title="Paiements — rail multi-tenant (Connect)", version="0.2.0")
+app = FastAPI(title="Paiements — rail multi-tenant (Connect)", version="0.3.0")
 
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 app.add_middleware(CORSMiddleware, allow_origins=_cors, allow_methods=["*"], allow_headers=["*"])
@@ -87,7 +87,7 @@ class ContributionPOS(BaseModel):
 # ── Santé & config ───────────────────────────────────────────────
 @app.get("/sante")
 def sante():
-    return {"ok": True, "brique": "paiements", "version": "0.2.0"}
+    return {"ok": True, "brique": "paiements", "version": "0.3.0"}
 
 
 @app.get("/config")
