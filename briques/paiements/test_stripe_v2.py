@@ -63,7 +63,7 @@ def test_lien_onboarding_utilise_les_account_links_v2():
     assert p["account"] == "acct_v2_1"
     onb = p["use_case"]["account_onboarding"]
     assert p["use_case"]["type"] == "account_onboarding"
-    assert onb["configurations"] == ["recipient"]
+    assert "configurations" not in onb      # champ refusé par Stripe (vérifié en réel)
     assert onb["return_url"].endswith("/comptes-connectes/cpt_1")
     assert onb["refresh_url"].endswith("/comptes-connectes/cpt_1/onboarding")
 

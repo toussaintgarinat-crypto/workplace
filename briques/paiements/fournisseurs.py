@@ -144,7 +144,6 @@ class Stripe:
             "post", "/v2/core/account_links",
             account=compte["ref_externe"],
             use_case={"type": "account_onboarding", "account_onboarding": {
-                "configurations": ["recipient"],
                 "refresh_url": f"{PUBLIC_URL}/comptes-connectes/{compte['id']}/onboarding",
                 "return_url": f"{PUBLIC_URL}/comptes-connectes/{compte['id']}",
             }},
