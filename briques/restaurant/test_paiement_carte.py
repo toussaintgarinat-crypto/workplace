@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 import main
 import stockage
-from test_livraison import _commander, _geocodage, _monde  # noqa: F401  (fixture autouse)
+from test_livraison import _commander, _config, _geocodage, _monde  # noqa: F401  (fixture autouse)
+import vente_distance as vd
 from test_rail import _resto_avec_table_commandee
 
 client = TestClient(main.app)
@@ -242,3 +243,24 @@ def test_paiements_bloques_listes_pour_le_restaurateur(rail, monkeypatch):
     assert len(b) == 1 and b[0]["type"] == "vente"
     assert client.get(f"/restaurants/{resto}/paiements/en-attente?minutes=1", headers=h).status_code == 200
     assert client.get(f"/restaurants/{resto}/paiements/en-attente").status_code in (401, 403)
+
+
+# ── S277b : le retrait à emporter tient compte de la charge (sur place compris) ──
+def test_delai_cuisine_pur():
+    cfg = vd.normaliser_config({"min_par_plat": 4, "cuisiniers": 2})
+    assert vd.delai_cuisine_min(cfg, {}) == 0
+    assert vd.delai_cuisine_min(cfg, {"cuisine": 5}) == 10                    # 5 × 4 / 2
+    assert vd.delai_cuisine_min(cfg, {"cuisine": 5, "bar": 2}, {"cuisine": 1}) == 12   # postes en parallèle
+    assert vd.delai_cuisine_min(vd.normaliser_config({"min_par_plat": 0}), {"cuisine": 99}) == 0
+
+
+def test_les_commandes_sur_place_decalent_les_creneaux_a_emporter():
+    h, code, rid = _resto_avec_table_commandee()
+    charge = stockage.charge_postes(rid)
+    assert sum(charge.values()) >= 1                      # la table a des plats en préparation
+    _config(h, rid, prep_min=20, min_par_plat=3, cuisiniers=1)
+    calme = client.get(f"/r/{rid}/vente").json()
+    _config(h, rid, prep_min=20, min_par_plat=40, cuisiniers=1)        # cuisine lente → très chargée
+    charge_resto = client.get(f"/r/{rid}/vente").json()
+    assert charge_resto["delai_min"]["emporter"] >= 40 * max(charge.values()) > calme["delai_min"]["emporter"]
+    assert charge_resto["creneaux"]["emporter"][0] > calme["creneaux"]["emporter"][0]

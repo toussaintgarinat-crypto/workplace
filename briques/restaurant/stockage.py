@@ -1591,6 +1591,31 @@ def paiements_attente_ouverts() -> list[dict]:
             "SELECT * FROM paiements_attente WHERE statut='attente'").fetchall()]
 
 
+def charge_postes(restaurant_id: str) -> dict:
+    """Portions encore EN PRÉPARATION par poste (cuisine/bar) : commandes sur place ET ventes
+    payées à emporter/livrer. Sert au délai de retrait dynamique (S277b)."""
+    with _conn() as c:
+        rows = c.execute(
+            "SELECT cmd.station AS st, COALESCE(SUM(l.quantite),0) AS n FROM commandes cmd "
+            "JOIN lignes l ON l.commande_id=cmd.id LEFT JOIN ventes v ON v.id=cmd.vente_id "
+            "WHERE cmd.restaurant_id=? AND cmd.statut='en_cuisine' "
+            "AND (cmd.vente_id IS NULL OR v.statut='en_preparation') GROUP BY cmd.station",
+            (restaurant_id,)).fetchall()
+    return {r["st"]: int(r["n"]) for r in rows}
+
+
+def portions_par_poste(restaurant_id: str, items: list[dict]) -> dict:
+    """Portions d'une commande à venir, par poste (selon la station de chaque plat)."""
+    out: dict = {}
+    with _conn() as c:
+        for it in items:
+            r = c.execute("SELECT station FROM plats WHERE id=? AND restaurant_id=?",
+                          (it.get("plat_id"), restaurant_id)).fetchone()
+            st = (r["station"] if r else None) or "cuisine"
+            out[st] = out.get(st, 0) + max(0, int(it.get("quantite") or 0))
+    return out
+
+
 def restaurants_ids() -> list[str]:
     with _conn() as c:
         return [r["id"] for r in c.execute("SELECT id FROM restaurants").fetchall()]

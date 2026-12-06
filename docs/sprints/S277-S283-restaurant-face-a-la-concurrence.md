@@ -15,6 +15,10 @@ Ordre = priorité. Chaque sprint est livrable seul.
 - **Alerte restaurateur** : paiement « en attente » depuis > N min (Telegram/back-office).
 - **DoD** : captures LIVE des 2 parcours ; tests abandon + remboursement partiel ; alerte vue.
 
+## S277b — Délai de retrait selon la charge (demande utilisateur 2026-12-06)
+- FAIT (code) : délai dynamique = charge des postes (sur place + ventes) + commande demandée ; réglages `min_par_plat`, `cuisiniers`.
+- Reste (suite possible) : temps de préparation **par plat** (aujourd'hui moyenne par portion), écran back-office pour régler ces 2 valeurs, bouton « charge élevée / pause emporter » automatique au-delà d'un seuil.
+
 ## S278 — Transparence des frais (argument commercial n°1)
 - Pourboire **jamais présélectionné** (garde-fou testé : défaut 0, aucun montant pré-coché).
 - Aucun frais ajouté côté client ; le client voit « total = addition (+ pourboire choisi) ».

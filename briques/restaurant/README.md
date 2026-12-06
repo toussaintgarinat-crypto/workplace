@@ -369,3 +369,6 @@ Rail Stripe actif : `/t/{code}/payer` et `/r/{id}/vente/commander` renvoient `a_
 - Rail : `POST /paiements/{id}/rembourser {montant_cents}` (partiel, cumulable, plafonné au payé ; `rembourse_cents`). L'écart d'un paiement de table devenu trop grand est désormais rendu automatiquement.
 - `GET /restaurants/{rid}/paiements/en-attente?minutes=5` (PATRON) + log `[S277]` du réconciliateur pour les paiements carte bloqués.
 - Reste S277 : test navigateur du Payment Element sur le HP (labo).
+
+## S277b — délai de retrait selon la charge de la cuisine
+Le délai « dès que possible » et les créneaux à emporter/livraison ne sont plus fixes : `max(prep_min, charge des postes)`. La charge = portions encore `en_cuisine` par poste (cuisine/bar), **sur place ET autres ventes payées**, + la commande demandée ; les postes travaillent en parallèle. Réglages PATRON : `min_par_plat` (min de travail par portion, défaut 3) et `cuisiniers` (par poste, défaut 1) ; `prep_min` reste le plancher. Le serveur re-vérifie le créneau à la commande avec la charge réelle (422 + premier créneau possible). La disponibilité des produits reste gérée par le stock (rupture = plat retiré, réservation atomique).

@@ -1742,6 +1742,8 @@ class MajVenteCfg(BaseModel):
     franco_cents: Optional[int] = None
     minimum_cents: Optional[int] = None
     prep_min: Optional[int] = None
+    min_par_plat: Optional[int] = None
+    cuisiniers: Optional[int] = None
     trajet_min: Optional[int] = None
     en_pause: Optional[bool] = None
     horaires: Optional[dict] = None
@@ -1810,8 +1812,13 @@ def _paiement_en_ligne(restaurant_id: str) -> str | None:
     return "mock" if _mock_autorise() else None
 
 
-def _delai_min(cfg: dict, mode: str) -> int:
-    return (cfg.get("prep_min") or 0) + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
+def _delai_min(cfg: dict, mode: str, charge: dict | None = None,
+               propres: dict | None = None) -> int:
+    """Délai avant retrait/livraison : préparation de base (`prep_min`, plancher) OU la charge
+    réelle des postes si elle est plus longue (sur place + autres ventes + cette commande,
+    S277b), puis le trajet pour une livraison."""
+    prep = max(cfg.get("prep_min") or 0, vd.delai_cuisine_min(cfg, charge or {}, propres))
+    return prep + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
 
 
 def _iso_local(d: datetime) -> str:
@@ -1836,6 +1843,7 @@ def vente_info(restaurant_id: str):
     maintenant = _maintenant_local(cfg)
     ouvert = (not cfg["en_pause"]) and vd.ouvert_a(cfg["horaires"], maintenant)
     pay = _paiement_en_ligne(restaurant_id)
+    charge = stockage.charge_postes(restaurant_id)
     return {
         "restaurant": {"nom": info["nom"], "devise": info["devise"]},
         "modes": {"emporter": cfg["emporter_actif"], "livraison": cfg["livraison_actif"]},
@@ -1843,9 +1851,10 @@ def vente_info(restaurant_id: str):
         "adresse": cfg["adresse"], "rayon_km": cfg["rayon_km"],
         "frais_cents": cfg["frais_cents"], "franco_cents": cfg["franco_cents"],
         "minimum_cents": cfg["minimum_cents"],
-        "delai_min": {"emporter": _delai_min(cfg, "emporter"), "livraison": _delai_min(cfg, "livraison")},
+        "delai_min": {"emporter": _delai_min(cfg, "emporter", charge),
+                      "livraison": _delai_min(cfg, "livraison", charge)},
         "creneaux": {m: [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant,
-                                                            _delai_min(cfg, m))]
+                                                            _delai_min(cfg, m, charge))]
                      for m in vd.MODES},
         "paiement": pay, "paiement_demo": pay == "mock",
         "carte": stockage.carte_publique(restaurant_id)}
@@ -1910,17 +1919,20 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     # Créneau : « dès que possible » exige d'être ouvert maintenant ; sinon il doit figurer
     # dans les créneaux réellement proposés (ouverture + délai de préparation respectés).
     maintenant = _maintenant_local(cfg)
-    delai = _delai_min(cfg, mode)
+    items = [l.model_dump() for l in corps.plats]
+    # Délai RÉEL : la charge des postes (sur place + autres ventes) et cette commande comptent.
+    delai = _delai_min(cfg, mode, stockage.charge_postes(restaurant_id),
+                       stockage.portions_par_poste(restaurant_id, items))
     if corps.creneau:
-        permis = {_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant, delai)}
+        permis = [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant, delai)]
         if corps.creneau not in permis:
-            raise HTTPException(422, "Ce créneau n'est plus disponible.")
+            raise HTTPException(422, "Ce créneau n'est plus disponible : la cuisine est chargée. "
+                                     + (f"Premier créneau possible : {permis[0][11:]}." if permis else ""))
         pret_pour, ouvert = corps.creneau, True
     else:
         ouvert = vd.ouvert_a(cfg["horaires"], maintenant)
         pret_pour = _iso_local(maintenant + timedelta(minutes=delai))
 
-    items = [l.model_dump() for l in corps.plats]
     try:
         vente = await asyncio.to_thread(
             stockage.reserver_vente, restaurant_id, cfg, ouvert, mode, corps.nom.strip(), tel,
