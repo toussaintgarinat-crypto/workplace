@@ -25,8 +25,6 @@ CONFIG_DEFAUT = {
     "adresse": "", "lat": None, "lon": None,
     "rayon_km": 3.0, "frais_cents": 0, "franco_cents": 0, "minimum_cents": 0,
     "prep_min": 20, "trajet_min": 15, "en_pause": False,
-    "attente_dynamique": False,   # S282c : OPT-IN — sinon délai fixe `prep_min` (beaucoup de restos ne chronomètrent pas)
-    "min_par_plat": 3, "cuisiniers": 1,   # S277b : charge de la cuisine → délai de retrait dynamique
     "fuseau": "Europe/Paris", "horaires": {},
     "retention_jours": 30,     # RGPD : anonymisation des ventes terminées après N jours
 }
@@ -150,12 +148,6 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
             cfg[k] = _entier(brut[k], cfg[k], 0, maxi)
     if "prep_min" in brut and brut["prep_min"] is not None:
         cfg["prep_min"] = _entier(brut["prep_min"], cfg["prep_min"], 0, 240)
-    if brut.get("attente_dynamique") is not None:
-        cfg["attente_dynamique"] = bool(brut["attente_dynamique"])
-    if "min_par_plat" in brut and brut["min_par_plat"] is not None:
-        cfg["min_par_plat"] = _entier(brut["min_par_plat"], cfg["min_par_plat"], 0, 60)
-    if "cuisiniers" in brut and brut["cuisiniers"] is not None:
-        cfg["cuisiniers"] = _entier(brut["cuisiniers"], cfg["cuisiniers"], 1, 20)
     if "trajet_min" in brut and brut["trajet_min"] is not None:
         cfg["trajet_min"] = _entier(brut["trajet_min"], cfg["trajet_min"], 0, 240)
     if "horaires" in brut and brut["horaires"] is not None:
@@ -174,23 +166,6 @@ def frais_livraison(cfg: dict, sous_total_cents: int) -> int:
     if franco > 0 and sous_total_cents >= franco:
         return 0
     return cfg.get("frais_cents") or 0
-
-
-def delai_cuisine_min(cfg: dict, charge: dict, propres: dict | None = None,
-                      en_minutes: bool = False) -> int:
-    """Temps d'attente dû à la CHARGE des postes (S277b). `charge` et `propres` : portions par
-    station (cuisine/bar) — déjà en préparation (sur place + autres ventes) et celles de la
-    commande demandée. Les stations travaillent en parallèle : le délai est celui de la plus
-    chargée ; `cuisiniers` divise le travail de chaque poste. Renvoie des minutes arrondies au-dessus."""
-    # S282b : `en_minutes` = les charges sont déjà des MINUTES de travail (temps propre à chaque
-    # plat, sinon `min_par_plat`) ; sinon ce sont des portions à multiplier par `min_par_plat`.
-    par_plat = 1 if en_minutes else (cfg.get("min_par_plat") or 0)
-    eq = max(1, cfg.get("cuisiniers") or 1)
-    pire = 0.0
-    for st in set(charge) | set(propres or {}):
-        portions = (charge.get(st) or 0) + ((propres or {}).get(st) or 0)
-        pire = max(pire, portions * par_plat / eq)
-    return int(math.ceil(pire))
 
 
 def calculer_totaux(cfg: dict, mode: str, sous_total_cents: int) -> dict:

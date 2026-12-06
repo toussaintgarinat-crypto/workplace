@@ -156,7 +156,7 @@ const T = {
   gen_concept:"Concept du restaurant", gen_concept_ex:"Ex : restaurant-bar musical convivial, cuisine bistrot + tapas + burgers, cocktails, gamme moyenne",
   gen_par_section:"Plats par section", gen_bouton:"Générer la carte", gen_encours:"Génération en cours…",
   dispo:"Disponible", jour:"Plat du jour", photo:"Photo", suppr:"Supprimer", carte_vide:"Aucun plat. Ajoutez votre premier plat.",
-  formats:"Formats", des:"dès", formats_aide:"Formats et prix (taille=prix, séparés par des virgules). Ex : 25cl=3.50, 50cl=7, 1L=13, Girafe 2,5L=28. Vider = prix unique.",
+  formats:"Formats", des:"dès", formats_aide:"Formats et prix (taille=prix, séparés par des virgules). Ex : 25cl=3.50, 50cl=7, 1L=13, Girafe 2,5L=28. Vider = prix unique. Temps de préparation facultatif par taille : Grande=12@15 (15 min).",
   stock:"Stock", stock_illimite:"illimité", stock_epuise:"Épuisé", stock_restant:"restant(s)",
   stock_aide:"Stock restant (nombre d'unités). Vider = stock illimité. À 0, le plat disparaît automatiquement de la carte client.",
   modifier_prix:"Modifier le prix", changer_categorie:"Changer la catégorie",
@@ -201,7 +201,7 @@ const T = {
   gen_concept:"Restaurant concept", gen_concept_ex:"E.g. friendly music bar-restaurant, bistro food + tapas + burgers, cocktails, mid-range",
   gen_par_section:"Dishes per section", gen_bouton:"Generate the menu", gen_encours:"Generating…",
   dispo:"Available", jour:"Today's special", photo:"Photo", suppr:"Delete", carte_vide:"No dishes yet. Add your first one.",
-  formats:"Sizes", des:"from", formats_aide:"Sizes and prices (size=price, comma-separated). E.g. 25cl=3.50, 50cl=7, 1L=13, Giraffe 2.5L=28. Empty = single price.",
+  formats:"Sizes", des:"from", formats_aide:"Sizes and prices (size=price, comma-separated). E.g. 25cl=3.50, 50cl=7, 1L=13, Giraffe 2.5L=28. Empty = single price. Optional prep time per size: Large=12@15 (15 min).",
   stock:"Stock", stock_illimite:"unlimited", stock_epuise:"Sold out", stock_restant:"left",
   stock_aide:"Remaining stock (number of units). Empty = unlimited. At 0, the dish automatically disappears from the customer menu.",
   modifier_prix:"Edit price", changer_categorie:"Change category",
@@ -254,7 +254,7 @@ Object.assign(T.en, {o_stock:"Stock", st_produits:"Products", st_four:"Suppliers
 Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", lv_aide:"Vos clients commandent depuis ce lien, paient en ligne, et la commande arrive en cuisine/bar en respectant vos portions du jour. La livraison est limitée à un rayon autour de votre adresse (distance à vol d'oiseau).",
   lv_lien:"Lien à partager / mettre en QR", lv_copier:"Copier", lv_emporter:"Proposer « à emporter »", lv_livraison:"Proposer la livraison", lv_pause:"Mettre en pause (plus de commandes)",
   lv_adresse:"Adresse du restaurant", lv_rayon:"Rayon de livraison (km)", lv_frais:"Frais de livraison (€)", lv_franco:"Livraison offerte dès (€, 0 = jamais)", lv_min:"Minimum de commande livraison (€)",
-  lv_prep:"Préparation (min)", lv_dyn:"Calculer l'attente selon la charge de la cuisine (facultatif)", lv_parplat:"Minutes par plat (par défaut)", lv_cuis:"Personnes en cuisine/bar", lv_attente_aide:"Désactivé : le client voit toujours la préparation fixe ci-dessus. Activé : le délai annoncé = la charge réelle de la cuisine (plats en cours × temps de chaque plat ÷ personnes), jamais en dessous de la préparation minimale. Réglez le temps propre à un plat via le menu du plat.", prep_plat:"Temps de préparation", prep_plat_aide:"Minutes pour préparer UNE portion (1 à 240). Vide = réglage général.", prep_plat_min:"min/portion", lv_trajet:"Trajet de livraison (min)", lv_retention:"Effacer nom/téléphone/adresse après (jours)", lv_horaires:"Horaires de prise de commande", lv_horaires_aide:"Ex. 11:30-14:00, 18:30-22:00 — vide = fermé ce jour-là",
+  lv_prep:"Préparation fixe (min)", lv_prep_aide:"Utilisée si le calcul d'attente cuisine (Réglages) est désactivé, et comme minimum sinon.", at_titre:"Attente cuisine", at_actif:"Calculer l'attente selon la charge de la cuisine (facultatif)", at_plat:"Minutes par plat (base)", at_ing:"+ minutes par ingrédient de la recette", at_cuis:"Personnes en cuisine/bar", at_aide:"Désactivé : aucun calcul, le client voit la préparation fixe de l'onglet Emporter/Livraison. Activé : l'attente = charge réelle de la cuisine (plats en cours × temps de chaque plat ÷ personnes). Temps d'un plat : sa taille, sinon son temps propre (menu ⏱), sinon base + ingrédients. Sert à l'emporter, à la livraison et aux serveurs.", at_ok:"Enregistré", at_maintenant:"Attente estimée", prep_plat:"Temps de préparation", prep_plat_aide:"Minutes pour préparer UNE portion (1 à 240). Vide = réglage général.", prep_plat_min:"min/portion", lv_trajet:"Trajet de livraison (min)", lv_retention:"Effacer nom/téléphone/adresse après (jours)", lv_horaires:"Horaires de prise de commande", lv_horaires_aide:"Ex. 11:30-14:00, 18:30-22:00 — vide = fermé ce jour-là",
   lv_enreg:"Enregistrer", lv_ok:"Réglages enregistrés.", lv_position:"Position retenue", lv_en_cours:"Commandes en cours", lv_aucune:"Aucune commande en cours.",
   lv_paiement_null:"⚠ Paiement en ligne indisponible : en production, sans compte de paiement (rail) actif, les clients ne peuvent pas commander. Activez le rail.", lv_paiement_mock:"Mode démonstration : le paiement est simulé.",
   lv_j:{lun:"Lundi",mar:"Mardi",mer:"Mercredi",jeu:"Jeudi",ven:"Vendredi",sam:"Samedi",dim:"Dimanche"},
@@ -264,7 +264,7 @@ Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", l
 Object.assign(T.en, {o_livraison:"Delivery", lv_titre:"Takeaway & delivery", lv_aide:"Customers order from this link and pay online; orders reach the kitchen/bar and respect your daily portions. Delivery is limited to a radius around your address (straight-line distance).",
   lv_lien:"Link to share / turn into a QR", lv_copier:"Copy", lv_emporter:"Offer takeaway", lv_livraison:"Offer delivery", lv_pause:"Pause (no new orders)",
   lv_adresse:"Restaurant address", lv_rayon:"Delivery radius (km)", lv_frais:"Delivery fee (€)", lv_franco:"Free delivery from (€, 0 = never)", lv_min:"Delivery minimum order (€)",
-  lv_prep:"Preparation (min)", lv_dyn:"Calculate the wait from the kitchen load (optional)", lv_parplat:"Minutes per dish (default)", lv_cuis:"People in kitchen/bar", lv_attente_aide:"Off: the customer always sees the fixed preparation above. On: the wait shown = the real kitchen load (dishes in progress × each dish time ÷ people), never below the minimum preparation. Set a dish's own time from its menu.", prep_plat:"Preparation time", prep_plat_aide:"Minutes to prepare ONE portion (1 to 240). Empty = general setting.", prep_plat_min:"min/portion", lv_trajet:"Delivery trip (min)", lv_retention:"Erase name/phone/address after (days)", lv_horaires:"Ordering hours", lv_horaires_aide:"E.g. 11:30-14:00, 18:30-22:00 — empty = closed that day",
+  lv_prep:"Fixed preparation (min)", lv_prep_aide:"Used when the kitchen wait calculation (Settings) is off, and as a minimum otherwise.", at_titre:"Kitchen wait", at_actif:"Calculate the wait from the kitchen load (optional)", at_plat:"Minutes per dish (base)", at_ing:"+ minutes per recipe ingredient", at_cuis:"People in kitchen/bar", at_aide:"Off: no calculation, customers see the fixed preparation of the Takeaway/Delivery tab. On: wait = real kitchen load (dishes in progress × each dish time ÷ people). A dish time: its size, else its own time (⏱ menu), else base + ingredients. Used for takeaway, delivery and waiters.", at_ok:"Saved", at_maintenant:"Estimated wait", prep_plat:"Preparation time", prep_plat_aide:"Minutes to prepare ONE portion (1 to 240). Empty = general setting.", prep_plat_min:"min/portion", lv_trajet:"Delivery trip (min)", lv_retention:"Erase name/phone/address after (days)", lv_horaires:"Ordering hours", lv_horaires_aide:"E.g. 11:30-14:00, 18:30-22:00 — empty = closed that day",
   lv_enreg:"Save", lv_ok:"Settings saved.", lv_position:"Resolved position", lv_en_cours:"Orders in progress", lv_aucune:"No order in progress.",
   lv_paiement_null:"⚠ Online payment unavailable: in production, without an active payment rail, customers cannot order. Enable the rail.", lv_paiement_mock:"Demo mode: payment is simulated.",
   lv_j:{lun:"Monday",mar:"Tuesday",mer:"Wednesday",jeu:"Thursday",ven:"Friday",sam:"Saturday",dim:"Sunday"},
@@ -522,14 +522,16 @@ window.editerPrix = async (id, actuel)=>{
 window.editerFormats = async (id)=>{
   const plats = (await (await fetch(`/restaurants/${restoActif}/plats`, {headers:H()})).json()).plats;
   const p = plats.find(x=>x.id===id); if(!p) return;
-  const actuel = (p.formats||[]).map(f=>`${f.taille}=${(f.prix_cents/100).toFixed(2)}`).join(', ');
+  const actuel = (p.formats||[]).map(f=>`${f.taille}=${(f.prix_cents/100).toFixed(2)}${f.prep_min?'@'+f.prep_min:''}`).join(', ');
   const v = await _demande(t('formats'), t('formats_aide'), actuel);
   if(v===null) return;
   const formats = v.split(',').map(s=>s.trim()).filter(Boolean).map(part=>{
     const i = part.lastIndexOf('='); if(i<0) return null;
     const taille = part.slice(0,i).trim();
-    const prix = Math.round(parseFloat(part.slice(i+1).replace(',','.'))*100);
-    return (taille && !isNaN(prix) && prix>=0) ? {taille, prix_cents:prix} : null;
+    const [pr, mn] = part.slice(i+1).split('@');
+    const prix = Math.round(parseFloat(pr.replace(',','.'))*100);
+    const prep = mn ? parseInt(mn, 10) : null;
+    return (taille && !isNaN(prix) && prix>=0) ? (prep>0 ? {taille, prix_cents:prix, prep_min:prep} : {taille, prix_cents:prix}) : null;
   }).filter(Boolean);
   await fetch(`/restaurants/${restoActif}/plats/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify({formats})});
   vueCarte();
@@ -928,13 +930,9 @@ async function vueLivraison(){
         <div><label>${t('lv_frais')}</label><input class="champ" id="lv-fr" type="number" step="0.1" value="${_c2eur(cfg.frais_cents)}"></div>
         <div><label>${t('lv_franco')}</label><input class="champ" id="lv-fc" type="number" step="0.5" value="${_c2eur(cfg.franco_cents)}"></div>
         <div><label>${t('lv_min')}</label><input class="champ" id="lv-mn" type="number" step="0.5" value="${_c2eur(cfg.minimum_cents)}"></div>
-        <div><label>${t('lv_prep')}</label><input class="champ" id="lv-pr" type="number" value="${cfg.prep_min}"></div>
-        <div><label>${t('lv_parplat')}</label><input class="champ" id="lv-pp" type="number" min="0" max="60" value="${cfg.min_par_plat ?? 3}"></div>
-        <div><label>${t('lv_cuis')}</label><input class="champ" id="lv-cu" type="number" min="1" max="20" value="${cfg.cuisiniers ?? 1}"></div>
+        <div><label title="${esc(t('lv_prep_aide'))}">${t('lv_prep')}</label><input class="champ" id="lv-pr" type="number" value="${cfg.prep_min}"></div>
         <div><label>${t('lv_trajet')}</label><input class="champ" id="lv-tr" type="number" value="${cfg.trajet_min}"></div>
         <div><label>${t('lv_retention')}</label><input class="champ" id="lv-ret" type="number" min="1" max="3650" value="${cfg.retention_jours||30}"></div></div>
-      <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="lv-dyn" ${cfg.attente_dynamique?'checked':''}> ${t('lv_dyn')}</label>
-      <div class="liv-sub" style="color:#94a3b8;margin:6px 0">${t('lv_attente_aide')}</div>
       <div><label>${t('lv_horaires')} <span style="color:#94a3b8">— ${t('lv_horaires_aide')}</span></label>
         ${_JOURS.map(j=>`<div style="display:flex;gap:8px;align-items:center;margin:4px 0"><span style="width:90px">${t('lv_j')[j]}</span><input class="champ" data-j="${j}" value="${esc(_horTxt(cfg.horaires[j]))}" placeholder="11:30-14:00, 18:30-22:00"></div>`).join('')}</div>
       <div><button class="btn or" onclick="enregistrerLivraison()">${t('lv_enreg')}</button> <span id="lv-msg" style="margin-left:10px"></span></div></div>
@@ -949,7 +947,7 @@ window.enregistrerLivraison = async ()=>{
   const corps = {emporter_actif:$('#lv-emp').checked, livraison_actif:$('#lv-liv').checked, en_pause:$('#lv-pause').checked,
     adresse:$('#lv-adr').value.trim(), rayon_km:parseFloat($('#lv-ray').value)||0, frais_cents:_eur2c($('#lv-fr').value),
     franco_cents:_eur2c($('#lv-fc').value), minimum_cents:_eur2c($('#lv-mn').value),
-    prep_min:parseInt($('#lv-pr').value)||0, attente_dynamique:$('#lv-dyn').checked, min_par_plat:parseInt($('#lv-pp').value)||0, cuisiniers:parseInt($('#lv-cu').value)||1, trajet_min:parseInt($('#lv-tr').value)||0, retention_jours:parseInt($('#lv-ret').value)||30, horaires};
+    prep_min:parseInt($('#lv-pr').value)||0, trajet_min:parseInt($('#lv-tr').value)||0, retention_jours:parseInt($('#lv-ret').value)||30, horaires};
   const r = await fetch(`/restaurants/${restoActif}/vente/config`, {method:'PATCH', headers:H(), body:JSON.stringify(corps)});
   if(!r.ok){ const m=$('#lv-msg'); m.style.color='#f87171'; m.textContent=(await r.json().catch(()=>({}))).detail||'Erreur'; return; }
   await vueLivraison(); const m=$('#lv-msg'); if(m){ m.style.color='#34d399'; m.textContent=t('lv_ok'); }
@@ -1203,6 +1201,8 @@ function vueReglages(){
       </label>
       <button class="btn or" onclick="enregistrerResto()" style="margin-top:14px">${t('enregistrer')}</button>
     </div>
+    <div class="conv" style="max-width:520px;margin-top:14px" id="bloc-attente">
+      <h3 style="margin-top:0">${t('at_titre')}</h3>…</div>
     <div class="conv" style="max-width:520px;margin-top:14px">
       <h3 style="margin-top:0">${t('securite')}</h3>
       <div class="err" id="s-err"></div>
@@ -1211,6 +1211,23 @@ function vueReglages(){
       <button class="btn" onclick="changerMdp()" style="width:100%">${t('changer_mdp')}</button>
       <button class="btn danger" onclick="decoPartout()" style="width:100%;margin-top:10px">${t('deco_partout')}</button>
     </div>`;
+  blocAttente();
+}
+async function blocAttente(){
+  const cfg = ((await (await fetch(`/restaurants/${restoActif}/attente/config`, {headers:H()})).json().catch(()=>({}))).config) || {};
+  const bloc = $('#bloc-attente'); if(!bloc) return;
+  const num = (id, lib, v, lo, hi) => `<div><label class="liv-sub" style="font-size:.8rem;color:#94a3b8">${t(lib)}</label><input class="champ" id="${id}" type="number" min="${lo}" max="${hi}" value="${v}" style="margin:4px 0 0"></div>`;
+  bloc.innerHTML = `<h3 style="margin-top:0">${t('at_titre')}</h3>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="at-actif" ${cfg.actif?'checked':''}> ${t('at_actif')}</label>
+    <div class="liv-sub" style="color:#94a3b8;margin:6px 0 10px;font-size:.78rem">${t('at_aide')}</div>
+    <div class="ligne-form">${num('at-plat','at_plat',cfg.min_par_plat??3,0,60)}${num('at-ing','at_ing',cfg.min_par_ingredient??0,0,30)}${num('at-cuis','at_cuis',cfg.cuisiniers??1,1,20)}</div>
+    <button class="btn or" id="at-ok" style="margin-top:10px">${t('enregistrer')}</button> <span id="at-msg" class="liv-sub"></span>`;
+  $('#at-ok').onclick = async () => {
+    const r = await fetch(`/restaurants/${restoActif}/attente/config`, {method:'PATCH', headers:H(), body:JSON.stringify({
+      actif:$('#at-actif').checked, min_par_plat:parseInt($('#at-plat').value)||0,
+      min_par_ingredient:parseInt($('#at-ing').value)||0, cuisiniers:parseInt($('#at-cuis').value)||1})});
+    $('#at-msg').textContent = r.ok ? t('at_ok') : 'Erreur';
+  };
 }
 window.enregistrerResto = async ()=>{
   const tva = parseFloat($('#r-tva').value||'0');

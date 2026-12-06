@@ -41,6 +41,7 @@ import carte_ia
 import caisse as cs
 import fidelite_domaine as fd
 import avis_domaine as ad
+import attente_domaine as ad_att
 import geocodage
 import plan_ia
 import rail
@@ -1565,6 +1566,30 @@ def laisser_avis(code: str, corps: AvisEntree, x_table_session: Optional[str] = 
             **ad.proposition(stockage.config_avis_publique(t["restaurant_id"]), res["note"])}
 
 
+@app.get("/restaurants/{restaurant_id}/attente/config")
+def attente_cfg_lire(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.config_attente(restaurant_id)}
+
+
+@app.patch("/restaurants/{restaurant_id}/attente/config")
+def attente_cfg_maj(restaurant_id: str, corps: dict, compte_id: str = Depends(compte_actuel)):
+    """Réglage de BASE du restaurant : calcul d'attente cuisine (opt-in)."""
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.enregistrer_config_attente(compte_id, restaurant_id, corps)}
+
+
+@app.get("/restaurants/{restaurant_id}/attente")
+def attente_actuelle(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    """Attente estimée MAINTENANT par poste (serveurs, cuisine). Vide si l'option est désactivée."""
+    _exige_resto(compte_id, restaurant_id)
+    att = stockage.config_attente(restaurant_id)
+    if not att["actif"]:
+        return {"actif": False, "postes": {}}
+    charge = stockage.charge_postes(restaurant_id, att)
+    return {"actif": True, "postes": {st: ad_att.delai_min(att, {st: m}) for st, m in charge.items()}}
+
+
 @app.get("/restaurants/{restaurant_id}/avis/config")
 def avis_cfg_lire(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
@@ -1819,9 +1844,6 @@ class MajVenteCfg(BaseModel):
     franco_cents: Optional[int] = None
     minimum_cents: Optional[int] = None
     prep_min: Optional[int] = None
-    attente_dynamique: Optional[bool] = None
-    min_par_plat: Optional[int] = None
-    cuisiniers: Optional[int] = None
     trajet_min: Optional[int] = None
     en_pause: Optional[bool] = None
     horaires: Optional[dict] = None
@@ -1891,13 +1913,16 @@ def _paiement_en_ligne(restaurant_id: str) -> str | None:
 
 
 def _delai_min(cfg: dict, mode: str, charge: dict | None = None,
-               propres: dict | None = None) -> int:
-    """Délai avant retrait/livraison : préparation de base (`prep_min`, plancher) OU la charge
-    réelle des postes si elle est plus longue (sur place + autres ventes + cette commande,
-    S277b), puis le trajet pour une livraison."""
+               propres: dict | None = None, att: dict | None = None) -> int:
+    """Délai avant retrait/livraison : préparation de base (`prep_min`, plancher) OU, si le
+    restaurant a ACTIVÉ le calcul d'attente (réglage de base `att`, S282d), la charge réelle des
+    postes (sur place + autres ventes + cette commande, en minutes), puis le trajet pour une
+    livraison."""
     prep = cfg.get("prep_min") or 0
-    if cfg.get("attente_dynamique"):          # opt-in : sans lui, délai fixe `prep_min`
-        prep = max(prep, vd.delai_cuisine_min(cfg, charge or {}, propres, en_minutes=True))
+    if att and att.get("actif"):
+        travail = {st: (charge or {}).get(st, 0) + (propres or {}).get(st, 0)
+                   for st in set(charge or {}) | set(propres or {})}
+        prep = max(prep, ad_att.delai_min(att, travail))
     return prep + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
 
 
@@ -1923,7 +1948,8 @@ def vente_info(restaurant_id: str):
     maintenant = _maintenant_local(cfg)
     ouvert = (not cfg["en_pause"]) and vd.ouvert_a(cfg["horaires"], maintenant)
     pay = _paiement_en_ligne(restaurant_id)
-    charge = stockage.charge_postes(restaurant_id, cfg["min_par_plat"])
+    att = stockage.config_attente(restaurant_id)
+    charge = stockage.charge_postes(restaurant_id, att)
     return {
         "restaurant": {"nom": info["nom"], "devise": info["devise"]},
         "modes": {"emporter": cfg["emporter_actif"], "livraison": cfg["livraison_actif"]},
@@ -1931,10 +1957,10 @@ def vente_info(restaurant_id: str):
         "adresse": cfg["adresse"], "rayon_km": cfg["rayon_km"],
         "frais_cents": cfg["frais_cents"], "franco_cents": cfg["franco_cents"],
         "minimum_cents": cfg["minimum_cents"],
-        "delai_min": {"emporter": _delai_min(cfg, "emporter", charge),
-                      "livraison": _delai_min(cfg, "livraison", charge)},
+        "delai_min": {"emporter": _delai_min(cfg, "emporter", charge, None, att),
+                      "livraison": _delai_min(cfg, "livraison", charge, None, att)},
         "creneaux": {m: [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant,
-                                                            _delai_min(cfg, m, charge))]
+                                                            _delai_min(cfg, m, charge, None, att))]
                      for m in vd.MODES},
         "paiement": pay, "paiement_demo": pay == "mock",
         "carte": stockage.carte_publique(restaurant_id)}
@@ -2001,8 +2027,9 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     maintenant = _maintenant_local(cfg)
     items = [l.model_dump() for l in corps.plats]
     # Délai RÉEL : la charge des postes (sur place + autres ventes) et cette commande comptent.
-    delai = _delai_min(cfg, mode, stockage.charge_postes(restaurant_id, cfg["min_par_plat"]),
-                       stockage.portions_par_poste(restaurant_id, items, cfg["min_par_plat"]))
+    att = stockage.config_attente(restaurant_id)
+    delai = _delai_min(cfg, mode, stockage.charge_postes(restaurant_id, att),
+                       stockage.portions_par_poste(restaurant_id, items, att), att)
     if corps.creneau:
         permis = [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant, delai)]
         if corps.creneau not in permis:

@@ -95,6 +95,11 @@ function appliquer(){ document.documentElement.lang=lang; $('#titre').textConten
 function heure(iso){ try{ return new Date(iso).toLocaleTimeString(lang==='fr'?'fr-FR':'en-GB',{hour:'2-digit',minute:'2-digit'}); }catch(e){ return ''; } }
 function esc(s){ return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
+let attenteMin = null;     // S282d : attente estimée de ce poste (seulement si l'option est activée)
+async function chargerAttente(){
+  try{ const r = await fetch(`/restaurants/${resto}/attente`, {headers:H()});
+       if(r.ok){ const d = await r.json(); attenteMin = d.actif ? (d.postes[station] || 0) : null; } }catch(e){}
+}
 async function charger(){
   if(!resto){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
   if(!session){ formulaireEquipe(); return; }
@@ -105,6 +110,7 @@ async function charger(){
   if(!rc.ok){ $('#grille').innerHTML = `<div class="vide">${t('pas_session')}</div>`; return; }
   commandes = (await rc.json()).commandes;
   plats = rp.ok ? (await rp.json()).plats.filter(p=>p.station===station) : [];
+  await chargerAttente();
   afficher();
 }
 
@@ -134,7 +140,8 @@ function afficher(){
   const compte = sv => commandes.filter(c=>c.lignes.some(l=>sv==='tous'||l.service===sv)).length;
   const sous = SERVICES.map(sv=>`<button class="${vue==='file'&&service===sv?'on':''}" onclick="choisir('file','${sv}')">${t(sv)}<span class="n">${compte(sv)}</span></button>`).join('');
   $('#sous').innerHTML = sous + `<span class="sep"></span>`
-    + `<button class="${vue==='portions'?'on':''}" onclick="choisir('portions',service)">${t('portions')}</button>`;
+    + `<button class="${vue==='portions'?'on':''}" onclick="choisir('portions',service)">${t('portions')}</button>`
+    + (attenteMin!==null ? `<span class="sep"></span><span title="Attente estimée">⏱ ~${attenteMin} min</span>` : '');
   if(vue==='portions') rendrePortions(); else rendre(commandes.filter(c=>lignesVisibles(c).length));
 }
 window.choisir = (v, sv) => { vue=v; service = sv; afficher(); };

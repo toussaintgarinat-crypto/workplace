@@ -247,20 +247,23 @@ def test_paiements_bloques_listes_pour_le_restaurateur(rail, monkeypatch):
 
 # ── S277b : le retrait à emporter tient compte de la charge (sur place compris) ──
 def test_delai_cuisine_pur():
-    cfg = vd.normaliser_config({"min_par_plat": 4, "cuisiniers": 2})
-    assert vd.delai_cuisine_min(cfg, {}) == 0
-    assert vd.delai_cuisine_min(cfg, {"cuisine": 5}) == 10                    # 5 × 4 / 2
-    assert vd.delai_cuisine_min(cfg, {"cuisine": 5, "bar": 2}, {"cuisine": 1}) == 12   # postes en parallèle
-    assert vd.delai_cuisine_min(vd.normaliser_config({"min_par_plat": 0}), {"cuisine": 99}) == 0
+    import attente_domaine as at
+    cfg = at.normaliser_config({"actif": True, "cuisiniers": 2})
+    assert at.delai_min(cfg, {}) == 0
+    assert at.delai_min(cfg, {"cuisine": 20}) == 10                           # 20 min de travail / 2
+    assert at.delai_min(cfg, {"cuisine": 20, "bar": 8}) == 10                 # postes en parallèle
+    assert at.delai_min(at.normaliser_config({"cuisiniers": 2}), {"cuisine": 99}) == 0   # option désactivée
 
 
 def test_les_commandes_sur_place_decalent_les_creneaux_a_emporter():
     h, code, rid = _resto_avec_table_commandee()
     charge = stockage.charge_postes(rid)
     assert sum(charge.values()) >= 1                      # la table a des plats en préparation
-    _config(h, rid, prep_min=20, attente_dynamique=True, min_par_plat=3, cuisiniers=1)
+    att = lambda **k: client.patch(f"/restaurants/{rid}/attente/config", headers=h, json=k)
+    _config(h, rid, prep_min=20)
+    att(actif=True, min_par_plat=3, cuisiniers=1)
     calme = client.get(f"/r/{rid}/vente").json()
-    _config(h, rid, prep_min=20, attente_dynamique=True, min_par_plat=40, cuisiniers=1)        # cuisine lente → très chargée
+    att(actif=True, min_par_plat=40, cuisiniers=1)        # cuisine lente → très chargée
     charge_resto = client.get(f"/r/{rid}/vente").json()
     assert charge_resto["delai_min"]["emporter"] >= 40 * max(charge.values()) > calme["delai_min"]["emporter"]
     assert charge_resto["creneaux"]["emporter"][0] > calme["creneaux"]["emporter"][0]

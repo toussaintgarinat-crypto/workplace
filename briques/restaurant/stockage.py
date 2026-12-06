@@ -30,6 +30,7 @@ import domaine
 import caisse as cs
 import fidelite_domaine as fd
 import avis_domaine as ad
+import attente_domaine as ad_att
 import reservation_domaine as rd
 import vente_distance as vd
 
@@ -314,6 +315,8 @@ def _conn() -> sqlite3.Connection:
             c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
     if "fidelite_cfg" not in _colonnes("restaurants"):
         c.execute("ALTER TABLE restaurants ADD COLUMN fidelite_cfg TEXT NOT NULL DEFAULT '{}'")   # S280
+    if "attente_cfg" not in _colonnes("restaurants"):
+        c.execute("ALTER TABLE restaurants ADD COLUMN attente_cfg TEXT NOT NULL DEFAULT '{}'")   # S282d
     if "prep_min" not in _colonnes("plats"):
         c.execute("ALTER TABLE plats ADD COLUMN prep_min INTEGER")   # S282b : minutes/portion, NULL = défaut
     if "avis_cfg" not in _colonnes("restaurants"):
@@ -695,7 +698,11 @@ def _normaliser_formats(formats) -> list:
         else:
             continue
         vues.add(taille.lower())
-        out.append({"taille": taille[:40], "prix_cents": prix})
+        entree = {"taille": taille[:40], "prix_cents": prix}
+        prep = _normaliser_prep(f.get("prep_min"))          # S282d : temps propre à cette taille
+        if prep:
+            entree["prep_min"] = prep
+        out.append(entree)
     return out
 
 
@@ -1694,33 +1701,95 @@ def paiements_attente_ouverts() -> list[dict]:
             "SELECT * FROM paiements_attente WHERE statut='attente'").fetchall()]
 
 
-def charge_postes(restaurant_id: str, defaut: int | None = None) -> dict:
-    """Portions encore EN PRÉPARATION par poste (cuisine/bar) : commandes sur place ET ventes
-    payées à emporter/livrer. Sert au délai de retrait dynamique (S277b). Avec `defaut` (minutes
-    par portion), renvoie des MINUTES de travail : temps propre à chaque plat, sinon `defaut` (S282b)."""
-    poids = "COALESCE(p.prep_min, ?)" if defaut is not None else "1"
+def _ingredients_par_plat(c, restaurant_id: str) -> dict:
+    """Nombre d'ingrédients (lignes de recette) par plat — source : brique Stock (S271)."""
+    return {r["plat_id"]: r["n"] for r in c.execute(
+        "SELECT r.plat_id AS plat_id, COUNT(*) AS n FROM recettes r JOIN plats p ON p.id=r.plat_id "
+        "WHERE p.restaurant_id=? GROUP BY r.plat_id", (restaurant_id,)).fetchall()}
+
+
+def _minutes_ligne(cfg: dict, p, nom_plat: str, nb_ing: int) -> int:
+    """Minutes d'UNE portion d'une ligne. La taille est lue dans le nom « Plat (Taille) »."""
+    prep_format = None
+    if p is not None:
+        for f in _formats_de(p):
+            if f.get("prep_min") and nom_plat.lower().endswith(f"({f['taille'].lower()})"):
+                prep_format = f["prep_min"]
+                break
+    return ad_att.temps_portion(cfg, p["prep_min"] if p is not None else None, prep_format, nb_ing)
+
+
+def charge_postes(restaurant_id: str, cfg: dict | None = None) -> dict:
+    """Travail encore EN PRÉPARATION par poste (cuisine/bar) : commandes sur place ET ventes
+    payées à emporter/livrer. Sans `cfg` : nombre de portions. Avec `cfg` d'attente : MINUTES
+    (temps de la taille / du plat, sinon base + minutes par ingrédient de la recette — S282d)."""
     with _conn() as c:
         rows = c.execute(
-            f"SELECT cmd.station AS st, COALESCE(SUM(l.quantite*{poids}),0) AS n FROM commandes cmd "
-            "JOIN lignes l ON l.commande_id=cmd.id LEFT JOIN plats p ON p.id=l.plat_id "
+            "SELECT cmd.station AS st, l.plat_id AS plat_id, l.nom_plat AS nom, l.quantite AS q "
+            "FROM commandes cmd JOIN lignes l ON l.commande_id=cmd.id "
             "LEFT JOIN ventes v ON v.id=cmd.vente_id "
             "WHERE cmd.restaurant_id=? AND cmd.statut='en_cuisine' "
-            "AND (cmd.vente_id IS NULL OR v.statut='en_preparation') GROUP BY cmd.station",
-            ((defaut,) if defaut is not None else ()) + (restaurant_id,)).fetchall()
-    return {r["st"]: int(r["n"]) for r in rows}
+            "AND (cmd.vente_id IS NULL OR v.statut='en_preparation')", (restaurant_id,)).fetchall()
+        out: dict = {}
+        if cfg is None:
+            for r in rows:
+                out[r["st"]] = out.get(r["st"], 0) + int(r["q"] or 0)
+            return out
+        ings = _ingredients_par_plat(c, restaurant_id)
+        plats = {p["id"]: p for p in c.execute("SELECT * FROM plats WHERE restaurant_id=?", (restaurant_id,))}
+        for r in rows:
+            p = plats.get(r["plat_id"])
+            m = _minutes_ligne(cfg, p, r["nom"] or "", ings.get(r["plat_id"], 0))
+            out[r["st"]] = out.get(r["st"], 0) + int(r["q"] or 0) * m
+    return out
 
 
-def portions_par_poste(restaurant_id: str, items: list[dict], defaut: int | None = None) -> dict:
-    """Portions d'une commande à venir, par poste (selon la station de chaque plat)."""
+def portions_par_poste(restaurant_id: str, items: list[dict], cfg: dict | None = None) -> dict:
+    """Travail d'une commande à venir, par poste. Sans `cfg` : portions ; avec : minutes."""
     out: dict = {}
     with _conn() as c:
+        ings = _ingredients_par_plat(c, restaurant_id) if cfg is not None else {}
         for it in items:
-            r = c.execute("SELECT station, prep_min FROM plats WHERE id=? AND restaurant_id=?",
+            r = c.execute("SELECT * FROM plats WHERE id=? AND restaurant_id=?",
                           (it.get("plat_id"), restaurant_id)).fetchone()
             st = (r["station"] if r else None) or "cuisine"
-            poids = 1 if defaut is None else ((r["prep_min"] if r else None) or defaut)
-            out[st] = out.get(st, 0) + max(0, int(it.get("quantite") or 0)) * poids
+            q = max(0, int(it.get("quantite") or 0))
+            if cfg is None or r is None:
+                poids = 1 if cfg is None else ad_att.temps_portion(cfg)
+            else:
+                nom = r["nom"]
+                formats = _formats_de(r)
+                if formats:
+                    voulu = str(it.get("format") or "").strip().lower()
+                    ch = next((f for f in formats if f["taille"].lower() == voulu), formats[0])
+                    nom = f'{r["nom"]} ({ch["taille"]})'
+                poids = _minutes_ligne(cfg, r, nom, ings.get(r["id"], 0))
+            out[st] = out.get(st, 0) + q * poids
     return out
+
+
+def config_attente(restaurant_id: str) -> dict:
+    with _conn() as c:
+        r = c.execute("SELECT attente_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    return _cfg_attente(r) if r else dict(ad_att.CFG_DEFAUT)
+
+
+def _cfg_attente(r) -> dict:
+    try:
+        brut = json.loads(r["attente_cfg"] or "{}")
+    except (ValueError, TypeError):
+        brut = {}
+    return ad_att.normaliser_config(brut)
+
+
+def enregistrer_config_attente(compte_id: str, restaurant_id: str, brut: dict) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        base = _cfg_attente(c.execute("SELECT attente_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone())
+        cfg = ad_att.normaliser_config(brut, base)
+        c.execute("UPDATE restaurants SET attente_cfg=? WHERE id=?", (json.dumps(cfg), restaurant_id))
+    return cfg
 
 
 def restaurants_ids() -> list[str]:

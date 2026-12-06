@@ -16,10 +16,12 @@ def _resto():
     return {"Authorization": f"Bearer {r['session']}"}, r["restaurant"]["id"]
 
 
-def test_delai_en_minutes_pur():
-    cfg = vd.normaliser_config({"cuisiniers": 2, "min_par_plat": 3})
-    assert vd.delai_cuisine_min(cfg, {"cuisine": 30}, {"cuisine": 10}, en_minutes=True) == 20
-    assert vd.delai_cuisine_min(cfg, {"cuisine": 4}) == 6      # ancien mode : portions × 3 ÷ 2
+def test_temps_portion_pur():
+    import attente_domaine as at
+    cfg = at.normaliser_config({"actif": True, "min_par_plat": 4, "min_par_ingredient": 1})
+    assert at.temps_portion(cfg, nb_ingredients=6) == 10                   # base + 6 ingrédients
+    assert at.temps_portion(cfg, prep_plat=7, nb_ingredients=6) == 7       # temps propre du plat
+    assert at.temps_portion(cfg, prep_plat=7, prep_format=15, nb_ingredients=6) == 15   # taille
 
 
 def test_prep_plat_valide_et_defaut():
@@ -31,17 +33,35 @@ def test_prep_plat_valide_et_defaut():
     assert client.patch(f"/restaurants/{resto}/plats/{p['id']}", headers=h, json={"prep_min": None}).json()["prep_min"] is None
 
 
-def test_delai_annonce_suit_le_temps_du_plat():
+def test_delai_annonce_suit_taille_et_ingredients():
+    import attente_domaine as at
     import stockage
     h, resto = _resto()
-    lent = client.post(f"/restaurants/{resto}/plats", headers=h, json={"nom": "Gigot", "prix_cents": 2000, "prep_min": 30}).json()
-    vite = client.post(f"/restaurants/{resto}/plats", headers=h, json={"nom": "Salade", "prix_cents": 900}).json()
-    items = lambda *l: [{"plat_id": i, "quantite": q} for i, q in l]
-    assert stockage.portions_par_poste(resto, items((lent["id"], 2)), 3) == {"cuisine": 60}
-    assert stockage.portions_par_poste(resto, items((vite["id"], 2)), 3) == {"cuisine": 6}   # défaut 3 min
-    assert stockage.portions_par_poste(resto, items((vite["id"], 2))) == {"cuisine": 2}      # mode portions
-    cfg = vd.normaliser_config({"prep_min": 10, "min_par_plat": 3, "cuisiniers": 1})
-    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 60}) == 10      # option désactivée : délai fixe
-    cfg = vd.normaliser_config({"prep_min": 10, "attente_dynamique": True, "min_par_plat": 3, "cuisiniers": 1})
-    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 60}) == 60
-    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 6}) == 10      # plancher prep_min
+    pizza = client.post(f"/restaurants/{resto}/plats", headers=h, json={
+        "nom": "Pizza", "prix_cents": 1000,
+        "formats": [{"taille": "Petite", "prix_cents": 900}, {"taille": "Grande", "prix_cents": 1400, "prep_min": 20}]}).json()
+    assert pizza["formats"][1]["prep_min"] == 20 and "prep_min" not in pizza["formats"][0]
+    cfg = at.normaliser_config({"actif": True, "min_par_plat": 4, "min_par_ingredient": 1})
+    it = lambda fmt: [{"plat_id": pizza["id"], "quantite": 2, "format": fmt}]
+    # sans recette : Petite = base 4 min ; Grande = 20 min (temps de la taille)
+    assert stockage.portions_par_poste(resto, it("Petite"), cfg) == {"cuisine": 8}
+    assert stockage.portions_par_poste(resto, it("Grande"), cfg) == {"cuisine": 40}
+    # avec 3 ingrédients en recette : Petite = 4 + 3 = 7 min
+    with stockage._conn() as c:
+        for i in range(3):
+            c.execute("INSERT INTO recettes (plat_id, produit_id, quantite) VALUES (?,?,1)", (pizza["id"], f"prod{i}"))
+    assert stockage.portions_par_poste(resto, it("Petite"), cfg) == {"cuisine": 14}
+
+
+def test_option_desactivee_et_config_de_base():
+    import stockage
+    h, resto = _resto()
+    assert client.get(f"/restaurants/{resto}/attente/config", headers=h).json()["config"]["actif"] is False
+    assert client.get(f"/restaurants/{resto}/attente", headers=h).json() == {"actif": False, "postes": {}}
+    cfg = vd.normaliser_config({"prep_min": 10})
+    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 600}, {"actif": False}) == 10   # délai fixe
+    att = {"actif": True, "min_par_plat": 3, "min_par_ingredient": 0, "cuisiniers": 1}
+    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 60}, att) == 60
+    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 6}, att) == 10                  # plancher
+    client.patch(f"/restaurants/{resto}/attente/config", headers=h, json={"actif": True, "cuisiniers": 2})
+    assert client.get(f"/restaurants/{resto}/attente", headers=h).json()["actif"] is True
