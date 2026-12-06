@@ -243,7 +243,7 @@ def _empreinte_stripe(cls_stripe):
         cus = self._stripe.Customer.create(description=description or None,
                                            metadata={"compte": compte["id"]})
         si = self._stripe.SetupIntent.create(customer=cus.id, usage="off_session",
-                                             automatic_payment_methods={"enabled": True})
+                                             payment_method_types=["card"])   # seule une carte se débite hors-session
         return {"customer_ref": cus.id, "setup_ref": si.id, "statut": "cree",
                 "client_secret": si.client_secret, "cle_publique": cle_publique(), "mode": "stripe"}
 
