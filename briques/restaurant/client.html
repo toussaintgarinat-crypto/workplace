@@ -209,7 +209,7 @@ const T = {
         une_part:"Une part", payer_libre:"Payer ce montant", montant_ex:"ex. 20",
         votre_avis:"Votre avis", avis_sous:"Comment s'est passé votre repas ?",
         commentaire_ex:"Un mot pour le chef (optionnel)…", envoyer_avis:"Envoyer mon avis",
-        avis_merci:"Merci pour votre avis ! 🙏",
+        avis_merci:"Merci pour votre avis ! 🙏", avis_google:"Publier sur Google", avis_google_sous:"Vous pouvez aussi le partager publiquement sur Google (facultatif).",
         appel_titre:"Besoin de nous ?", appel_serveur:"Appeler le serveur", appel_addition:"Demander l'addition", appel_ok:"C'est noté, quelqu'un arrive.",
 nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         nommer_tablee_sous:"Un surnom rigolo pour votre soirée (« Les Gloutons »…) — juste pour vos souvenirs.",
@@ -240,7 +240,7 @@ nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         une_part:"One share", payer_libre:"Pay this amount", montant_ex:"e.g. 20",
         votre_avis:"Your review", avis_sous:"How was your meal?",
         commentaire_ex:"A word for the chef (optional)…", envoyer_avis:"Send my review",
-        avis_merci:"Thanks for your review! 🙏",
+        avis_merci:"Thanks for your review! 🙏", avis_google:"Post on Google", avis_google_sous:"You can also share it publicly on Google (optional).",
         appel_titre:"Need us?", appel_serveur:"Call a waiter", appel_addition:"Ask for the bill", appel_ok:"Noted, someone is on the way.",
 nommer_tablee:"Name your table", nommer_court:"Name it",
         nommer_tablee_sous:"A fun nickname for your evening (« The Foodies »…) — just for your memories.",
@@ -258,7 +258,7 @@ const code = location.pathname.split('/').filter(Boolean).pop();
 // État appareil ------------------------------------------------------------
 let data = null, devise = 'EUR', pourboirePct = 0;
 let repMode = 'egal', repNb = 2;           // répartition flexible (S83) : egal | libre, nb de convives
-let avisNote = 0, avisEnvoye = false;      // avis client (S84) : note 1–5 + état d'envoi
+let avisNote = 0, avisEnvoye = false, avisLien = null;      // avis client (S84) : note 1–5 + état d'envoi
 let souvenirTexte = '', souvenirSource = ''; // résumé de soirée (S85) : texte généré + origine
 let vue = 'carte';                         // carte | panier | addition
 let ecran = 'accueil';                     // (vue carte) accueil | categorie
@@ -723,7 +723,9 @@ function carteFidelite(){
 }
 function carteAvis(){
   if(avisEnvoye) return `<div class="conv avis"><div class="tete"><span>${t('votre_avis')}</span></div>
-    <div class="merci">${t('avis_merci')}</div></div>`;
+    <div class="merci">${t('avis_merci')}</div>
+    ${avisLien ? `<div class="sous" style="margin:6px 0">${t('avis_google_sous')}</div>
+    <a class="btn" style="display:block;text-align:center" target="_blank" rel="noopener noreferrer" href="${esc(avisLien)}">${t('avis_google')}</a>` : ''}</div>`;
   const etoiles = [1,2,3,4,5].map(n=>
     `<button class="etoile ${avisNote>=n?'on':''}" onclick="setNote(${n})" aria-label="${n}">★</button>`).join('');
   return `<div class="conv avis"><div class="tete"><span>${t('votre_avis')}</span></div>
@@ -739,7 +741,7 @@ window.envoyerAvis = async () => {
   const convive = conviveCourant || convives[0] || '';
   const r = await fetch('/t/'+code+'/avis', {method:'POST', headers:entetes(true),
     body:JSON.stringify({convive, note:avisNote, commentaire})});
-  if(r.ok){ avisEnvoye = true; chargerAddition(); }
+  if(r.ok){ const d = await r.json().catch(()=>({})); avisLien = d.lien_google || null; avisEnvoye = true; chargerAddition(); }
 };
 
 // Répartition flexible (S83) : régler le reste de la table autrement que « chacun ses plats ».

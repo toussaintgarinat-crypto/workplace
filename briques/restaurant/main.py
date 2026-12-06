@@ -40,6 +40,7 @@ import domaine
 import carte_ia
 import caisse as cs
 import fidelite_domaine as fd
+import avis_domaine as ad
 import geocodage
 import plan_ia
 import rail
@@ -1558,7 +1559,24 @@ def laisser_avis(code: str, corps: AvisEntree, x_table_session: Optional[str] = 
                                     corps.commentaire)
     if not res:
         raise HTTPException(400, "Note invalide (attendu : 1 à 5 étoiles).")
-    return {"avis": res, "merci": True}
+    return {"avis": res, "merci": True,
+            **ad.proposition(stockage.config_avis_publique(t["restaurant_id"]), res["note"])}
+
+
+@app.get("/restaurants/{restaurant_id}/avis/config")
+def avis_cfg_lire(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.config_avis(compte_id, restaurant_id)}
+
+
+@app.patch("/restaurants/{restaurant_id}/avis/config")
+def avis_cfg_maj(restaurant_id: str, corps: dict, compte_id: str = Depends(compte_actuel)):
+    """Lien d'avis Google (https, domaine Google). Lien invalide → 400, vide = désactivé."""
+    _exige_resto(compte_id, restaurant_id)
+    url = (corps or {}).get("url")
+    if url not in (None, "") and not ad.url_avis_valide(url):
+        raise HTTPException(400, "Lien d'avis invalide (https et domaine Google attendus).")
+    return {"config": stockage.enregistrer_config_avis(compte_id, restaurant_id, corps)}
 
 
 # ── WebSockets ───────────────────────────────────────────────────

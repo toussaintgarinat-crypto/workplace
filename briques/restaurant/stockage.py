@@ -29,6 +29,7 @@ from pathlib import Path
 import domaine
 import caisse as cs
 import fidelite_domaine as fd
+import avis_domaine as ad
 import reservation_domaine as rd
 import vente_distance as vd
 
@@ -313,6 +314,8 @@ def _conn() -> sqlite3.Connection:
             c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
     if "fidelite_cfg" not in _colonnes("restaurants"):
         c.execute("ALTER TABLE restaurants ADD COLUMN fidelite_cfg TEXT NOT NULL DEFAULT '{}'")   # S280
+    if "avis_cfg" not in _colonnes("restaurants"):
+        c.execute("ALTER TABLE restaurants ADD COLUMN avis_cfg TEXT NOT NULL DEFAULT '{}'")   # S282
     if "resa_cfg" not in _colonnes("restaurants"):
         # S279a : réglages de réservation (JSON validé par reservation_domaine.normaliser_config).
         c.execute("ALTER TABLE restaurants ADD COLUMN resa_cfg TEXT NOT NULL DEFAULT '{}'")
@@ -2017,6 +2020,38 @@ def annuler_resa_par_code(restaurant_id: str, code: str) -> dict | None:
     if not r or r["statut"] not in ("confirmee", "attente_carte"):
         return None
     return changer_statut_resa(restaurant_id, r["id"], "annulee")
+
+
+# ── S282 — lien d'avis Google ────────────────────────────────────
+def _cfg_avis(r) -> dict:
+    try:
+        brut = json.loads(r["avis_cfg"] or "{}")
+    except (ValueError, TypeError):
+        brut = {}
+    return ad.normaliser_config(brut)
+
+
+def config_avis_publique(restaurant_id: str) -> dict:
+    with _conn() as c:
+        r = c.execute("SELECT avis_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    return _cfg_avis(r) if r else dict(ad.CFG_DEFAUT)
+
+
+def config_avis(compte_id: str, restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return _cfg_avis(c.execute("SELECT avis_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone())
+
+
+def enregistrer_config_avis(compte_id: str, restaurant_id: str, brut: dict) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        base = _cfg_avis(c.execute("SELECT avis_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone())
+        cfg = ad.normaliser_config(brut, base)
+        c.execute("UPDATE restaurants SET avis_cfg=? WHERE id=?", (json.dumps(cfg), restaurant_id))
+    return cfg
 
 
 # ── S280 — fidélité ──────────────────────────────────────────────
