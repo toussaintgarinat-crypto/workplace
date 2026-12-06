@@ -290,8 +290,9 @@ async function payer() {
       ecrire(CLE, r.code_suivi);
       const passe = await fenetreCarte(r.paiement, r.total_cents);
       if (!passe) {
-        // Carte refusée / fenêtre fermée : rien n'est parti en cuisine. Le stock réservé est rendu
-        // à l'expiration (le paiement ouvert est alors annulé côté rail).
+        // Carte refusée / fenêtre fermée : rien n'est parti en cuisine. On annule le paiement ouvert
+        // et on rend le stock tout de suite (S277) ; sinon l'expiration s'en charge.
+        try { await appel(API + '/suivi/' + encodeURIComponent(r.code_suivi) + '/abandonner', {method:'POST'}); } catch {}
         envoi = false; ecrire(CLE, null);
         alert('Le paiement n’a pas abouti. Vous n’avez pas été débité.');
         return charger(true);
