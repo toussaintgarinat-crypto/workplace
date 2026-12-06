@@ -127,6 +127,7 @@
     <button data-o="stock"></button>
     <button data-o="livraison"></button>
     <button data-o="equipe"></button>
+    <button data-o="resa"></button>
     <button data-o="frais"></button>
     <button data-o="reglages"></button>
   </div>
@@ -139,7 +140,7 @@ const T = {
   titre:"Restaurant", connexion:"Se connecter", inscription:"Créer un compte",
   vers_inscription:"Pas de compte ? Créer un compte", vers_connexion:"Déjà un compte ? Se connecter",
   nom_resto:"Nom du restaurant", deco:"Déconnexion", new_resto:"+ Restaurant",
-  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine", o_bar:"Bar", o_salle:"Salle", o_equipe:"Équipe", o_frais:"Mes frais", fr_mois:"Mois", fr_aide:"Ce que coûtent vos encaissements par carte. Vos clients ne paient aucun frais : seul leur pourboire (facultatif, jamais présélectionné) s'ajoute à l'addition. Les paiements en espèces n'ont aucun frais.", fr_vide:"Aucun encaissement par carte ce mois-ci.", fr_encaisse:"Encaissé", fr_commission:"Commission plateforme", fr_stripe:"Frais carte (estimés, payés par la plateforme)", fr_net:"Net estimé", fr_taux:"Coût effectif", fr_date:"Date", fr_origine:"Origine", fr_table:"Table", fr_vente:"Emporter/livraison", fr_export:"Exporter en CSV", fr_note:"Commission plateforme : taux réel appliqué. Frais carte : estimation (1,5 % + 0,25 €), supportés par la plateforme : ils ne réduisent pas votre net. Les remboursements ne sont pas déduits.", eq_nom:"Prénom", eq_code:"Code (4 car. min.)", eq_ajouter:"Ajouter", eq_aide:"Chaque membre se connecte sur l'écran cuisine/bar avec son prénom et son code. Cuisinier et barman : leur écran et les portions. Serveur : tables, addition, encaissement espèces.", eq_vide:"Aucun membre d'équipe.", eq_r_cuisinier:"Cuisinier", eq_r_barman:"Barman", eq_r_serveur:"Serveur", eq_actif:"Actif", eq_inactif:"Désactivé", eq_code_nouv:"Nouveau code", eq_suppr:"Supprimer", eq_lien:"Lien de connexion", station_cuisine:"🍳 Cuisine", station_bar:"🍸 Bar", svc_entree:"Entrée", svc_plat:"Plat", svc_dessert:"Dessert",
+  o_carte:"Carte", o_assistant:"Assistant carte", o_tables:"Tables & QR", o_additions:"Additions", o_avis:"Avis", o_cuisine:"Cuisine", o_bar:"Bar", o_salle:"Salle", o_equipe:"Équipe", o_resa:"Réservations", rs_actif:"Réservations en ligne ouvertes", rs_cap:"Capacité (couverts simultanés)", rs_duree:"Durée d'une table (min)", rs_max:"Groupe max en ligne", rs_delai:"Annulation gratuite jusqu'à (h avant)", rs_svc:"Services (ex. 12:00-14:00, 19:00-21:30)", rs_enreg:"Enregistrer", rs_lien:"Lien à partager", rs_jour:"Jour", rs_vide:"Aucune réservation ce jour-là.", rs_couverts:"couverts", rs_arrivee:"Arrivé", rs_noshow:"Non venu", rs_annule:"Annuler", rs_st_confirmee:"Confirmée", rs_st_arrivee:"Arrivé", rs_st_no_show:"Non venu", rs_st_annulee:"Annulée", o_frais:"Mes frais", fr_mois:"Mois", fr_aide:"Ce que coûtent vos encaissements par carte. Vos clients ne paient aucun frais : seul leur pourboire (facultatif, jamais présélectionné) s'ajoute à l'addition. Les paiements en espèces n'ont aucun frais.", fr_vide:"Aucun encaissement par carte ce mois-ci.", fr_encaisse:"Encaissé", fr_commission:"Commission plateforme", fr_stripe:"Frais carte (estimés, payés par la plateforme)", fr_net:"Net estimé", fr_taux:"Coût effectif", fr_date:"Date", fr_origine:"Origine", fr_table:"Table", fr_vente:"Emporter/livraison", fr_export:"Exporter en CSV", fr_note:"Commission plateforme : taux réel appliqué. Frais carte : estimation (1,5 % + 0,25 €), supportés par la plateforme : ils ne réduisent pas votre net. Les remboursements ne sont pas déduits.", eq_nom:"Prénom", eq_code:"Code (4 car. min.)", eq_ajouter:"Ajouter", eq_aide:"Chaque membre se connecte sur l'écran cuisine/bar avec son prénom et son code. Cuisinier et barman : leur écran et les portions. Serveur : tables, addition, encaissement espèces.", eq_vide:"Aucun membre d'équipe.", eq_r_cuisinier:"Cuisinier", eq_r_barman:"Barman", eq_r_serveur:"Serveur", eq_actif:"Actif", eq_inactif:"Désactivé", eq_code_nouv:"Nouveau code", eq_suppr:"Supprimer", eq_lien:"Lien de connexion", station_cuisine:"🍳 Cuisine", station_bar:"🍸 Bar", svc_entree:"Entrée", svc_plat:"Plat", svc_dessert:"Dessert",
   avis_aucun:"Aucun avis pour l'instant. Les clients peuvent en laisser depuis la page Addition (QR de table).",
   avis_base:"sur la base de", avis_mot:"avis", anonyme:"Anonyme",
   ajouter_plat:"Ajouter un plat", nom:"Nom", desc:"Description", prix:"Prix (€)", ajouter:"Ajouter",
@@ -183,7 +184,7 @@ const T = {
   titre:"Restaurant", connexion:"Sign in", inscription:"Create account",
   vers_inscription:"No account? Create one", vers_connexion:"Have an account? Sign in",
   nom_resto:"Restaurant name", deco:"Sign out", new_resto:"+ Restaurant",
-  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen", o_bar:"Bar", o_salle:"Floor", o_equipe:"Team", o_frais:"My fees", fr_mois:"Month", fr_aide:"What your card payments cost. Your customers pay no fees: only their tip (optional, never preselected) is added to the bill. Cash payments have no fees.", fr_vide:"No card payments this month.", fr_encaisse:"Collected", fr_commission:"Platform commission", fr_stripe:"Card fees (estimated, paid by the platform)", fr_net:"Estimated net", fr_taux:"Effective cost", fr_date:"Date", fr_origine:"Source", fr_table:"Table", fr_vente:"Takeaway/delivery", fr_export:"Export CSV", fr_note:"Platform commission: actual rate applied. Card fees: estimate (1.5% + €0.25), borne by the platform: they do not reduce your net. Refunds are not deducted.", eq_nom:"First name", eq_code:"Code (min. 4 chars)", eq_ajouter:"Add", eq_aide:"Each member signs in on the kitchen/bar screen with their first name and code. Cook and bartender: their screen and portions. Waiter: tables, bill, cash payment.", eq_vide:"No team member yet.", eq_r_cuisinier:"Cook", eq_r_barman:"Bartender", eq_r_serveur:"Waiter", eq_actif:"Active", eq_inactif:"Disabled", eq_code_nouv:"New code", eq_suppr:"Delete", eq_lien:"Sign-in link", station_cuisine:"🍳 Kitchen", station_bar:"🍸 Bar", svc_entree:"Starter", svc_plat:"Main", svc_dessert:"Dessert",
+  o_carte:"Menu", o_assistant:"Menu assistant", o_tables:"Tables & QR", o_additions:"Bills", o_avis:"Reviews", o_cuisine:"Kitchen", o_bar:"Bar", o_salle:"Floor", o_equipe:"Team", o_resa:"Bookings", rs_actif:"Online bookings open", rs_cap:"Capacity (simultaneous covers)", rs_duree:"Table duration (min)", rs_max:"Max party size online", rs_delai:"Free cancellation until (h before)", rs_svc:"Services (e.g. 12:00-14:00, 19:00-21:30)", rs_enreg:"Save", rs_lien:"Link to share", rs_jour:"Day", rs_vide:"No booking that day.", rs_couverts:"covers", rs_arrivee:"Arrived", rs_noshow:"No-show", rs_annule:"Cancel", rs_st_confirmee:"Confirmed", rs_st_arrivee:"Arrived", rs_st_no_show:"No-show", rs_st_annulee:"Cancelled", o_frais:"My fees", fr_mois:"Month", fr_aide:"What your card payments cost. Your customers pay no fees: only their tip (optional, never preselected) is added to the bill. Cash payments have no fees.", fr_vide:"No card payments this month.", fr_encaisse:"Collected", fr_commission:"Platform commission", fr_stripe:"Card fees (estimated, paid by the platform)", fr_net:"Estimated net", fr_taux:"Effective cost", fr_date:"Date", fr_origine:"Source", fr_table:"Table", fr_vente:"Takeaway/delivery", fr_export:"Export CSV", fr_note:"Platform commission: actual rate applied. Card fees: estimate (1.5% + €0.25), borne by the platform: they do not reduce your net. Refunds are not deducted.", eq_nom:"First name", eq_code:"Code (min. 4 chars)", eq_ajouter:"Add", eq_aide:"Each member signs in on the kitchen/bar screen with their first name and code. Cook and bartender: their screen and portions. Waiter: tables, bill, cash payment.", eq_vide:"No team member yet.", eq_r_cuisinier:"Cook", eq_r_barman:"Bartender", eq_r_serveur:"Waiter", eq_actif:"Active", eq_inactif:"Disabled", eq_code_nouv:"New code", eq_suppr:"Delete", eq_lien:"Sign-in link", station_cuisine:"🍳 Kitchen", station_bar:"🍸 Bar", svc_entree:"Starter", svc_plat:"Main", svc_dessert:"Dessert",
   avis_aucun:"No reviews yet. Customers can leave one from the Bill page (table QR).",
   avis_base:"based on", avis_mot:"reviews", anonyme:"Anonymous",
   ajouter_plat:"Add a dish", nom:"Name", desc:"Description", prix:"Price (€)", ajouter:"Add",
@@ -291,7 +292,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', livraison:'o_livraison', equipe:'o_equipe', frais:'o_frais', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', livraison:'o_livraison', equipe:'o_equipe', resa:'o_resa', frais:'o_frais', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -363,6 +364,7 @@ function rendre(){
   else if(onglet==='stock') vueStock();
 else if(onglet==='livraison') vueLivraison();
 else if(onglet==='equipe') vueEquipe();
+else if(onglet==='resa') vueResa();
 else if(onglet==='frais') vueFrais();
   else if(onglet==='reglages') vueReglages();
 }
@@ -971,6 +973,44 @@ window.codeMembre = async id=>{ const v = await _demande(t('eq_code_nouv'), t('e
   const r = await fetch(`/restaurants/${restoActif}/equipe/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify({code:v})});
   if(!r.ok) alert((await r.json().catch(()=>({}))).detail || 'Erreur'); };
 window.supprMembre = async id=>{ if(!confirm(t('eq_suppr')+' ?')) return; await fetch(`/restaurants/${restoActif}/equipe/${id}`, {method:'DELETE', headers:H()}); vueEquipe(); };
+
+let jourResa = '';
+async function vueResa(){
+  const cfg = (await (await fetch(`/restaurants/${restoActif}/reservations/config`, {headers:H()})).json()).config;
+  const d = await (await fetch(`/restaurants/${restoActif}/reservations${jourResa?'?date='+jourResa:''}`, {headers:H()})).json();
+  jourResa = d.date;
+  const lien = `${location.origin}/reserver/${restoActif}`;
+  const svc = cfg.services.map(s=>s.debut+'-'+s.fin).join(', ');
+  const lignes = d.reservations.length ? d.reservations.map(r=>`<div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <b>${esc(r.heure)}</b><span style="flex:1">${esc(r.nom)} · ${r.couverts} · ${esc(r.telephone)}${r.note?' · “'+esc(r.note)+'”':''}</span>
+      <span>${t('rs_st_'+r.statut)}</span>
+      ${r.statut==='confirmee'||r.statut==='arrivee' ? `${r.statut==='confirmee'?`<button class="bascule-pet on" onclick="statutResa('${r.id}','arrivee')">${t('rs_arrivee')}</button>`:''}
+        <button class="bascule-pet" onclick="statutResa('${r.id}','no_show')">${t('rs_noshow')}</button>
+        <button class="btn danger" onclick="statutResa('${r.id}','annulee')">${t('rs_annule')}</button>` : ''}</div>`).join('')
+    : `<div class="vide">${t('rs_vide')}</div>`;
+  $('#vue').innerHTML = `<h2>${t('o_resa')}</h2>
+    <p class="liv-sub" style="color:#94a3b8">${t('rs_lien')} : <code>${esc(lien)}</code></p>
+    <div class="ligne-form">
+      <div><label>${t('rs_actif')}</label><select class="champ" id="rs-actif"><option value="1" ${cfg.actif?'selected':''}>Oui</option><option value="0" ${cfg.actif?'':'selected'}>Non</option></select></div>
+      <div><label>${t('rs_cap')}</label><input class="champ" type="number" id="rs-cap" value="${cfg.capacite_couverts}"></div>
+      <div><label>${t('rs_duree')}</label><input class="champ" type="number" id="rs-duree" value="${cfg.duree_min}"></div>
+      <div><label>${t('rs_max')}</label><input class="champ" type="number" id="rs-max" value="${cfg.couverts_max_resa}"></div>
+      <div><label>${t('rs_delai')}</label><input class="champ" type="number" id="rs-delai" value="${cfg.delai_annulation_h}"></div>
+      <div><label>${t('rs_svc')}</label><input class="champ" id="rs-svc" value="${esc(svc)}"></div>
+      <button class="btn or" onclick="enregResa()">${t('rs_enreg')}</button></div>
+    <div class="ligne-form" style="margin-top:18px"><div><label>${t('rs_jour')}</label><input class="champ" type="date" id="rs-jour" value="${esc(d.date)}"></div>
+      <b>${d.couverts} ${t('rs_couverts')}</b></div>
+    <div style="display:grid;gap:10px;margin-top:10px;max-width:820px">${lignes}</div>`;
+  $('#rs-jour').onchange = e=>{ if(e.target.value){ jourResa = e.target.value; vueResa(); } };
+}
+window.enregResa = async ()=>{
+  const services = $('#rs-svc').value.split(',').map(x=>x.trim()).filter(Boolean).map(x=>{ const [debut,fin]=x.split('-').map(y=>y.trim()); return {debut,fin}; });
+  const r = await fetch(`/restaurants/${restoActif}/reservations/config`, {method:'PATCH', headers:H(), body:JSON.stringify({
+    actif:$('#rs-actif').value==='1', capacite_couverts:+$('#rs-cap').value, duree_min:+$('#rs-duree').value,
+    couverts_max_resa:+$('#rs-max').value, delai_annulation_h:+$('#rs-delai').value, services})});
+  if(!r.ok) alert('Erreur'); vueResa();
+};
+window.statutResa = async (id, statut)=>{ await fetch(`/restaurants/${restoActif}/reservations/${id}`, {method:'PATCH', headers:H(), body:JSON.stringify({statut})}); vueResa(); };
 
 let moisFrais = '';
 async function vueFrais(){

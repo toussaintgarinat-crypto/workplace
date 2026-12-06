@@ -41,6 +41,7 @@ import carte_ia
 import geocodage
 import plan_ia
 import rail
+import reservation_domaine as rd
 import souvenir
 import stockage
 import vente_distance as vd
@@ -2177,6 +2178,134 @@ async def statut_vente(request: Request, restaurant_id: str, vente_id: str, corp
         raise HTTPException(404, "Commande introuvable.")
     await diffuseur.diffuser(diffuseur.canal_cuisine(restaurant_id), {"type": "vente_statut"})
     return v
+
+
+# ── Réservations (S279a) ─────────────────────────────────────────
+class CorpsReservation(BaseModel):
+    nom: str = Field(max_length=80)
+    telephone: str = Field(max_length=30)
+    email: str = Field("", max_length=120)
+    date: str = Field(max_length=10)
+    heure: str = Field(max_length=5)
+    couverts: int = Field(ge=1, le=1000)
+    note: str = Field("", max_length=300)
+
+
+class MajReservation(BaseModel):
+    statut: str
+
+
+def _resa_contexte(restaurant_id: str):
+    c = stockage.config_resa_publique(restaurant_id)
+    if not c:
+        raise HTTPException(404, "Restaurant introuvable.")
+    return c, _maintenant_local({"fuseau": c["fuseau"]})
+
+
+@app.get("/r/{restaurant_id}/reservation")
+def resa_publique(restaurant_id: str):
+    """Ce que la page publique de réservation a besoin de savoir (aucune donnée client)."""
+    c, _ = _resa_contexte(restaurant_id)
+    cfg = c["cfg"]
+    return {"nom": c["nom"], "actif": cfg["actif"], "couverts_max": cfg["couverts_max_resa"],
+            "delai_annulation_h": cfg["delai_annulation_h"], "avance_max_jours": cfg["avance_max_jours"],
+            "jours_fermes": cfg["jours_fermes"]}
+
+
+@app.get("/r/{restaurant_id}/reservation/creneaux")
+def resa_creneaux(restaurant_id: str, date: str, couverts: int = 2):
+    """Créneaux encore réservables ce jour-là pour `couverts` personnes."""
+    c, maintenant = _resa_contexte(restaurant_id)
+    cfg = c["cfg"]
+    if not cfg["actif"]:
+        return {"creneaux": []}
+    resas = stockage.resas_du_jour(restaurant_id, date)
+    return {"creneaux": [h for h in rd.creneaux_du_jour(cfg, date)
+                         if rd.verifier(cfg, resas, date, h, couverts, maintenant) is None]}
+
+
+@app.post("/r/{restaurant_id}/reservation", status_code=201)
+def resa_creer(restaurant_id: str, corps: CorpsReservation, request: Request):
+    """Réservation publique. Capacité revérifiée serveur dans une transaction verrouillée."""
+    _limiter_vente(request, "resa", 10)
+    c, maintenant = _resa_contexte(restaurant_id)
+    try:
+        r = stockage.creer_reservation(restaurant_id, c["cfg"], maintenant, corps.nom, corps.telephone,
+                                       corps.email, corps.date, corps.heure, corps.couverts, corps.note)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    return {**r, "annulation_gratuite_jusqu_a_h": c["cfg"]["delai_annulation_h"]}
+
+
+@app.get("/r/{restaurant_id}/reservation/{code}")
+def resa_lire(restaurant_id: str, code: str):
+    r = stockage.resa_par_code(restaurant_id, code)
+    if not r:
+        raise HTTPException(404, "Réservation introuvable.")
+    c, maintenant = _resa_contexte(restaurant_id)
+    r["annulation_gratuite"] = (r["statut"] == "confirmee" and
+                                rd.annulation_gratuite(c["cfg"], r["date"], r["heure"], maintenant))
+    return r
+
+
+@app.post("/r/{restaurant_id}/reservation/{code}/annuler")
+def resa_annuler(restaurant_id: str, code: str):
+    """Annulation en un lien. Dans le délai : gratuite. Hors délai : annulée quand même (la table
+    se libère) mais signalée `tardive` — la pénalité éventuelle relève de S279b (empreinte carte)."""
+    r = stockage.resa_par_code(restaurant_id, code)
+    if not r:
+        raise HTTPException(404, "Réservation introuvable.")
+    c, maintenant = _resa_contexte(restaurant_id)
+    gratuite = rd.annulation_gratuite(c["cfg"], r["date"], r["heure"], maintenant)
+    if not stockage.annuler_resa_par_code(restaurant_id, code):
+        raise HTTPException(409, "Cette réservation ne peut plus être annulée.")
+    return {"statut": "annulee", "tardive": not gratuite}
+
+
+@app.get("/reserver/{restaurant_id}", response_class=HTMLResponse)
+def front_reserver(restaurant_id: str):
+    """Page publique de réservation (id lu côté JS depuis l'URL)."""
+    return _page("reserver.html")
+
+
+@app.get("/restaurants/{restaurant_id}/reservations/config")
+def resa_cfg_lire(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.config_resa(compte_id, restaurant_id)}
+
+
+@app.patch("/restaurants/{restaurant_id}/reservations/config")
+def resa_cfg_maj(restaurant_id: str, corps: dict, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.enregistrer_config_resa(compte_id, restaurant_id, corps)}
+
+
+@app.get("/restaurants/{restaurant_id}/reservations")
+def resa_liste(restaurant_id: str, date: Optional[str] = None, compte_id: str = Depends(compte_actuel)):
+    """Réservations d'un jour (défaut : aujourd'hui, heure locale) + couverts engagés."""
+    _exige_resto(compte_id, restaurant_id)
+    c, maintenant = _resa_contexte(restaurant_id)
+    jour = date or maintenant.strftime("%Y-%m-%d")
+    try:
+        datetime.strptime(jour, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(400, "Date invalide (AAAA-MM-JJ).")
+    resas = stockage.resas_du_jour(restaurant_id, jour)
+    return {"date": jour, "reservations": resas,
+            "couverts": sum(r["couverts"] for r in resas if r["statut"] in ("confirmee", "arrivee"))}
+
+
+@app.patch("/restaurants/{restaurant_id}/reservations/{resa_id}")
+def resa_statut(restaurant_id: str, resa_id: str, corps: MajReservation,
+                compte_id: str = Depends(compte_actuel)):
+    """Le restaurateur marque une réservation arrivée / no-show / annulée."""
+    _exige_resto(compte_id, restaurant_id)
+    if corps.statut not in rd.STATUTS or corps.statut == "confirmee":
+        raise HTTPException(400, "Statut invalide.")
+    r = stockage.changer_statut_resa(restaurant_id, resa_id, corps.statut)
+    if not r:
+        raise HTTPException(409, "Réservation introuvable ou déjà clôturée.")
+    return r
 
 
 @app.get("/commander/{restaurant_id}", response_class=HTMLResponse)

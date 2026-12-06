@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import uuid
@@ -26,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import domaine
+import reservation_domaine as rd
 import vente_distance as vd
 
 DB_PATH = os.getenv("RESTAURANT_DB", "/data/restaurant.db")
@@ -132,6 +134,15 @@ def _conn() -> sqlite3.Connection:
             sous_total_cents INTEGER NOT NULL, frais_cents INTEGER NOT NULL DEFAULT 0,
             total_cents INTEGER NOT NULL, moyen TEXT, paye_le TEXT, cree_le TEXT, maj_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_vente_resto ON ventes(restaurant_id, cree_le);
+
+        -- Réservations (S279a). `code` = capability du client (annulation/consultation sans compte).
+        CREATE TABLE IF NOT EXISTS reservations (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
+            nom TEXT NOT NULL, telephone TEXT NOT NULL, email TEXT DEFAULT '',
+            date TEXT NOT NULL, heure TEXT NOT NULL, couverts INTEGER NOT NULL,
+            note TEXT DEFAULT '', statut TEXT NOT NULL DEFAULT 'confirmee',
+            annulee_le TEXT, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_resa_jour ON reservations(restaurant_id, date);
 
         -- Paiements de TABLE en cours de règlement par carte (S275) : le convive a ouvert un
         -- paiement dans le rail mais l'argent n'a pas encore bougé. La ligne `paiements` (ce qui
@@ -256,6 +267,9 @@ def _conn() -> sqlite3.Connection:
     if "vente_cfg" not in _colonnes("restaurants"):
         # S270 : réglages emporter/livraison (JSON validé par vente_distance.normaliser_config).
         c.execute("ALTER TABLE restaurants ADD COLUMN vente_cfg TEXT NOT NULL DEFAULT '{}'")
+    if "resa_cfg" not in _colonnes("restaurants"):
+        # S279a : réglages de réservation (JSON validé par reservation_domaine.normaliser_config).
+        c.execute("ALTER TABLE restaurants ADD COLUMN resa_cfg TEXT NOT NULL DEFAULT '{}'")
     if "vente_id" not in _colonnes("commandes"):
         # S270 : commande rattachée à une vente à emporter/livrée (table_id vide dans ce cas).
         c.execute("ALTER TABLE commandes ADD COLUMN vente_id TEXT")
@@ -1731,3 +1745,119 @@ def _recalculer_statut_vente(c: sqlite3.Connection, vente_id: str) -> None:
     if nouveau != v["statut"]:
         c.execute("UPDATE ventes SET statut=?, maj_le=? WHERE id=?",
                   (nouveau, _maintenant(), vente_id))
+
+
+# ── Réservations (S279a) ──────────────────────────────────────────
+def _cfg_resa(r) -> dict:
+    try:
+        brut = json.loads(r["resa_cfg"] or "{}")
+    except (ValueError, TypeError):
+        brut = {}
+    return rd.normaliser_config(brut)
+
+
+def config_resa_publique(restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT nom, resa_cfg, vente_cfg FROM restaurants WHERE id=?",
+                      (restaurant_id,)).fetchone()
+    if not r:
+        return None
+    try:
+        fuseau = json.loads(r["vente_cfg"] or "{}").get("fuseau")
+    except (ValueError, TypeError):
+        fuseau = None
+    return {"nom": r["nom"], "cfg": _cfg_resa(r), "fuseau": fuseau or "Europe/Paris"}
+
+
+def config_resa(compte_id: str, restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT resa_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    return _cfg_resa(r)
+
+
+def enregistrer_config_resa(compte_id: str, restaurant_id: str, brut: dict) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        cfg = rd.normaliser_config(brut, _cfg_resa(
+            c.execute("SELECT resa_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()))
+        c.execute("UPDATE restaurants SET resa_cfg=? WHERE id=?",
+                  (json.dumps(cfg, ensure_ascii=False), restaurant_id))
+    return cfg
+
+
+def _resa_dict(r, public: bool = False) -> dict:
+    d = {"id": r["id"], "date": r["date"], "heure": r["heure"], "couverts": r["couverts"],
+         "statut": r["statut"], "nom": r["nom"], "note": r["note"]}
+    if not public:
+        d.update({"telephone": r["telephone"], "email": r["email"], "cree_le": r["cree_le"]})
+    return d
+
+
+def resas_du_jour(restaurant_id: str, jour: str) -> list[dict]:
+    with _conn() as c:
+        return [_resa_dict(r) for r in c.execute(
+            "SELECT * FROM reservations WHERE restaurant_id=? AND date=? ORDER BY heure, cree_le",
+            (restaurant_id, jour)).fetchall()]
+
+
+def creer_reservation(restaurant_id: str, cfg: dict, maintenant, nom: str, telephone: str,
+                      email: str, jour: str, heure: str, couverts: int, note: str) -> dict:
+    """Crée la réservation APRÈS avoir revérifié la capacité dans la MÊME transaction verrouillée
+    (deux clients simultanés sur le dernier créneau : un seul passe). Lève ValueError(raison)."""
+    nom, telephone = (nom or "").strip()[:80], (telephone or "").strip()[:30]
+    if not nom or len(re.sub(r"\D", "", telephone)) < 6:
+        raise ValueError("Nom et téléphone valide requis.")
+    code = secrets.token_urlsafe(9)
+    c = _conn()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        existantes = [_resa_dict(r) for r in c.execute(
+            "SELECT * FROM reservations WHERE restaurant_id=? AND date=?",
+            (restaurant_id, jour)).fetchall()]
+        raison = rd.verifier(cfg, existantes, jour, heure, couverts, maintenant)
+        if raison:
+            c.execute("ROLLBACK")
+            raise ValueError(raison)
+        rid = _id()
+        c.execute("INSERT INTO reservations (id, restaurant_id, code, nom, telephone, email, date, "
+                  "heure, couverts, note, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (rid, restaurant_id, code, nom, telephone, (email or "").strip()[:120], jour,
+                   heure, couverts, (note or "").strip()[:300], _maintenant()))
+        c.execute("COMMIT")
+    finally:
+        c.close()
+    return {"id": rid, "code": code, "date": jour, "heure": heure, "couverts": couverts, "nom": nom}
+
+
+def resa_par_code(restaurant_id: str, code: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM reservations WHERE restaurant_id=? AND code=?",
+                      (restaurant_id, code)).fetchone()
+    return _resa_dict(r, public=True) if r else None
+
+
+def changer_statut_resa(restaurant_id: str, resa_id: str, statut: str) -> dict | None:
+    """Passe une réservation à `statut`. Atomique et jamais depuis un état final (annulée, no-show)."""
+    if statut not in rd.STATUTS:
+        return None
+    with _conn() as c:
+        cur = c.execute("UPDATE reservations SET statut=?, annulee_le=CASE WHEN ?='annulee' THEN ? "
+                        "ELSE annulee_le END WHERE id=? AND restaurant_id=? "
+                        "AND statut IN ('confirmee','arrivee')",
+                        (statut, statut, _maintenant(), resa_id, restaurant_id))
+        if cur.rowcount == 0:
+            return None
+        r = c.execute("SELECT * FROM reservations WHERE id=?", (resa_id,)).fetchone()
+    return _resa_dict(r)
+
+
+def annuler_resa_par_code(restaurant_id: str, code: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT id, statut FROM reservations WHERE restaurant_id=? AND code=?",
+                      (restaurant_id, code)).fetchone()
+    if not r or r["statut"] != "confirmee":
+        return None
+    return changer_statut_resa(restaurant_id, r["id"], "annulee")

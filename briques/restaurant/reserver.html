@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<!-- Page PUBLIQUE de réservation (S279a). Aucune connexion : l'id du restaurant est dans l'URL
+     (/reserver/{id}) ; la réservation se retrouve/annule par un code secret (?c=…). Le serveur
+     revérifie capacité, créneau et délai : ce qui s'affiche ici n'est qu'un confort. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réserver une table</title>
+<style>
+  :root { --bg:#0f1420; --carte:#1a2030; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8;
+          --accent:#ff8a5b; --ok:#34d399; --ko:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--texte); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { padding:16px 18px 4px; max-width:560px; margin:0 auto; }
+  .resto { font-size:1.35rem; font-weight:800; }
+  main { padding:0 18px 40px; max-width:560px; margin:0 auto; }
+  .bloc { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px; margin:12px 0; }
+  label { display:block; font-size:.82rem; color:var(--doux); margin:10px 0 4px; }
+  input, textarea { width:100%; padding:12px; border-radius:10px; border:1px solid var(--bord); background:#0d1119; color:var(--texte); font-size:1rem; font-family:inherit; }
+  .creneaux { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  .creneaux button { padding:10px 14px; border-radius:10px; border:1px solid var(--bord); background:transparent; color:var(--texte); font-weight:700; cursor:pointer; }
+  .creneaux button.on { border-color:var(--accent); color:var(--accent); }
+  .gros { width:100%; margin-top:14px; background:var(--accent); color:#1a1209; border:none; border-radius:12px; padding:14px; font-weight:800; font-size:1rem; cursor:pointer; }
+  .gros:disabled { opacity:.45; cursor:not-allowed; }
+  .msg { margin-top:10px; font-size:.9rem; } .msg.ok { color:var(--ok); } .msg.ko { color:var(--ko); }
+  .doux { color:var(--doux); font-size:.85rem; }
+</style>
+</head>
+<body>
+<header><div class="resto" id="nom">Réserver une table</div></header>
+<main id="app"></main>
+<script>
+const rid = location.pathname.split('/').filter(Boolean).pop();
+const code = new URLSearchParams(location.search).get('c');
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let info = null, heure = '';
+
+async function init(){
+  const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation`);
+  if(!r.ok){ $('#app').innerHTML = '<div class="bloc">Restaurant introuvable.</div>'; return; }
+  info = await r.json(); $('#nom').textContent = info.nom;
+  document.title = 'Réserver — ' + info.nom;
+  if(code) return vueReservation();
+  if(!info.actif){ $('#app').innerHTML = '<div class="bloc">Les réservations en ligne ne sont pas ouvertes. Merci de nous appeler.</div>'; return; }
+  vueFormulaire();
+}
+
+function vueFormulaire(){
+  const auj = new Date(); const min = auj.toISOString().slice(0,10);
+  const max = new Date(auj.getTime() + info.avance_max_jours*864e5).toISOString().slice(0,10);
+  $('#app').innerHTML = `<div class="bloc">
+    <label for="d">Date</label><input type="date" id="d" min="${min}" max="${max}" value="${min}">
+    <label for="n">Nombre de personnes (max ${info.couverts_max} en ligne)</label>
+    <input type="number" id="n" min="1" max="${info.couverts_max}" value="2">
+    <div class="creneaux" id="cr"></div><div class="msg doux" id="crmsg"></div></div>
+    <div class="bloc"><label for="nom-c">Nom</label><input id="nom-c" autocomplete="name">
+    <label for="tel">Téléphone</label><input id="tel" type="tel" autocomplete="tel">
+    <label for="mail">E-mail (facultatif)</label><input id="mail" type="email" autocomplete="email">
+    <label for="note">Précision (allergie, occasion…) — facultatif</label><textarea id="note" maxlength="300"></textarea>
+    <p class="doux">Annulation gratuite jusqu'à ${info.delai_annulation_h} h avant, en un lien. Aucune carte demandée.</p>
+    <button class="gros" id="ok" disabled>Réserver</button><div class="msg" id="res"></div></div>`;
+  $('#d').onchange = $('#n').oninput = chargerCreneaux;
+  $('#ok').onclick = reserver;
+  chargerCreneaux();
+}
+
+async function chargerCreneaux(){
+  heure = ''; $('#ok').disabled = true;
+  const d = $('#d').value, n = parseInt($('#n').value, 10);
+  if(!d || !(n >= 1)){ $('#cr').innerHTML = ''; return; }
+  const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation/creneaux?date=${d}&couverts=${n}`);
+  const l = r.ok ? (await r.json()).creneaux : [];
+  $('#cr').innerHTML = l.map(h => `<button data-h="${esc(h)}">${esc(h)}</button>`).join('');
+  $('#crmsg').textContent = l.length ? '' : 'Aucun créneau disponible ce jour-là pour ce nombre de personnes.';
+  document.querySelectorAll('#cr button').forEach(b => b.onclick = () => {
+    heure = b.dataset.h; $('#ok').disabled = false;
+    document.querySelectorAll('#cr button').forEach(x => x.classList.toggle('on', x === b));
+  });
+}
+
+async function reserver(){
+  $('#ok').disabled = true; $('#res').textContent = '';
+  const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation`, {method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+      nom:$('#nom-c').value, telephone:$('#tel').value, email:$('#mail').value, note:$('#note').value,
+      date:$('#d').value, heure, couverts:parseInt($('#n').value, 10)})});
+  const j = await r.json().catch(() => ({}));
+  if(!r.ok){ $('#res').className = 'msg ko'; $('#res').textContent = j.detail || 'Réservation impossible.'; $('#ok').disabled = false; chargerCreneaux(); return; }
+  location.href = `${location.pathname}?c=${encodeURIComponent(j.code)}`;
+}
+
+async function vueReservation(){
+  const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation/${encodeURIComponent(code)}`);
+  if(!r.ok){ $('#app').innerHTML = '<div class="bloc">Réservation introuvable.</div>'; return; }
+  const v = await r.json();
+  const etat = {confirmee:'Confirmée ✓', annulee:'Annulée', arrivee:'Honorée', no_show:'Non honorée'}[v.statut] || v.statut;
+  const info2 = v.annulation_gratuite ? 'Annulation gratuite possible.' : (v.statut === 'confirmee' ? 'Le délai d\'annulation gratuite est dépassé : prévenez-nous si possible.' : '');
+  $('#app').innerHTML = `<div class="bloc"><b>${esc(etat)}</b>
+    <p>${esc(v.nom)} · ${v.couverts} pers. · ${esc(v.date)} à ${esc(v.heure)}</p>
+    <p class="doux">${esc(info2)} Gardez ce lien : il permet de retrouver ou d'annuler votre réservation.</p>
+    ${v.statut === 'confirmee' ? '<button class="gros" id="ann" style="background:transparent;color:var(--ko);border:1px solid var(--ko)">Annuler ma réservation</button>' : ''}
+    <div class="msg" id="res"></div></div>`;
+  const b = $('#ann'); if(b) b.onclick = async () => {
+    if(!confirm('Annuler cette réservation ?')) return;
+    const a = await fetch(`/r/${encodeURIComponent(rid)}/reservation/${encodeURIComponent(code)}/annuler`, {method:'POST'});
+    if(a.ok) vueReservation(); else { $('#res').className = 'msg ko'; $('#res').textContent = 'Annulation impossible.'; }
+  };
+}
+init();
+</script>
+</body>
+</html>
