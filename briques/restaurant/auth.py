@@ -166,3 +166,26 @@ def lire_jeton_membre(jeton: str | None) -> dict | None:
     except ValueError:
         return None
     return {"membre_id": membre_id, "version": version} if membre_id else None
+
+
+# ── S280 — jeton client de fidélité (après vérification du code) ─────────────
+DUREE_JETON_FIDELITE = 180 * 24 * 3600
+
+
+def creer_jeton_fidelite(client_id: str) -> str:
+    exp = int(time.time()) + DUREE_JETON_FIDELITE
+    corps = f"f.{client_id}.{exp}".encode()
+    return f"f.{client_id}.{exp}.{_signer(corps)}"
+
+
+def lire_jeton_fidelite(jeton: str | None) -> str | None:
+    """client_id si le jeton est authentique et non expiré, sinon None (fail-closed)."""
+    if not jeton or not jeton.startswith("f."):
+        return None
+    try:
+        _, client_id, exp_str, sig = jeton.split(".", 3)
+        if not hmac.compare_digest(sig, _signer(f"f.{client_id}.{exp_str}".encode())):
+            return None
+        return client_id if int(exp_str) >= int(time.time()) else None
+    except ValueError:
+        return None

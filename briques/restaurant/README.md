@@ -381,3 +381,11 @@ Rail Stripe actif : `/t/{code}/payer` et `/r/{id}/vente/commander` renvoient `a_
 
 ## S277b — délai de retrait selon la charge de la cuisine
 Le délai « dès que possible » et les créneaux à emporter/livraison ne sont plus fixes : `max(prep_min, charge des postes)`. La charge = portions encore `en_cuisine` par poste (cuisine/bar), **sur place ET autres ventes payées**, + la commande demandée ; les postes travaillent en parallèle. Réglages PATRON : `min_par_plat` (min de travail par portion, défaut 3) et `cuisiniers` (par poste, défaut 1) ; `prep_min` reste le plancher. Le serveur re-vérifie le créneau à la commande avec la charge réelle (422 + premier créneau possible). La disponibilité des produits reste gérée par le stock (rupture = plat retiré, réservation atomique).
+
+## S280 — fidélité + fichier client rendu au restaurateur
+Page publique `/fidelite/{id}` ; réglages PATRON (`fidelite/config` : `actif`, `points_par_euro`, `seuil_recompense`, `recompense`) ; onglet « Fidélité » du back-office.
+- **Identifiant au choix : e-mail OU téléphone**, vérifié par un code à 6 chiffres (10 min, 5 essais, usage unique, limité par IP **et** par identifiant). Le **consentement RGPD explicite** est obligatoire avant tout envoi. Le canal SMS n'est proposé que s'il peut réellement partir (`rappels.sms_configure()`, donc inactif tant que Twilio n'est pas branché) ; un code qui ne part pas ne laisse aucun client en base. Jeton client signé (`X-Fidelite`, 180 j), cloisonné par restaurant.
+- **Points = paiement CARTE confirmé seulement** (`moyen='rail'`, donc relu `paye` côté rail ; espèces/mock/pourboire exclus). `POST fidelite/crediter/table` (paiements carte du convive à la table, 3 h) et `crediter/vente` (code de suivi). Idempotent par paiement (`fidelite_mouvements.ref` UNIQUE, conservée sans donnée perso après effacement : pas de re-crédit).
+- **Récompense** : le restaurateur la remet (`POST fidelite/clients/{id}/recompense`, retrait atomique des points).
+- **Le fichier est au restaurateur** : liste + export CSV (champs libres neutralisés contre l'injection de formule). **Effacement RGPD** à la demande du client (`DELETE fidelite/moi`) ou du restaurateur.
+- Limite connue : un remboursement postérieur au crédit ne retire pas les points. Au comptoir (espèces) : pas de points (non confirmé par le rail).

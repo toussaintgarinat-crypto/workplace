@@ -578,6 +578,7 @@ async function chargerAddition(){
   + `<div class="recap"><span>${t('total_table')}</span><span>${euro(e.reste_cents)}</span></div>`
   + carteAppel()
   + carteSouvenir()
+  + carteFidelite()
   + carteAvis();
 }
 
@@ -704,6 +705,22 @@ window.genererResume = async () => {
 };
 
 // Avis client (S84) : note 1–5 étoiles + commentaire, déposé via le QR de la table.
+// Fidélité (S280) : lien vers la page de points ; le crédit n'a lieu que sur un paiement CARTE confirmé.
+let fidActif = null;
+async function chargerFidelite(){
+  if(fidActif !== null || !data || !data.restaurant.id) return;
+  fidActif = false;
+  try{ const r = await fetch('/r/'+encodeURIComponent(data.restaurant.id)+'/fidelite');
+       if(r.ok) fidActif = !!(await r.json()).actif; }catch(e){}
+}
+function carteFidelite(){
+  chargerFidelite();
+  if(!fidActif) return '';
+  const moi = (convives && convives.length ? convives[0] : '') || '';
+  return `<div class="conv"><div class="tete"><span>⭐ Fidélité</span></div>
+    <div class="sous" style="margin:6px 0">Gagnez des points sur vos paiements par carte.</div>
+    <a class="btn" style="display:block;text-align:center" href="/fidelite/${encodeURIComponent(data.restaurant.id)}?t=${encodeURIComponent(code)}&convive=${encodeURIComponent(moi)}">Mes points</a></div>`;
+}
 function carteAvis(){
   if(avisEnvoye) return `<div class="conv avis"><div class="tete"><span>${t('votre_avis')}</span></div>
     <div class="merci">${t('avis_merci')}</div></div>`;

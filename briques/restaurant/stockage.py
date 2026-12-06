@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import domaine
+import fidelite_domaine as fd
 import reservation_domaine as rd
 import vente_distance as vd
 
@@ -143,6 +144,19 @@ def _conn() -> sqlite3.Connection:
             note TEXT DEFAULT '', statut TEXT NOT NULL DEFAULT 'confirmee',
             annulee_le TEXT, cree_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_resa_jour ON reservations(restaurant_id, date);
+
+        -- Fidélité (S280). Identifiant e-mail OU téléphone, vérifié par code ; consentement RGPD horodaté.
+        CREATE TABLE IF NOT EXISTS clients_fidelite (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, canal TEXT NOT NULL,
+            identifiant TEXT NOT NULL, nom TEXT DEFAULT '', points INTEGER NOT NULL DEFAULT 0,
+            visites INTEGER NOT NULL DEFAULT 0, consentement_le TEXT, verifie_le TEXT, cree_le TEXT,
+            code_hash TEXT, code_expire_le TEXT, code_essais INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (restaurant_id, canal, identifiant));
+        -- `ref` UNIQUE = idempotence : un paiement ne crédite JAMAIS deux fois. Sans donnée
+        -- personnelle : conservé (client_id vidé) après effacement RGPD pour ne pas re-créditer.
+        CREATE TABLE IF NOT EXISTS fidelite_mouvements (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, client_id TEXT,
+            ref TEXT NOT NULL UNIQUE, type TEXT NOT NULL, points INTEGER NOT NULL, cree_le TEXT);
 
         -- Paiements de TABLE en cours de règlement par carte (S275) : le convive a ouvert un
         -- paiement dans le rail mais l'argent n'a pas encore bougé. La ligne `paiements` (ce qui
@@ -273,6 +287,8 @@ def _conn() -> sqlite3.Connection:
                      ("rappel_le", "TEXT"), ("rappel_sms", "TEXT"), ("rappel_mail", "TEXT")):
         if col not in _colonnes("reservations"):
             c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
+    if "fidelite_cfg" not in _colonnes("restaurants"):
+        c.execute("ALTER TABLE restaurants ADD COLUMN fidelite_cfg TEXT NOT NULL DEFAULT '{}'")   # S280
     if "resa_cfg" not in _colonnes("restaurants"):
         # S279a : réglages de réservation (JSON validé par reservation_domaine.normaliser_config).
         c.execute("ALTER TABLE restaurants ADD COLUMN resa_cfg TEXT NOT NULL DEFAULT '{}'")
@@ -1975,3 +1991,175 @@ def annuler_resa_par_code(restaurant_id: str, code: str) -> dict | None:
     if not r or r["statut"] not in ("confirmee", "attente_carte"):
         return None
     return changer_statut_resa(restaurant_id, r["id"], "annulee")
+
+
+# ── S280 — fidélité ──────────────────────────────────────────────
+def _cfg_fid(r) -> dict:
+    try:
+        brut = json.loads(r["fidelite_cfg"] or "{}")
+    except (ValueError, TypeError):
+        brut = {}
+    return fd.normaliser_config(brut)
+
+
+def config_fidelite_publique(restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT nom, fidelite_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()
+    return {"nom": r["nom"], "cfg": _cfg_fid(r)} if r else None
+
+
+def config_fidelite(compte_id: str, restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return _cfg_fid(c.execute("SELECT fidelite_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone())
+
+
+def enregistrer_config_fidelite(compte_id: str, restaurant_id: str, brut: dict) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        cfg = fd.normaliser_config(brut, _cfg_fid(
+            c.execute("SELECT fidelite_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone()))
+        c.execute("UPDATE restaurants SET fidelite_cfg=? WHERE id=?",
+                  (json.dumps(cfg, ensure_ascii=False), restaurant_id))
+    return cfg
+
+
+def _client_dict(r, complet: bool = True) -> dict:
+    d = {"id": r["id"], "nom": r["nom"], "points": r["points"], "visites": r["visites"],
+         "canal": r["canal"], "verifie": bool(r["verifie_le"])}
+    if complet:
+        d.update({"identifiant": r["identifiant"], "consentement_le": r["consentement_le"],
+                  "cree_le": r["cree_le"]})
+    else:
+        d["identifiant_masque"] = fd.masquer(r["canal"], r["identifiant"])
+    return d
+
+
+def fid_preparer_code(restaurant_id: str, canal: str, identifiant: str, nom: str,
+                      secret: bytes) -> tuple[str, str]:
+    """Crée (ou retrouve) le client NON vérifié et lui prépare un code. Renvoie (client_id, code
+    en clair — à envoyer, jamais stocké). Le consentement est horodaté au premier passage."""
+    code = fd.nouveau_code()
+    with _conn() as c:
+        r = c.execute("SELECT id FROM clients_fidelite WHERE restaurant_id=? AND canal=? AND identifiant=?",
+                      (restaurant_id, canal, identifiant)).fetchone()
+        cid = r["id"] if r else _id()
+        if not r:
+            c.execute("INSERT INTO clients_fidelite (id, restaurant_id, canal, identifiant, nom, "
+                      "consentement_le, cree_le) VALUES (?,?,?,?,?,?,?)",
+                      (cid, restaurant_id, canal, identifiant, (nom or "").strip()[:60],
+                       _maintenant(), _maintenant()))
+        expire = (datetime.now(timezone.utc) + timedelta(minutes=fd.CODE_VALIDITE_MIN)).isoformat()
+        c.execute("UPDATE clients_fidelite SET code_hash=?, code_expire_le=?, code_essais=0 WHERE id=?",
+                  (fd.hacher_code(code, secret, cid), expire, cid))
+    return cid, code
+
+
+def fid_annuler_inscription(client_id: str) -> None:
+    """Code non envoyé : on ne garde pas un client qui n'a jamais été vérifié."""
+    with _conn() as c:
+        c.execute("DELETE FROM clients_fidelite WHERE id=? AND verifie_le IS NULL", (client_id,))
+
+
+def fid_verifier_code(restaurant_id: str, canal: str, identifiant: str, code: str,
+                      secret: bytes) -> str | None:
+    """client_id si le code est bon (usage unique, 10 min, 5 essais), sinon None."""
+    with _conn() as c:
+        r = c.execute("SELECT * FROM clients_fidelite WHERE restaurant_id=? AND canal=? AND identifiant=?",
+                      (restaurant_id, canal, identifiant)).fetchone()
+        if not r or not r["code_hash"] or r["code_essais"] >= fd.CODE_ESSAIS_MAX:
+            return None
+        if r["code_expire_le"] < datetime.now(timezone.utc).isoformat():
+            return None
+        c.execute("UPDATE clients_fidelite SET code_essais=code_essais+1 WHERE id=?", (r["id"],))
+        if not __import__("hmac").compare_digest(r["code_hash"], fd.hacher_code(code.strip(), secret, r["id"])):
+            return None
+        c.execute("UPDATE clients_fidelite SET code_hash=NULL, verifie_le=COALESCE(verifie_le, ?) WHERE id=?",
+                  (_maintenant(), r["id"]))
+        return r["id"]
+
+
+def fid_client(restaurant_id: str, client_id: str, complet: bool = False) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM clients_fidelite WHERE id=? AND restaurant_id=? AND verifie_le IS NOT NULL",
+                      (client_id, restaurant_id)).fetchone()
+    return _client_dict(r, complet) if r else None
+
+
+def fid_historique(client_id: str, limite: int = 20) -> list[dict]:
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT type, points, cree_le FROM fidelite_mouvements WHERE client_id=? ORDER BY cree_le DESC LIMIT ?",
+            (client_id, limite)).fetchall()]
+
+
+def fid_crediter(restaurant_id: str, client_id: str, ref: str, points: int) -> int:
+    """Crédite UNE fois (ref unique). Renvoie les points ajoutés (0 si déjà crédité / rien)."""
+    if points <= 0:
+        return 0
+    with _conn() as c:
+        try:
+            c.execute("INSERT INTO fidelite_mouvements (id, restaurant_id, client_id, ref, type, points, "
+                      "cree_le) VALUES (?,?,?,?,?,?,?)",
+                      (_id(), restaurant_id, client_id, ref, "gain", points, _maintenant()))
+        except sqlite3.IntegrityError:
+            return 0
+        c.execute("UPDATE clients_fidelite SET points=points+?, visites=visites+1 WHERE id=?",
+                  (points, client_id))
+    return points
+
+
+def fid_paiements_creditables(restaurant_id: str, table_id: str, convive: str, depuis_iso: str) -> list[dict]:
+    """Paiements de table réglés par CARTE (rail, donc confirmés), hors pourboire, récents."""
+    with _conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, montant_cents FROM paiements WHERE restaurant_id=? AND table_id=? AND convive=? "
+            "AND moyen='rail' AND regle_le>=?", (restaurant_id, table_id, convive, depuis_iso)).fetchall()]
+
+
+def fid_vente_creditable(restaurant_id: str, code_suivi: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT id, sous_total_cents FROM ventes WHERE restaurant_id=? AND code_suivi=? "
+                      "AND moyen='rail' AND paye_le IS NOT NULL AND statut!='annulee'",
+                      (restaurant_id, code_suivi)).fetchone()
+    return dict(r) if r else None
+
+
+def fid_clients(compte_id: str, restaurant_id: str) -> list[dict] | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return [_client_dict(r) for r in c.execute(
+            "SELECT * FROM clients_fidelite WHERE restaurant_id=? AND verifie_le IS NOT NULL "
+            "ORDER BY points DESC, nom", (restaurant_id,)).fetchall()]
+
+
+def fid_utiliser_recompense(compte_id: str, restaurant_id: str, client_id: str) -> dict | None:
+    """Le restaurateur remet la récompense : retire `seuil` points, atomiquement. None si impossible."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        cfg = _cfg_fid(c.execute("SELECT fidelite_cfg FROM restaurants WHERE id=?", (restaurant_id,)).fetchone())
+        if not cfg["recompense"]:
+            return None
+        cur = c.execute("UPDATE clients_fidelite SET points=points-? WHERE id=? AND restaurant_id=? "
+                        "AND verifie_le IS NOT NULL AND points>=?",
+                        (cfg["seuil_recompense"], client_id, restaurant_id, cfg["seuil_recompense"]))
+        if cur.rowcount != 1:
+            return None
+        c.execute("INSERT INTO fidelite_mouvements (id, restaurant_id, client_id, ref, type, points, cree_le) "
+                  "VALUES (?,?,?,?,?,?,?)", (_id(), restaurant_id, client_id, "recomp:" + _id(),
+                                             "recompense", -cfg["seuil_recompense"], _maintenant()))
+    return {"recompense": cfg["recompense"], "points_retires": cfg["seuil_recompense"]}
+
+
+def fid_effacer(restaurant_id: str, client_id: str, compte_id: str | None = None) -> bool:
+    """Effacement RGPD : le client disparaît ; ses mouvements perdent leur lien (refs conservées)."""
+    with _conn() as c:
+        if compte_id is not None and not _possede(c, compte_id, restaurant_id):
+            return False
+        c.execute("UPDATE fidelite_mouvements SET client_id=NULL WHERE client_id=?", (client_id,))
+        return c.execute("DELETE FROM clients_fidelite WHERE id=? AND restaurant_id=?",
+                         (client_id, restaurant_id)).rowcount == 1

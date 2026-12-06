@@ -38,6 +38,7 @@ import appro_domaine
 import auth
 import domaine
 import carte_ia
+import fidelite_domaine as fd
 import geocodage
 import plan_ia
 import rail
@@ -2489,3 +2490,220 @@ def front_bar():
 def front_client(code: str):
     """App client ouverte par le QR de la table (le code est lu côté JS depuis l'URL)."""
     return _page("client.html")
+
+
+# ── Fidélité (S280) ──────────────────────────────────────────────
+class CorpsFidInscription(BaseModel):
+    canal: str = Field(max_length=5)
+    identifiant: str = Field(max_length=120)
+    nom: str = Field("", max_length=60)
+    accepte_donnees: bool = False        # consentement RGPD explicite, jamais présupposé
+
+
+class CorpsFidVerif(BaseModel):
+    canal: str = Field(max_length=5)
+    identifiant: str = Field(max_length=120)
+    code: str = Field(max_length=10)
+
+
+class CorpsFidTable(BaseModel):
+    code: str = Field(max_length=40)
+    convive: str = Field(max_length=60)
+
+
+class CorpsFidVente(BaseModel):
+    code_suivi: str = Field(max_length=60)
+
+
+def _limiter_cle(cle: str, maxi: int, fenetre: int = 600):
+    """Anti-abus par CLÉ (ici l'identifiant ciblé) : empêche de spammer ou de brute-forcer un
+    même e-mail/téléphone en changeant d'IP."""
+    maintenant = _time.time()
+    d = _LIMITES_VENTE.setdefault(cle, deque())
+    while d and d[0] < maintenant - fenetre:
+        d.popleft()
+    if len(d) >= maxi:
+        raise HTTPException(429, "Trop de demandes. Réessayez dans quelques minutes.")
+    d.append(maintenant)
+
+
+def _fid_contexte(restaurant_id: str) -> dict:
+    c = stockage.config_fidelite_publique(restaurant_id)
+    if not c:
+        raise HTTPException(404, "Restaurant introuvable.")
+    return c
+
+
+def _fid_client(restaurant_id: str, jeton: Optional[str]) -> dict:
+    cid = auth.lire_jeton_fidelite(jeton)
+    cl = stockage.fid_client(restaurant_id, cid, False) if cid else None
+    if not cl:
+        raise HTTPException(401, "Connectez-vous à votre compte fidélité.")
+    return cl
+
+
+def _fid_vue(c: dict, cfg: dict) -> dict:
+    return {**c, "seuil_recompense": cfg["seuil_recompense"], "recompense": cfg["recompense"],
+            "recompense_disponible": fd.recompense_possible(c["points"], cfg),
+            "historique": stockage.fid_historique(c["id"])}
+
+
+@app.get("/r/{restaurant_id}/fidelite")
+def fid_publique(restaurant_id: str):
+    """Ce que la page publique doit savoir : programme actif ? canaux de vérification réellement
+    disponibles (le SMS n'est proposé que s'il peut partir) ?"""
+    c = _fid_contexte(restaurant_id)
+    cfg = c["cfg"]
+    return {"nom": c["nom"], "actif": cfg["actif"], "points_par_euro": cfg["points_par_euro"],
+            "seuil_recompense": cfg["seuil_recompense"], "recompense": cfg["recompense"],
+            "canaux": {"email": rappels.mail_configure(), "tel": rappels.sms_configure()}}
+
+
+@app.post("/r/{restaurant_id}/fidelite/inscription", status_code=202)
+async def fid_inscription(restaurant_id: str, corps: CorpsFidInscription, request: Request):
+    """Envoie un code à 6 chiffres. Le consentement explicite est OBLIGATOIRE. Si le code ne peut
+    pas réellement partir (canal non configuré/échec), on le dit et on ne garde rien."""
+    _limiter_vente(request, "fid", 8)
+    c = _fid_contexte(restaurant_id)
+    if not c["cfg"]["actif"]:
+        raise HTTPException(409, "Le programme de fidélité n'est pas ouvert.")
+    if corps.canal not in fd.CANAUX:
+        raise HTTPException(422, "Canal inconnu.")
+    if not corps.accepte_donnees:
+        raise HTTPException(409, "Vous devez accepter que le restaurant conserve ces coordonnées "
+                                 "pour gérer vos points.")
+    ident = fd.normaliser_identifiant(corps.canal, corps.identifiant)
+    if not ident:
+        raise HTTPException(422, "E-mail ou téléphone invalide.")
+    _limiter_cle(f"fidcode:{restaurant_id}:{ident}", 3)
+    cid, code = await asyncio.to_thread(stockage.fid_preparer_code, restaurant_id, corps.canal, ident,
+                                        corps.nom, auth._SECRET)
+    texte = f"{c['nom']} : votre code fidélité est {code} (valable {fd.CODE_VALIDITE_MIN} min)."
+    if corps.canal == "email":
+        res = await asyncio.to_thread(rappels.envoyer_mail, ident, f"{c['nom']} — votre code fidélité", texte)
+    else:
+        res = await asyncio.to_thread(rappels.envoyer_sms, ident, texte)
+    if res != rappels.ENVOYE:
+        await asyncio.to_thread(stockage.fid_annuler_inscription, cid)
+        raise HTTPException(503, "Impossible d'envoyer le code par ce canal pour le moment.")
+    return {"envoye": True, "canal": corps.canal}
+
+
+@app.post("/r/{restaurant_id}/fidelite/verifier")
+async def fid_verifier(restaurant_id: str, corps: CorpsFidVerif, request: Request):
+    _limiter_vente(request, "fidv", 20)
+    c = _fid_contexte(restaurant_id)
+    ident = fd.normaliser_identifiant(corps.canal, corps.identifiant)
+    if not ident:
+        raise HTTPException(422, "E-mail ou téléphone invalide.")
+    _limiter_cle(f"fidverif:{restaurant_id}:{ident}", 10)
+    cid = await asyncio.to_thread(stockage.fid_verifier_code, restaurant_id, corps.canal, ident,
+                                  corps.code, auth._SECRET)
+    if not cid:
+        raise HTTPException(403, "Code incorrect ou expiré.")
+    cl = await asyncio.to_thread(stockage.fid_client, restaurant_id, cid, False)
+    return {"jeton": auth.creer_jeton_fidelite(cid), "client": _fid_vue(cl, c["cfg"])}
+
+
+@app.get("/r/{restaurant_id}/fidelite/moi")
+def fid_moi(restaurant_id: str, x_fidelite: Optional[str] = Header(None)):
+    c = _fid_contexte(restaurant_id)
+    return _fid_vue(_fid_client(restaurant_id, x_fidelite), c["cfg"])
+
+
+@app.post("/r/{restaurant_id}/fidelite/crediter/vente")
+def fid_crediter_vente(restaurant_id: str, corps: CorpsFidVente, x_fidelite: Optional[str] = Header(None)):
+    """Crédite une vente à emporter/livrée PAYÉE par carte (relue au rail). Idempotent."""
+    c = _fid_contexte(restaurant_id)
+    cl = _fid_client(restaurant_id, x_fidelite)
+    v = stockage.fid_vente_creditable(restaurant_id, corps.code_suivi)
+    if not v:
+        raise HTTPException(409, "Cette commande n'est pas (encore) payée par carte.")
+    gagne = stockage.fid_crediter(restaurant_id, cl["id"], f"vente:{v['id']}",
+                                  fd.points_pour(v["sous_total_cents"], c["cfg"]["points_par_euro"]))
+    return {"gagnes": gagne, "client": _fid_vue(stockage.fid_client(restaurant_id, cl["id"]), c["cfg"])}
+
+
+@app.post("/r/{restaurant_id}/fidelite/crediter/table")
+def fid_crediter_table(restaurant_id: str, corps: CorpsFidTable, x_fidelite: Optional[str] = Header(None),
+                       x_table_session: Optional[str] = Header(None)):
+    """Crédite les paiements CARTE récents (3 h) du convive à cette table. Même confiance que le
+    paiement lui-même (code de table + éventuel jeton de session). Idempotent par paiement."""
+    c = _fid_contexte(restaurant_id)
+    cl = _fid_client(restaurant_id, x_fidelite)
+    t = _table_par_code(corps.code)
+    if t["restaurant_id"] != restaurant_id:
+        raise HTTPException(404, "Table inconnue (QR invalide).")
+    _exige_adhesion(t, x_table_session)
+    depuis = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    gagne = sum(stockage.fid_crediter(restaurant_id, cl["id"], f"paiement:{p['id']}",
+                                      fd.points_pour(p["montant_cents"], c["cfg"]["points_par_euro"]))
+                for p in stockage.fid_paiements_creditables(restaurant_id, t["id"], corps.convive.strip(), depuis))
+    return {"gagnes": gagne, "client": _fid_vue(stockage.fid_client(restaurant_id, cl["id"]), c["cfg"])}
+
+
+@app.delete("/r/{restaurant_id}/fidelite/moi")
+def fid_effacer_moi(restaurant_id: str, x_fidelite: Optional[str] = Header(None)):
+    """Droit à l'effacement, à la demande du client lui-même."""
+    cl = _fid_client(restaurant_id, x_fidelite)
+    stockage.fid_effacer(restaurant_id, cl["id"])
+    return {"efface": True}
+
+
+@app.get("/fidelite/{restaurant_id}", response_class=HTMLResponse)
+def front_fidelite(restaurant_id: str):
+    return _page("fidelite.html")
+
+
+@app.get("/restaurants/{restaurant_id}/fidelite/config")
+def fid_cfg_lire(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.config_fidelite(compte_id, restaurant_id)}
+
+
+@app.patch("/restaurants/{restaurant_id}/fidelite/config")
+def fid_cfg_maj(restaurant_id: str, corps: dict, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"config": stockage.enregistrer_config_fidelite(compte_id, restaurant_id, corps)}
+
+
+@app.get("/restaurants/{restaurant_id}/fidelite/clients")
+def fid_clients_liste(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"clients": stockage.fid_clients(compte_id, restaurant_id) or []}
+
+
+@app.get("/restaurants/{restaurant_id}/fidelite/export")
+def fid_export(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    """Fichier client rendu au restaurateur (CSV) : ses données sont à lui."""
+    _exige_resto(compte_id, restaurant_id)
+    import csv
+    sortie = io.StringIO()
+    w = csv.writer(sortie)
+    w.writerow(["nom", "canal", "identifiant", "points", "visites", "consentement_le"])
+    for cl in stockage.fid_clients(compte_id, restaurant_id) or []:
+        # Neutralise l'injection de formule tableur (=, +, -, @) dans les champs libres.
+        def sur(v):
+            v = str(v)
+            return "'" + v if v[:1] in ("=", "+", "-", "@") else v
+        w.writerow([sur(cl["nom"]), cl["canal"], sur(cl["identifiant"]), cl["points"], cl["visites"],
+                    cl["consentement_le"]])
+    return Response(sortie.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="clients-fidelite.csv"'})
+
+
+@app.post("/restaurants/{restaurant_id}/fidelite/clients/{client_id}/recompense")
+def fid_recompense(restaurant_id: str, client_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    r = stockage.fid_utiliser_recompense(compte_id, restaurant_id, client_id)
+    if not r:
+        raise HTTPException(409, "Récompense impossible (pas assez de points ou non configurée).")
+    return r
+
+
+@app.delete("/restaurants/{restaurant_id}/fidelite/clients/{client_id}")
+def fid_client_effacer(restaurant_id: str, client_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if not stockage.fid_effacer(restaurant_id, client_id, compte_id):
+        raise HTTPException(404, "Client introuvable.")
+    return {"efface": True}

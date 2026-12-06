@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<!-- Page PUBLIQUE de fidélité (S280). Identifiant e-mail OU téléphone, vérifié par un code à 6
+     chiffres ; consentement explicite avant tout envoi. Les points se créditent sur un paiement CARTE
+     confirmé : ?vente=CODE (emporter/livraison) ou ?t=CODE_TABLE&convive=PRÉNOM (sur place).
+     Le serveur décide de tout : ce qui s'affiche ici n'est qu'un confort. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fidélité</title>
+<style>
+  :root { --bg:#0f1420; --carte:#1a2030; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8;
+          --accent:#ff8a5b; --ok:#34d399; --ko:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--texte); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  header { padding:16px 18px 4px; max-width:560px; margin:0 auto; }
+  .resto { font-size:1.35rem; font-weight:800; }
+  main { padding:0 18px 40px; max-width:560px; margin:0 auto; }
+  .bloc { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px; margin:12px 0; }
+  label { display:block; font-size:.82rem; color:var(--doux); margin:10px 0 4px; }
+  input, select { width:100%; padding:12px; border-radius:10px; border:1px solid var(--bord); background:#0d1119; color:var(--texte); font-size:1rem; font-family:inherit; }
+  input[type=checkbox] { width:auto; margin-right:8px; }
+  .gros { width:100%; margin-top:14px; background:var(--accent); color:#1a1209; border:none; border-radius:12px; padding:14px; font-weight:800; font-size:1rem; cursor:pointer; }
+  .lien { background:none; border:none; color:var(--doux); text-decoration:underline; cursor:pointer; margin-top:12px; font-size:.85rem; }
+  .points { font-size:2.4rem; font-weight:800; color:var(--accent); }
+  .msg { margin-top:10px; font-size:.9rem; } .msg.ok { color:var(--ok); } .msg.ko { color:var(--ko); }
+  .doux { color:var(--doux); font-size:.85rem; }
+  .barre { height:10px; background:#0d1119; border-radius:6px; overflow:hidden; margin:10px 0 4px; }
+  .barre > div { height:100%; background:var(--accent); }
+</style>
+</head>
+<body>
+<header><div class="resto" id="nom">Fidélité</div></header>
+<main id="app"></main>
+<script>
+const rid = location.pathname.split('/').filter(Boolean).pop();
+const Q = new URLSearchParams(location.search);
+const CLE = 'resto_fid_' + rid;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lire = () => { try { return localStorage.getItem(CLE) || ''; } catch { return ''; } };
+const ecrire = v => { try { v ? localStorage.setItem(CLE, v) : localStorage.removeItem(CLE); } catch {} };
+let info = null, canalChoisi = 'email', ident = '', msg = '';
+
+async function api(chemin, opts = {}) {
+  const h = {'Content-Type':'application/json'};
+  if (lire()) h['X-Fidelite'] = lire();
+  const sess = Q.get('t') && localStorage.getItem('resto_jeton_' + Q.get('t'));
+  if (sess) h['X-Table-Session'] = sess;
+  const r = await fetch(`/r/${encodeURIComponent(rid)}/fidelite${chemin}`, {...opts, headers: h});
+  const j = await r.json().catch(() => ({}));
+  return {ok: r.ok, status: r.status, j};
+}
+
+async function init() {
+  const r = await api('');
+  if (!r.ok) { $('#app').innerHTML = '<div class="bloc">Restaurant introuvable.</div>'; return; }
+  info = r.j; $('#nom').textContent = info.nom;
+  if (!info.actif) { $('#app').innerHTML = '<div class="bloc">Le programme de fidélité n\'est pas ouvert.</div>'; return; }
+  if (lire()) return compte();
+  formulaire();
+}
+
+function formulaire(etape = 1) {
+  const ca = info.canaux;
+  const options = [['email','E-mail',ca.email], ['tel','Téléphone (SMS)',ca.tel]].filter(o => o[2]);
+  if (!options.length) { $('#app').innerHTML = '<div class="bloc">La vérification n\'est pas disponible pour le moment.</div>'; return; }
+  if (!options.some(o => o[0] === canalChoisi)) canalChoisi = options[0][0];
+  $('#app').innerHTML = etape === 1 ? `<div class="bloc">
+    <p>Gagnez <b>${info.points_par_euro}</b> point(s) par euro payé par carte${info.recompense ? ` — dès <b>${info.seuil_recompense}</b> points : <b>${esc(info.recompense)}</b>` : ''}.</p>
+    <label>Je m'identifie par</label>
+    <select id="canal">${options.map(o => `<option value="${o[0]}" ${o[0]===canalChoisi?'selected':''}>${o[1]}</option>`).join('')}</select>
+    <label id="lib">${canalChoisi === 'email' ? 'Adresse e-mail' : 'Numéro de téléphone'}</label>
+    <input id="ident" value="${esc(ident)}" autocomplete="${canalChoisi === 'email' ? 'email' : 'tel'}">
+    <label>Prénom (facultatif)</label><input id="nomc" maxlength="60">
+    <label style="display:flex;align-items:flex-start;color:var(--texte)"><input type="checkbox" id="ok">
+      <span>J'accepte que ${esc(info.nom)} conserve ces coordonnées pour gérer mes points. Je peux les faire effacer à tout moment.</span></label>
+    <button class="gros" id="envoi">Recevoir mon code</button><div class="msg ${msg.startsWith('!')?'ko':''}" id="m">${esc(msg.replace(/^!/,''))}</div></div>`
+  : `<div class="bloc"><p>Un code à 6 chiffres vient d'être envoyé à <b>${esc(ident)}</b>.</p>
+    <label>Code</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+    <button class="gros" id="verif">Valider</button><div class="msg ${msg.startsWith('!')?'ko':''}" id="m">${esc(msg.replace(/^!/,''))}</div>
+    <button class="lien" id="retour">Changer d'identifiant</button></div>`;
+  msg = '';
+  if (etape === 1) {
+    $('#canal').onchange = e => { canalChoisi = e.target.value; ident = $('#ident').value; formulaire(1); };
+    $('#envoi').onclick = async () => {
+      ident = $('#ident').value.trim();
+      const r = await api('/inscription', {method:'POST', body: JSON.stringify({
+        canal: canalChoisi, identifiant: ident, nom: $('#nomc').value, accepte_donnees: $('#ok').checked})});
+      if (r.ok) return formulaire(2);
+      $('#m').className = 'msg ko'; $('#m').textContent = r.j.detail || 'Erreur';
+    };
+  } else {
+    $('#retour').onclick = () => formulaire(1);
+    $('#verif').onclick = async () => {
+      const r = await api('/verifier', {method:'POST', body: JSON.stringify({canal: canalChoisi, identifiant: ident, code: $('#code').value})});
+      if (!r.ok) { $('#m').className = 'msg ko'; $('#m').textContent = r.j.detail || 'Erreur'; return; }
+      ecrire(r.j.jeton); compte();
+    };
+  }
+}
+
+async function crediter() {
+  // Crédit automatique du paiement qui vient d'être fait (lien depuis l'écran de paiement).
+  if (Q.get('vente')) return api('/crediter/vente', {method:'POST', body: JSON.stringify({code_suivi: Q.get('vente')})});
+  if (Q.get('t') && Q.get('convive')) return api('/crediter/table', {method:'POST', body: JSON.stringify({code: Q.get('t'), convive: Q.get('convive')})});
+  return null;
+}
+
+async function compte() {
+  const c = await crediter();
+  const r = await api('/moi');
+  if (!r.ok) { ecrire(''); return formulaire(1); }
+  const m = r.j;
+  const gagne = c && c.ok ? c.j.gagnes : 0;
+  const pct = Math.min(100, Math.round(100 * m.points / m.seuil_recompense));
+  $('#app').innerHTML = `<div class="bloc">
+    ${gagne ? `<div class="msg ok">+${gagne} point(s) ajouté(s) pour votre paiement !</div>` : (c && !c.ok ? `<div class="msg ko">${esc(c.j.detail || '')}</div>` : '')}
+    <div class="doux">Bonjour ${esc(m.nom || '')} · ${esc(m.identifiant_masque)}</div>
+    <div class="points">${m.points} pts</div>
+    ${m.recompense ? `<div class="barre"><div style="width:${pct}%"></div></div>
+      <div class="doux">${m.recompense_disponible ? `🎉 Récompense disponible : <b>${esc(m.recompense)}</b> — montrez cet écran au personnel.` : `Encore ${Math.max(0, m.seuil_recompense - m.points)} pts pour : ${esc(m.recompense)}`}</div>` : ''}
+    <button class="lien" id="deco">Se déconnecter</button> <button class="lien" id="efface">Effacer mes données</button></div>`;
+  $('#deco').onclick = () => { ecrire(''); formulaire(1); };
+  $('#efface').onclick = async () => {
+    if (!confirm('Effacer définitivement votre compte fidélité et vos points ?')) return;
+    await api('/moi', {method:'DELETE'}); ecrire(''); msg = 'Vos données ont été effacées.'; formulaire(1);
+  };
+}
+init();
+</script>
+</body>
+</html>

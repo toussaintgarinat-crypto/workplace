@@ -83,6 +83,8 @@
 <script>
 const RID = location.pathname.split('/').filter(Boolean).pop();
 const API = '/r/' + RID + '/vente';
+let fidActif = false;   // S280 : programme de fidélité ouvert ?
+fetch('/r/' + RID + '/fidelite').then(r => r.ok ? r.json() : null).then(j => { fidActif = !!(j && j.actif); }).catch(() => {});
 const CLE = 'resto_suivi_' + RID;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -131,6 +133,7 @@ async function suivi(code) {
       ${v.lignes.map(l => `<div class="total-ligne"><span>${l.quantite} × ${esc(l.nom_plat)}</span><span>${eur(l.prix_cents * l.quantite)}</span></div>`).join('')}
       ${v.frais_cents ? `<div class="total-ligne"><span>Livraison</span><span>${eur(v.frais_cents)}</span></div>` : ''}
       <div class="total-ligne fort"><span>Total payé</span><span>${eur(v.total_cents)}</span></div></div>
+    ${fidActif && !['attente_paiement','annulee'].includes(v.statut) ? `<div class="bloc"><h3>⭐ Fidélité</h3><p class="sous">Gagnez des points sur cette commande payée par carte.</p><a class="btn" style="display:block;text-align:center" href="/fidelite/${encodeURIComponent(RID)}?vente=${encodeURIComponent(code)}">Mes points</a></div>` : ''}
     <p class="sous">Gardez cette page : le lien ci-dessus (avec <code>?s=…</code>) vous permet de revenir suivre votre commande.</p>
     ${['terminee','annulee'].includes(v.statut) ? '<button class="btn" onclick="nouvelle()">Nouvelle commande</button>' : ''}`;
   if (!['terminee', 'annulee'].includes(v.statut)) minuteur = setTimeout(() => suivi(code), 15000);
