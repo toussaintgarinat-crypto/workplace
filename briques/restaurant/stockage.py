@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import domaine
+import caisse as cs
 import fidelite_domaine as fd
 import reservation_domaine as rd
 import vente_distance as vd
@@ -144,6 +145,29 @@ def _conn() -> sqlite3.Connection:
             note TEXT DEFAULT '', statut TEXT NOT NULL DEFAULT 'confirmee',
             annulee_le TEXT, cree_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_resa_jour ON reservations(restaurant_id, date);
+
+        -- Intégration caisse (S281). Clé API par restaurant (seule l'empreinte est stockée), additions
+        -- poussées (ref de la caisse UNIQUE par restaurant = idempotence), webhooks sortants (boîte
+        -- d'envoi avec reprises) et journal des appels.
+        CREATE TABLE IF NOT EXISTS caisse_cles (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL, empreinte TEXT NOT NULL,
+            cree_le TEXT, revoquee_le TEXT, derniere_utilisation TEXT);
+        CREATE TABLE IF NOT EXISTS caisse_additions (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, ref TEXT NOT NULL, table_id TEXT NOT NULL,
+            session_id INTEGER NOT NULL, commande_id TEXT, convive TEXT, empreinte TEXT,
+            total_cents INTEGER NOT NULL, statut TEXT NOT NULL DEFAULT 'ouverte',
+            cree_le TEXT, maj_le TEXT, paye_le TEXT, UNIQUE (restaurant_id, ref));
+        CREATE TABLE IF NOT EXISTS caisse_config (
+            restaurant_id TEXT PRIMARY KEY, webhook_url TEXT, webhook_secret TEXT);
+        CREATE TABLE IF NOT EXISTS caisse_evenements (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, type TEXT NOT NULL, corps TEXT NOT NULL,
+            statut TEXT NOT NULL DEFAULT 'attente', tentatives INTEGER NOT NULL DEFAULT 0,
+            prochain_essai TEXT, livre_le TEXT, derniere_erreur TEXT, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_caisse_ev ON caisse_evenements(statut, prochain_essai);
+        CREATE TABLE IF NOT EXISTS caisse_journal (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, cle_id TEXT, methode TEXT, chemin TEXT,
+            http INTEGER, ref TEXT, detail TEXT, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_caisse_jr ON caisse_journal(restaurant_id, cree_le);
 
         -- Fidélité (S280). Identifiant e-mail OU téléphone, vérifié par code ; consentement RGPD horodaté.
         CREATE TABLE IF NOT EXISTS clients_fidelite (
@@ -1129,6 +1153,7 @@ def enregistrer_paiement(restaurant_id: str, table_id: str, convive: str, moyen:
                   "montant_cents, pourboire_cents, moyen, regle_le) VALUES (?,?,?,?,?,?,?,?,?)",
                   (_id(), restaurant_id, table_id, session_id, convive, a_encaisser,
                    pourboire_cents, moyen, _maintenant()))
+        _caisse_apres_paiement(c, restaurant_id, table_id, session_id)    # S281
     return {"convive": convive, "montant_cents": a_encaisser, "mode": mode,
             "pourboire_cents": pourboire_cents, "moyen": moyen}
 
@@ -1199,6 +1224,7 @@ def cloturer_table(compte_id: str, restaurant_id: str, table_id: str, force: boo
         # Les commandes de la session quittent la file cuisine, et la table repart vierge.
         c.execute("UPDATE commandes SET statut='servie' WHERE table_id=? AND session_id=?",
                   (table_id, t["session_courante"]))
+        _caisse_cloture(c, restaurant_id, table_id, t["session_courante"])   # S281
         # Nouvelle session + PIN et surnom effacés : le groupe suivant repart d'une table
         # « ouverte » et sans nom (les anciens jetons d'adhésion, liés à l'ancien numéro,
         # sont désormais invalides).
@@ -2163,3 +2189,298 @@ def fid_effacer(restaurant_id: str, client_id: str, compte_id: str | None = None
         c.execute("UPDATE fidelite_mouvements SET client_id=NULL WHERE client_id=?", (client_id,))
         return c.execute("DELETE FROM clients_fidelite WHERE id=? AND restaurant_id=?",
                          (client_id, restaurant_id)).rowcount == 1
+
+
+# ── S281 — intégration caisse ────────────────────────────────────
+def caisse_creer_cle(compte_id: str, restaurant_id: str, nom: str) -> dict | None:
+    """Crée une clé API (montrée UNE fois). Seule son empreinte SHA-256 est conservée."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        cle, ident, emp = cs.nouvelle_cle()
+        c.execute("INSERT INTO caisse_cles (id, restaurant_id, nom, empreinte, cree_le) VALUES (?,?,?,?,?)",
+                  (ident, restaurant_id, (nom or "Caisse").strip()[:60] or "Caisse", emp, _maintenant()))
+    return {"id": ident, "cle": cle, "nom": (nom or "Caisse").strip()[:60] or "Caisse"}
+
+
+def caisse_lister_cles(compte_id: str, restaurant_id: str) -> list[dict] | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return [dict(r) for r in c.execute(
+            "SELECT id, nom, cree_le, revoquee_le, derniere_utilisation FROM caisse_cles "
+            "WHERE restaurant_id=? ORDER BY cree_le DESC", (restaurant_id,)).fetchall()]
+
+
+def caisse_revoquer_cle(compte_id: str, restaurant_id: str, cle_id: str) -> bool:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return False
+        return c.execute("UPDATE caisse_cles SET revoquee_le=? WHERE id=? AND restaurant_id=? "
+                         "AND revoquee_le IS NULL", (_maintenant(), cle_id, restaurant_id)).rowcount == 1
+
+
+def caisse_authentifier(cle: str) -> dict | None:
+    """{restaurant_id, cle_id} si la clé est authentique et non révoquée, sinon None."""
+    ident = cs.identifiant_de(cle)
+    if not ident:
+        return None
+    with _conn() as c:
+        r = c.execute("SELECT restaurant_id, empreinte, revoquee_le FROM caisse_cles WHERE id=?", (ident,)).fetchone()
+        if not r or r["revoquee_le"] or not cs.cle_valide(cle, r["empreinte"]):
+            return None
+        c.execute("UPDATE caisse_cles SET derniere_utilisation=? WHERE id=?", (_maintenant(), ident))
+    return {"restaurant_id": r["restaurant_id"], "cle_id": ident}
+
+
+def caisse_journaliser(restaurant_id: str, cle_id: str | None, methode: str, chemin: str, http: int,
+                       ref: str = "", detail: str = "") -> None:
+    with _conn() as c:
+        c.execute("INSERT INTO caisse_journal (id, restaurant_id, cle_id, methode, chemin, http, ref, detail, "
+                  "cree_le) VALUES (?,?,?,?,?,?,?,?,?)",
+                  (_id(), restaurant_id, cle_id, methode, chemin[:120], http, ref[:80], detail[:200], _maintenant()))
+        # Rétention bornée : on garde les 500 derniers appels par restaurant.
+        c.execute("DELETE FROM caisse_journal WHERE restaurant_id=? AND id NOT IN (SELECT id FROM "
+                  "caisse_journal WHERE restaurant_id=? ORDER BY cree_le DESC LIMIT 500)", (restaurant_id, restaurant_id))
+
+
+def caisse_lire_journal(compte_id: str, restaurant_id: str, limite: int = 50) -> list[dict] | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return [dict(r) for r in c.execute(
+            "SELECT cle_id, methode, chemin, http, ref, detail, cree_le FROM caisse_journal WHERE restaurant_id=? "
+            "ORDER BY cree_le DESC LIMIT ?", (restaurant_id, max(1, min(limite, 200)))).fetchall()]
+
+
+def _addition_dict(r) -> dict:
+    return {"id": r["id"], "ref": r["ref"], "statut": r["statut"], "total_cents": r["total_cents"],
+            "convive": r["convive"], "cree_le": r["cree_le"], "paye_le": r["paye_le"]}
+
+
+def _paye_table(c, table_id: str, session_id: int) -> int:
+    return c.execute("SELECT COALESCE(SUM(montant_cents),0) FROM paiements WHERE table_id=? AND session_id=?",
+                     (table_id, session_id)).fetchone()[0]
+
+
+def caisse_pousser(restaurant_id: str, add: dict) -> tuple[str, dict]:
+    """Crée / rejoue / met à jour l'addition poussée par la caisse, dans UNE transaction verrouillée.
+    Renvoie (code, addition) avec code ∈ cree | identique | mise_a_jour | table_inconnue | conflit.
+    Rejeu identique → aucun doublon. Modifiée tant que RIEN n'est payé ; après, refus (conflit)."""
+    emp = cs.empreinte_contenu(add)
+    c = _conn()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        t = c.execute("SELECT id, session_courante FROM tables WHERE restaurant_id=? AND numero=?",
+                      (restaurant_id, add["table"])).fetchone()
+        if not t:
+            c.execute("ROLLBACK")
+            return "table_inconnue", {}
+        ex = c.execute("SELECT * FROM caisse_additions WHERE restaurant_id=? AND ref=?",
+                       (restaurant_id, add["ref"])).fetchone()
+        if ex:
+            if ex["empreinte"] == emp and ex["statut"] in ("ouverte", "payee"):
+                c.execute("ROLLBACK")
+                return "identique", _addition_dict(ex)
+            if ex["statut"] != "ouverte" or ex["session_id"] != t["session_courante"] \
+                    or _paye_table(c, ex["table_id"], ex["session_id"]) > 0:
+                c.execute("ROLLBACK")
+                return "conflit", _addition_dict(ex)
+            # Modification légitime (rien payé) : on REMPLACE les lignes, sans toucher à la cuisine.
+            c.execute("DELETE FROM lignes WHERE commande_id=?", (ex["commande_id"],))
+            for l in add["lignes"]:
+                c.execute("INSERT INTO lignes (id, commande_id, plat_id, nom_plat, prix_cents, quantite, notes) "
+                          "VALUES (?,?,?,?,?,?,?)", (_id(), ex["commande_id"], None, l["nom"], l["prix_cents"],
+                                                     l["quantite"], ""))
+            c.execute("UPDATE caisse_additions SET empreinte=?, total_cents=?, maj_le=?, table_id=? WHERE id=?",
+                      (emp, add["total_cents"], _maintenant(), t["id"], ex["id"]))
+            c.execute("COMMIT")
+            return "mise_a_jour", {**_addition_dict(ex), "total_cents": add["total_cents"]}
+        cmd_id, aid = _id(), _id()
+        # Commande « servie » : elle compte dans l'addition (QR, paiement carte, partage, TVA) mais
+        # n'apparaît JAMAIS en cuisine/bar (qui ne lisent que « en_cuisine »).
+        c.execute("INSERT INTO commandes (id, restaurant_id, table_id, session_id, convive, statut, cree_le, "
+                  "station) VALUES (?,?,?,?,?,?,?,?)",
+                  (cmd_id, restaurant_id, t["id"], t["session_courante"], add["convive"], "servie",
+                   _maintenant(), "cuisine"))
+        for l in add["lignes"]:
+            c.execute("INSERT INTO lignes (id, commande_id, plat_id, nom_plat, prix_cents, quantite, notes) "
+                      "VALUES (?,?,?,?,?,?,?)", (_id(), cmd_id, None, l["nom"], l["prix_cents"], l["quantite"], ""))
+        c.execute("INSERT INTO caisse_additions (id, restaurant_id, ref, table_id, session_id, commande_id, "
+                  "convive, empreinte, total_cents, statut, cree_le, maj_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (aid, restaurant_id, add["ref"], t["id"], t["session_courante"], cmd_id, add["convive"], emp,
+                   add["total_cents"], "ouverte", _maintenant(), _maintenant()))
+        c.execute("COMMIT")
+    except Exception:
+        try:
+            c.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        c.close()
+    return "cree", {"id": aid, "ref": add["ref"], "statut": "ouverte", "total_cents": add["total_cents"],
+                    "convive": add["convive"]}
+
+
+def caisse_lire(restaurant_id: str, ref: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM caisse_additions WHERE restaurant_id=? AND ref=?", (restaurant_id, ref)).fetchone()
+        if not r:
+            return None
+        d = _addition_dict(r)
+        d["paye_cents"] = _paye_table(c, r["table_id"], r["session_id"])
+        d["table"] = (c.execute("SELECT numero FROM tables WHERE id=?", (r["table_id"],)).fetchone() or {"numero": ""})["numero"]
+    return d
+
+
+def caisse_annuler(restaurant_id: str, ref: str) -> str:
+    """'annulee' | 'inconnue' | 'conflit' (déjà payée/partiellement payée/clôturée)."""
+    c = _conn()
+    try:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT * FROM caisse_additions WHERE restaurant_id=? AND ref=?", (restaurant_id, ref)).fetchone()
+        if not r:
+            c.execute("ROLLBACK")
+            return "inconnue"
+        if r["statut"] == "annulee":
+            c.execute("ROLLBACK")
+            return "annulee"                                   # idempotent
+        if r["statut"] != "ouverte" or _paye_table(c, r["table_id"], r["session_id"]) > 0:
+            c.execute("ROLLBACK")
+            return "conflit"
+        c.execute("DELETE FROM lignes WHERE commande_id=?", (r["commande_id"],))
+        c.execute("DELETE FROM commandes WHERE id=?", (r["commande_id"],))
+        c.execute("UPDATE caisse_additions SET statut='annulee', maj_le=? WHERE id=?", (_maintenant(), r["id"]))
+        c.execute("COMMIT")
+        return "annulee"
+    except Exception:
+        try:
+            c.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        c.close()
+
+
+def _caisse_evenement(c, restaurant_id: str, type_: str, data: dict) -> None:
+    """Met l'événement en boîte d'envoi — seulement si un webhook est configuré."""
+    if not c.execute("SELECT 1 FROM caisse_config WHERE restaurant_id=? AND webhook_url IS NOT NULL AND webhook_url!=''",
+                     (restaurant_id,)).fetchone():
+        return
+    eid = _id()
+    c.execute("INSERT INTO caisse_evenements (id, restaurant_id, type, corps, statut, prochain_essai, cree_le) "
+              "VALUES (?,?,?,?,?,?,?)",
+              (eid, restaurant_id, type_, json.dumps({"id": eid, "type": type_, "cree_le": _maintenant(),
+                                                      "data": data}, ensure_ascii=False, separators=(",", ":")),
+               "attente", _maintenant(), _maintenant()))
+
+
+def _caisse_apres_paiement(c, restaurant_id: str, table_id: str, session_id: int) -> None:
+    """Appelé DANS la transaction du paiement : si la table est soldée, les additions de caisse
+    ouvertes passent « payée » et l'événement part en boîte d'envoi (même transaction : jamais
+    « payé » sans événement, ni l'inverse)."""
+    ouvertes = c.execute("SELECT * FROM caisse_additions WHERE table_id=? AND session_id=? AND statut='ouverte'",
+                         (table_id, session_id)).fetchall()
+    if not ouvertes:
+        return
+    total = c.execute("SELECT COALESCE(SUM(l.prix_cents*l.quantite),0) FROM lignes l JOIN commandes m "
+                      "ON m.id=l.commande_id WHERE m.table_id=? AND m.session_id=?", (table_id, session_id)).fetchone()[0]
+    paye = _paye_table(c, table_id, session_id)
+    if paye < total:
+        return
+    pourb = c.execute("SELECT COALESCE(SUM(pourboire_cents),0) FROM paiements WHERE table_id=? AND session_id=?",
+                      (table_id, session_id)).fetchone()[0]
+    moyens = sorted({r["moyen"] for r in c.execute(
+        "SELECT moyen FROM paiements WHERE table_id=? AND session_id=?", (table_id, session_id)).fetchall()})
+    numero = (c.execute("SELECT numero FROM tables WHERE id=?", (table_id,)).fetchone() or {"numero": ""})["numero"]
+    for a in ouvertes:
+        c.execute("UPDATE caisse_additions SET statut='payee', paye_le=?, maj_le=? WHERE id=?",
+                  (_maintenant(), _maintenant(), a["id"]))
+        _caisse_evenement(c, restaurant_id, "addition.payee",
+                          {"ref": a["ref"], "table": numero, "total_cents": a["total_cents"],
+                           "paye_cents": paye, "pourboire_cents": pourb, "moyens": moyens})
+
+
+def _caisse_cloture(c, restaurant_id: str, table_id: str, session_id: int) -> None:
+    """Clôture de table avec une addition de caisse encore ouverte (départ sans payer) : on le dit."""
+    for a in c.execute("SELECT * FROM caisse_additions WHERE table_id=? AND session_id=? AND statut='ouverte'",
+                       (table_id, session_id)).fetchall():
+        c.execute("UPDATE caisse_additions SET statut='cloturee', maj_le=? WHERE id=?", (_maintenant(), a["id"]))
+        _caisse_evenement(c, restaurant_id, "addition.cloturee",
+                          {"ref": a["ref"], "total_cents": a["total_cents"],
+                           "paye_cents": _paye_table(c, table_id, session_id)})
+
+
+def caisse_config(compte_id: str, restaurant_id: str) -> dict | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT webhook_url, webhook_secret FROM caisse_config WHERE restaurant_id=?", (restaurant_id,)).fetchone()
+    return {"webhook_url": (r["webhook_url"] if r else "") or "", "webhook_secret": (r["webhook_secret"] if r else "") or ""}
+
+
+def caisse_enregistrer_webhook(compte_id: str, restaurant_id: str, url: str, regenerer: bool = False) -> dict | None:
+    """Pose l'URL du webhook (vide = désactive). Le secret de signature est créé au premier réglage."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        r = c.execute("SELECT webhook_secret FROM caisse_config WHERE restaurant_id=?", (restaurant_id,)).fetchone()
+        secret = (r["webhook_secret"] if r and r["webhook_secret"] and not regenerer else None) or cs.nouveau_secret_webhook()
+        c.execute("INSERT INTO caisse_config (restaurant_id, webhook_url, webhook_secret) VALUES (?,?,?) "
+                  "ON CONFLICT(restaurant_id) DO UPDATE SET webhook_url=excluded.webhook_url, "
+                  "webhook_secret=excluded.webhook_secret", (restaurant_id, url, secret))
+    return {"webhook_url": url, "webhook_secret": secret}
+
+
+def caisse_evenements_dus(maintenant_iso: str, limite: int = 20) -> list[dict]:
+    with _conn() as c:
+        return [dict(r) | {"config": dict(c.execute("SELECT webhook_url, webhook_secret FROM caisse_config "
+                                                     "WHERE restaurant_id=?", (r["restaurant_id"],)).fetchone() or {})}
+                for r in c.execute("SELECT * FROM caisse_evenements WHERE statut='attente' AND prochain_essai<=? "
+                                   "ORDER BY cree_le LIMIT ?", (maintenant_iso, limite)).fetchall()]
+
+
+def caisse_resultat_envoi(evenement_id: str, ok: bool, erreur: str = "") -> None:
+    """Livré, ou reprogrammé avec un délai croissant (1 min → 12 h), puis abandonné et visible."""
+    with _conn() as c:
+        r = c.execute("SELECT tentatives FROM caisse_evenements WHERE id=?", (evenement_id,)).fetchone()
+        if not r:
+            return
+        n = r["tentatives"] + 1
+        if ok:
+            c.execute("UPDATE caisse_evenements SET statut='livre', tentatives=?, livre_le=?, derniere_erreur=NULL "
+                      "WHERE id=?", (n, _maintenant(), evenement_id))
+        elif n > len(cs.BACKOFF_S):
+            c.execute("UPDATE caisse_evenements SET statut='echoue', tentatives=?, derniere_erreur=? WHERE id=?",
+                      (n, erreur[:200], evenement_id))
+        else:
+            suivant = (datetime.now(timezone.utc) + timedelta(seconds=cs.BACKOFF_S[n - 1])).isoformat()
+            c.execute("UPDATE caisse_evenements SET tentatives=?, prochain_essai=?, derniere_erreur=? WHERE id=?",
+                      (n, suivant, erreur[:200], evenement_id))
+
+
+def caisse_lister_evenements(compte_id: str, restaurant_id: str, limite: int = 30) -> list[dict] | None:
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return None
+        return [dict(r) for r in c.execute(
+            "SELECT id, type, statut, tentatives, livre_le, derniere_erreur, cree_le FROM caisse_evenements "
+            "WHERE restaurant_id=? ORDER BY cree_le DESC LIMIT ?", (restaurant_id, limite)).fetchall()]
+
+
+def table_code_par_numero(restaurant_id: str, numero: str) -> str | None:
+    with _conn() as c:
+        r = c.execute("SELECT code FROM tables WHERE restaurant_id=? AND numero=?", (restaurant_id, numero)).fetchone()
+    return r["code"] if r else None
+
+
+def caisse_ping(compte_id: str, restaurant_id: str) -> bool:
+    """Met un événement de TEST en boîte d'envoi (la caisse vérifie sa réception et sa signature)."""
+    with _conn() as c:
+        if not _possede(c, compte_id, restaurant_id):
+            return False
+        n0 = c.execute("SELECT COUNT(*) FROM caisse_evenements WHERE restaurant_id=?", (restaurant_id,)).fetchone()[0]
+        _caisse_evenement(c, restaurant_id, "ping", {"message": "Webhook de test"})
+        return c.execute("SELECT COUNT(*) FROM caisse_evenements WHERE restaurant_id=?", (restaurant_id,)).fetchone()[0] > n0

@@ -389,3 +389,11 @@ Page publique `/fidelite/{id}` ; réglages PATRON (`fidelite/config` : `actif`, 
 - **Récompense** : le restaurateur la remet (`POST fidelite/clients/{id}/recompense`, retrait atomique des points).
 - **Le fichier est au restaurateur** : liste + export CSV (champs libres neutralisés contre l'injection de formule). **Effacement RGPD** à la demande du client (`DELETE fidelite/moi`) ou du restaurateur.
 - Limite connue : un remboursement postérieur au crédit ne retire pas les points. Au comptoir (espèces) : pas de points (non confirmé par le rail).
+
+## S281 — intégration aux caisses existantes (API caisse)
+Doc : `/api/caisse/v1/docs` ; spec : `/api/caisse/v1/openapi.json` ; exemple : `exemples/caisse_simulee.py` ; onglet « Caisse » du back-office. Format générique JSON (pas de connecteur propriétaire : l'accès sandbox d'un éditeur reste à valider avec le premier client).
+- **La caisse pousse** `POST /api/caisse/v1/additions` `{ref, table, lignes[{nom, prix_cents, quantite}], convive?}` avec une **clé API par restaurant** (`rk_…`, montrée une fois, empreinte SHA-256 seule stockée, révocable, 120 appels/min). L'addition devient une commande « servie » (jamais en cuisine) : l'addition, le paiement carte, le partage, la TVA, le pourboire et la réconciliation existants s'appliquent tels quels. Total recalculé serveur.
+- **Idempotence par `ref`** : rejeu identique → 200 sans doublon ; modifiée → remplacée tant que RIEN n'est payé ; sinon 409. `GET`/`DELETE /additions/{ref}` (annulation refusée si payé, même en partie).
+- **Webhook sortant signé** (`X-Resto-Signature: t=…,v1=HMAC_SHA256(secret, t.corps)`, anti-rejeu 5 min), événements `addition.payee` (table soldée, écrit dans la MÊME transaction que le paiement : jamais l'un sans l'autre), `addition.cloturee`, `ping`. Livraison au moins une fois, reprises 1 min → 12 h puis `echoue` visible. Garde SSRF à la création ET à chaque envoi (pas d'IP privée/locale, pas de redirection) ; `RESTAURANT_WEBHOOK_PRIVE=1` ne se met qu'au labo.
+- **Journal des appels** (500 derniers par restaurant) dans le back-office.
+- Limite : `addition.payee` part quand la **table entière** est soldée (si des commandes QR coexistent avec l'addition de la caisse).

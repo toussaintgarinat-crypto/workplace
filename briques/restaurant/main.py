@@ -38,6 +38,7 @@ import appro_domaine
 import auth
 import domaine
 import carte_ia
+import caisse as cs
 import fidelite_domaine as fd
 import geocodage
 import plan_ia
@@ -85,6 +86,15 @@ async def _demarrer_reconciliateur():
     if os.getenv("RESTAURANT_RECONCILIATEUR", "1") != "0":
         t = asyncio.create_task(_boucle_reconciliation())
         _TACHES.add(t)           # référence forte : sinon le ramasse-miettes peut tuer la tâche
+        t.add_done_callback(_TACHES.discard)
+
+
+@app.on_event("startup")
+async def _demarrer_webhooks_caisse():
+    """Livraison des webhooks de caisse (S281) : boîte d'envoi avec reprises."""
+    if os.getenv("RESTAURANT_WEBHOOKS", "1") != "0":
+        t = asyncio.create_task(_boucle_webhooks())
+        _TACHES.add(t)
         t.add_done_callback(_TACHES.discard)
 
 
@@ -2707,3 +2717,193 @@ def fid_client_effacer(restaurant_id: str, client_id: str, compte_id: str = Depe
     if not stockage.fid_effacer(restaurant_id, client_id, compte_id):
         raise HTTPException(404, "Client introuvable.")
     return {"efface": True}
+
+
+# ── Intégration caisse (S281) ────────────────────────────────────
+from fastapi import Body
+
+WEBHOOKS_PERIODE_S = 15
+
+
+def _webhook_prive_autorise() -> bool:
+    return os.getenv("RESTAURANT_WEBHOOK_PRIVE", "") == "1"      # labo / réseau local uniquement
+
+
+async def livrer_webhooks() -> int:
+    """Un tour : envoie les événements dus, signés. 2xx = livré ; sinon reprise avec délai croissant.
+    L'URL est re-vérifiée (SSRF) à CHAQUE envoi, redirections refusées. Renvoie le nombre traité."""
+    n = 0
+    for ev in await asyncio.to_thread(stockage.caisse_evenements_dus, stockage._maintenant()):
+        cfg = ev["config"]
+        url, secret = cfg.get("webhook_url") or "", cfg.get("webhook_secret") or ""
+        raison = cs.url_webhook_valide(url, _webhook_prive_autorise()) if url else "Webhook désactivé."
+        if raison:
+            await asyncio.to_thread(stockage.caisse_resultat_envoi, ev["id"], False, raison)
+            n += 1
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as cl:
+                r = await cl.post(url, content=ev["corps"].encode(), headers={
+                    "Content-Type": "application/json", "X-Resto-Event-Id": ev["id"],
+                    "X-Resto-Event-Type": ev["type"], "X-Resto-Signature": cs.signer(secret, ev["corps"])})
+            ok, err = 200 <= r.status_code < 300, f"HTTP {r.status_code}"
+        except httpx.HTTPError as e:
+            ok, err = False, type(e).__name__
+        await asyncio.to_thread(stockage.caisse_resultat_envoi, ev["id"], ok, "" if ok else err)
+        n += 1
+    return n
+
+
+async def _boucle_webhooks():
+    while True:
+        await asyncio.sleep(WEBHOOKS_PERIODE_S)
+        try:
+            await livrer_webhooks()
+        except Exception as e:                        # noqa: BLE001
+            _LOG.warning(f"[S281] webhooks : {type(e).__name__}")
+
+
+class LigneCaisse(BaseModel):
+    nom: str = Field(description="Libellé de la ligne (120 car. max).")
+    prix_cents: int = Field(description="Prix unitaire en centimes (≥ 0).")
+    quantite: int = Field(1, description="Quantité (1 à 999).")
+
+
+class AdditionCaisse(BaseModel):
+    ref: str = Field(description="Identifiant de l'addition DANS LA CAISSE. Sert d'idempotence : "
+                                 "renvoyer la même ref ne crée jamais de doublon.")
+    table: str = Field(description="Numéro de la table, tel que configuré dans le back-office.")
+    convive: str = Field("", description="Nom affiché pour cette addition (défaut « Addition caisse »).")
+    lignes: list[LigneCaisse]
+
+
+def caisse_garde(request: Request, authorization: Optional[str] = Header(None),
+                 x_api_key: Optional[str] = Header(None)) -> dict:
+    """Clé API de caisse (Bearer ou X-API-Key). 401 si absente/fausse/révoquée ; 429 au-delà de
+    120 appels/min par clé. Le restaurant est DÉDUIT de la clé : une caisse ne voit que le sien."""
+    cle = x_api_key or (authorization or "").removeprefix("Bearer ").strip()
+    ident = cs.identifiant_de(cle)
+    if ident:
+        _limiter_cle(f"caisse:{ident}", 120, 60)
+    ctx = stockage.caisse_authentifier(cle)
+    if not ctx:
+        raise HTTPException(401, "Clé API de caisse invalide ou révoquée.")
+    return ctx
+
+
+def _journal(ctx: dict, request: Request, http: int, ref: str = "", detail: str = ""):
+    stockage.caisse_journaliser(ctx["restaurant_id"], ctx["cle_id"], request.method, request.url.path, http, ref, detail)
+
+
+@app.post("/api/caisse/v1/additions", tags=["caisse"], summary="Pousser une addition vers le QR de table")
+def caisse_pousser(corps: AdditionCaisse, request: Request, ctx: dict = Depends(caisse_garde)):
+    """Crée l'addition sur la table : le client la voit et la paie par carte via le QR. **Idempotent
+    par `ref`** : même contenu → 200 sans doublon ; contenu modifié → mise à jour tant que rien n'est
+    payé, sinon 409. Réponse : `url_paiement` (page de la table). Statut payé : webhook `addition.payee`."""
+    add, raison = cs.valider_addition(corps.model_dump())
+    if raison:
+        _journal(ctx, request, 422, corps.ref, raison)
+        raise HTTPException(422, raison)
+    code, res = stockage.caisse_pousser(ctx["restaurant_id"], add)
+    http = {"cree": 201, "identique": 200, "mise_a_jour": 200, "table_inconnue": 404, "conflit": 409}[code]
+    _journal(ctx, request, http, add["ref"], code)
+    if code == "table_inconnue":
+        raise HTTPException(404, f"Table « {add['table']} » inconnue.")
+    if code == "conflit":
+        raise HTTPException(409, "Addition déjà payée, annulée, clôturée ou partiellement payée : "
+                                 "elle ne peut plus être modifiée. Utilisez une nouvelle ref.")
+    tcode = stockage.table_code_par_numero(ctx["restaurant_id"], add["table"])
+    base = os.getenv("RESTAURANT_PUBLIC_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
+    from fastapi.responses import JSONResponse
+    return JSONResponse({**res, "table": add["table"], "url_paiement": f"{base}/t/{tcode}", "rejeu": code == "identique"},
+                        status_code=http)
+
+
+@app.get("/api/caisse/v1/additions/{ref}", tags=["caisse"], summary="Statut d'une addition")
+def caisse_statut(ref: str, request: Request, ctx: dict = Depends(caisse_garde)):
+    """`statut` : `ouverte` | `payee` | `annulee` | `cloturee` (table clôturée sans paiement complet).
+    Sert de repli si le webhook n'est pas joignable."""
+    a = stockage.caisse_lire(ctx["restaurant_id"], ref)
+    _journal(ctx, request, 200 if a else 404, ref)
+    if not a:
+        raise HTTPException(404, "Addition inconnue.")
+    return a
+
+
+@app.delete("/api/caisse/v1/additions/{ref}", tags=["caisse"], summary="Annuler une addition non payée")
+def caisse_annuler(ref: str, request: Request, ctx: dict = Depends(caisse_garde)):
+    r = stockage.caisse_annuler(ctx["restaurant_id"], ref)
+    _journal(ctx, request, {"annulee": 200, "inconnue": 404, "conflit": 409}[r], ref, r)
+    if r == "inconnue":
+        raise HTTPException(404, "Addition inconnue.")
+    if r == "conflit":
+        raise HTTPException(409, "Addition déjà payée (même partiellement) ou clôturée : non annulable.")
+    return {"ref": ref, "statut": "annulee"}
+
+
+@app.get("/api/caisse/v1/openapi.json", include_in_schema=False)
+def caisse_openapi():
+    """Spécification OpenAPI de l'API caisse seule (à importer dans l'outil de l'éditeur de caisse)."""
+    from fastapi.openapi.utils import get_openapi
+    routes = [r for r in app.routes if getattr(r, "path", "").startswith("/api/caisse/v1/")
+              and getattr(r, "include_in_schema", True)]
+    return get_openapi(title="API caisse — restaurant", version=VERSION, routes=routes,
+                       description="Poussez l'addition de la caisse vers le QR de table et recevez le statut payé "
+                                   "(webhook signé). Voir /api/caisse/v1/docs.")
+
+
+@app.get("/api/caisse/v1/docs", response_class=HTMLResponse, include_in_schema=False)
+def caisse_docs():
+    return _page("caisse_doc.html")
+
+
+@app.get("/restaurants/{restaurant_id}/caisse")
+def caisse_vue(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    return {"cles": stockage.caisse_lister_cles(compte_id, restaurant_id),
+            "config": stockage.caisse_config(compte_id, restaurant_id),
+            "evenements": stockage.caisse_lister_evenements(compte_id, restaurant_id),
+            "journal": stockage.caisse_lire_journal(compte_id, restaurant_id)}
+
+
+class CorpsCleCaisse(BaseModel):
+    nom: str = Field("Caisse", max_length=60)
+
+
+@app.post("/restaurants/{restaurant_id}/caisse/cles", status_code=201)
+def caisse_cle_creer(restaurant_id: str, corps: CorpsCleCaisse, compte_id: str = Depends(compte_actuel)):
+    """La clé complète n'est montrée QU'UNE fois (seule son empreinte est conservée)."""
+    _exige_resto(compte_id, restaurant_id)
+    return stockage.caisse_creer_cle(compte_id, restaurant_id, corps.nom)
+
+
+@app.delete("/restaurants/{restaurant_id}/caisse/cles/{cle_id}")
+def caisse_cle_revoquer(restaurant_id: str, cle_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if not stockage.caisse_revoquer_cle(compte_id, restaurant_id, cle_id):
+        raise HTTPException(404, "Clé introuvable ou déjà révoquée.")
+    return {"revoquee": True}
+
+
+class CorpsWebhookCaisse(BaseModel):
+    url: str = Field("", max_length=500)
+    regenerer_secret: bool = False
+
+
+@app.put("/restaurants/{restaurant_id}/caisse/webhook")
+def caisse_webhook_maj(restaurant_id: str, corps: CorpsWebhookCaisse, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    url = corps.url.strip()
+    if url:
+        raison = cs.url_webhook_valide(url, _webhook_prive_autorise())
+        if raison:
+            raise HTTPException(422, raison)
+    return stockage.caisse_enregistrer_webhook(compte_id, restaurant_id, url, corps.regenerer_secret)
+
+
+@app.post("/restaurants/{restaurant_id}/caisse/webhook/test")
+def caisse_webhook_test(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
+    _exige_resto(compte_id, restaurant_id)
+    if not stockage.caisse_ping(compte_id, restaurant_id):
+        raise HTTPException(409, "Configurez d'abord l'URL du webhook.")
+    return {"en_file": True}
