@@ -141,3 +141,51 @@ def rembourser(paiement_id: str, montant_cents: int | None = None) -> bool:
         return r.status_code == 200
     except httpx.HTTPError:
         return False
+
+
+# ── Empreintes de carte (S279b) ──────────────────────────────────
+def creer_empreinte(compte_id: str, description: str = "") -> dict:
+    """Ouvre une empreinte de carte (SetupIntent : aucun débit). Lève ValueError/httpx.HTTPError."""
+    base = _base()
+    with httpx.Client(timeout=_TIMEOUT) as cl:
+        r = cl.post(f"{base}/empreintes", headers=_entetes(),
+                    json={"compte_connecte_id": compte_id, "description": description})
+    if r.status_code >= 400:
+        raise ValueError(f"rail a refusé l'empreinte ({r.status_code})")
+    return r.json()
+
+
+def lire_empreinte(empreinte_id: str) -> dict | None:
+    """État relu côté rail, ou None si injoignable. None n'est JAMAIS « enregistrée »."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.get(f"{base}/empreintes/{empreinte_id}", headers=_entetes())
+        return r.json() if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def debiter_empreinte(empreinte_id: str, montant_cents: int, description: str = "") -> dict | None:
+    """Débite la carte enregistrée (pénalité) avec la commission plateforme. Renvoie le paiement
+    du rail si payé ; None si refusé/injoignable (rien n'a été débité sauf preuve contraire)."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.post(f"{base}/empreintes/{empreinte_id}/debiter", headers=_entetes(), json={
+                "montant_cents": int(montant_cents), "commission_bps": commission_bps(),
+                "description": description})
+        return r.json() if r.status_code == 201 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def liberer_empreinte(empreinte_id: str) -> bool:
+    """Détache la carte (RGPD), au mieux : True si fait."""
+    base = _base()
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cl:
+            r = cl.post(f"{base}/empreintes/{empreinte_id}/liberer", headers=_entetes())
+        return r.status_code == 200
+    except httpx.HTTPError:
+        return False

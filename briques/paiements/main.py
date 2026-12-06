@@ -250,6 +250,101 @@ def rembourser(paiement_id: str, corps: Optional[RemboursementEntree] = None,
     return stockage.lire_paiement(sol, paiement_id)
 
 
+# ── Empreintes de carte (S279b) ──────────────────────────────────
+# Enregistrer une carte SANS la débiter (SetupIntent), la relire, la débiter une fois hors-session
+# (pénalité de no-show), la libérer. Tout est cloisonné par solution (clé API).
+class EmpreinteEntree(BaseModel):
+    compte_connecte_id: str
+    description: str = Field("", max_length=200)
+
+
+class DebitEmpreinteEntree(BaseModel):
+    montant_cents: int = Field(gt=0, le=10_000_000)
+    commission_bps: int = Field(0, ge=0, le=10_000)
+    devise: str = "EUR"
+    description: str = Field("", max_length=200)
+
+
+def _empreinte_ou_404(sol: str, eid: str) -> dict:
+    e = stockage.lire_empreinte(sol, eid)
+    if not e:
+        raise HTTPException(404, "Empreinte introuvable.")
+    return e
+
+
+def _public(e: dict) -> dict:
+    return {k: e[k] for k in ("id", "statut", "marque", "last4", "cree_le")}
+
+
+@app.post("/empreintes", status_code=201)
+def creer_empreinte(corps: EmpreinteEntree, sol: str = Depends(solution_actuelle)):
+    compte = stockage.lire_compte(sol, corps.compte_connecte_id)
+    if not compte:
+        raise HTTPException(404, "Compte connecté introuvable.")
+    if not domaine.compte_peut_encaisser(compte["statut"]):
+        raise HTTPException(409, "Le compte vendeur ne peut pas encore encaisser.")
+    res = fournisseurs.fournisseur().creer_empreinte(compte, corps.description)
+    e = stockage.creer_empreinte(sol, compte["id"], res, corps.description)
+    extras = {k: res[k] for k in ("client_secret", "cle_publique", "mode", "message") if k in res}
+    return _public(e) | extras
+
+
+@app.get("/empreintes/{empreinte_id}")
+def lire_empreinte(empreinte_id: str, sol: str = Depends(solution_actuelle)):
+    """État de l'empreinte ; tant qu'elle est « créée », elle est RELUE chez le prestataire
+    (la carte n'est « enregistrée » qu'une fois le SetupIntent réussi, jamais sur parole)."""
+    e = _empreinte_ou_404(sol, empreinte_id)
+    if e["statut"] == "cree":
+        try:
+            n = fournisseurs.fournisseur().statut_empreinte(e)
+        except Exception:
+            return _public(e)
+        if n["statut"] != e["statut"]:
+            stockage.maj_empreinte(e["id"], n["statut"], n.get("pm_ref"), n.get("marque"), n.get("last4"))
+            e = stockage.lire_empreinte(sol, empreinte_id) or e
+    return _public(e)
+
+
+@app.post("/empreintes/{empreinte_id}/debiter", status_code=201)
+def debiter_empreinte(empreinte_id: str, corps: DebitEmpreinteEntree,
+                      sol: str = Depends(solution_actuelle)):
+    """Débite UNE fois la carte enregistrée (pénalité). Le droit de débiter est pris atomiquement
+    avant l'appel au prestataire : un double clic ne double jamais le débit. Refus de la banque ⇒
+    402, l'empreinte redevient débitable."""
+    e = _empreinte_ou_404(sol, empreinte_id)
+    compte = stockage.lire_compte(sol, e["compte_id"])
+    if not compte or not stockage.verrouiller_debit_empreinte(e["id"]):
+        raise HTTPException(409, "Empreinte non débitable (non enregistrée, déjà débitée ou libérée).")
+    e = stockage.lire_empreinte(sol, empreinte_id) or e
+    rep = domaine.calculer_commission(corps.montant_cents, commission_bps=corps.commission_bps)
+    try:
+        res = fournisseurs.fournisseur().debiter_empreinte(
+            compte, e, rep["brut"], corps.devise, rep["commission"], corps.description)
+    except Exception:
+        stockage.maj_empreinte(e["id"], "enregistree")
+        raise HTTPException(502, "Prestataire de paiement injoignable : rien n'a été débité.")
+    paiement = stockage.creer_paiement(sol, compte["id"], res["ref_externe"], rep["brut"],
+                                       rep["commission"], rep["net"], corps.devise, res["statut"],
+                                       corps.description)
+    if res["statut"] != domaine.PAIEMENT_PAYE:
+        stockage.maj_empreinte(e["id"], "enregistree")      # redébitable (autre carte impossible ici)
+        raise HTTPException(402, "La banque a refusé le débit.")
+    stockage.maj_empreinte(e["id"], "debitee")
+    return paiement
+
+
+@app.post("/empreintes/{empreinte_id}/liberer")
+def liberer_empreinte(empreinte_id: str, sol: str = Depends(solution_actuelle)):
+    """Détache la carte (RGPD). Idempotent ; refuse seulement pendant un débit en cours."""
+    e = _empreinte_ou_404(sol, empreinte_id)
+    if e["statut"] == "debit_en_cours":
+        raise HTTPException(409, "Débit en cours.")
+    if e["statut"] != "liberee":
+        fournisseurs.fournisseur().liberer_empreinte(e)
+        stockage.maj_empreinte(e["id"], "liberee")
+    return _public(stockage.lire_empreinte(sol, empreinte_id) or e)
+
+
 # ── Cagnottes universelles par ID (S166) ─────────────────────────
 # Une cagnotte est AVEUGLE au métier : id partageable + cible + contributions. La gestion
 # (créer, lister, annuler, notifier la caisse) est au TENANT (clé API) ; la consultation et

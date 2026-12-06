@@ -129,15 +129,31 @@ def test_liste_et_statuts_cote_restaurateur():
     assert liste["couverts"] == 5 and [r["heure"] for r in liste["reservations"]] == ["19:00", "20:00"]
     assert liste["reservations"][0]["telephone"] == "0612345678"       # visible du restaurateur seul
     rid_resa = liste["reservations"][0]["id"]
+    # « Non venu » avant l'heure de la réservation : refusé.
     assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
-                        json={"statut": "no_show"}).json()["statut"] == "no_show"
-    # État final : plus modifiable ; et « confirmee » n'est pas un statut qu'on peut imposer.
-    assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
-                        json={"statut": "arrivee"}).status_code == 409
+                        json={"statut": "no_show"}).status_code == 409
     assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
                         json={"statut": "confirmee"}).status_code == 400
-    # Un no-show libère la capacité.
-    assert client.get(f"/restaurants/{rid}/reservations?date={j}", headers=h).json()["couverts"] == 3
+    # Arrivée : état final ensuite (plus modifiable).
+    assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
+                        json={"statut": "arrivee"}).json()["statut"] == "arrivee"
+    assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
+                        json={"statut": "annulee"}).status_code == 200      # arrivée → annulée permis
+    assert client.patch(f"/restaurants/{rid}/reservations/{rid_resa}", headers=h,
+                        json={"statut": "arrivee"}).status_code == 409      # annulée : final
+
+
+def test_no_show_libere_la_capacite_une_fois_l_heure_passee():
+    h, _, rid = _resto_avec_table_commandee()
+    _actif(h, rid)
+    hier = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+    cfg = main.stockage.config_resa_publique(rid)["cfg"]
+    r = main.stockage.creer_reservation(rid, cfg, datetime.now() - timedelta(days=5), "Paul", "0612345678",
+                                        "", hier, "19:00", 4, "")
+    assert client.get(f"/restaurants/{rid}/reservations?date={hier}", headers=h).json()["couverts"] == 4
+    assert client.patch(f"/restaurants/{rid}/reservations/{r['id']}", headers=h,
+                        json={"statut": "no_show"}).json()["statut"] == "no_show"
+    assert client.get(f"/restaurants/{rid}/reservations?date={hier}", headers=h).json()["couverts"] == 0
 
 
 def test_publique_ne_fuit_aucune_donnee_client_et_isolation():

@@ -7,7 +7,9 @@ from __future__ import annotations
 import re
 from datetime import date as _date, datetime, timedelta
 
-STATUTS = ("confirmee", "arrivee", "no_show", "annulee")
+STATUTS = ("attente_carte", "confirmee", "arrivee", "no_show", "annulee", "expiree")
+NE_COMPTE_PAS = ("annulee", "no_show", "expiree")     # ne retiennent plus de capacité
+DELAI_ATTENTE_CARTE_MIN = 15                        # carte non enregistrée : la place est rendue
 _HEURE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 CFG_DEFAUT = {
@@ -21,6 +23,11 @@ CFG_DEFAUT = {
     "avance_max_jours": 60,
     "services": [{"debut": "12:00", "fin": "14:00"}, {"debut": "19:00", "fin": "21:30"}],
     "jours_fermes": [],             # 0 = lundi … 6 = dimanche
+    # S279b — empreinte de carte anti no-show (aucun débit à la réservation).
+    "empreinte_exigee": False,
+    "empreinte_min_couverts": 1,    # exigée à partir de X couverts (ex. 6 : grandes tablées)
+    "penalite_par_couvert_cents": 2000,
+    "penalite_max_cents": 10000,    # plafond DUR de la pénalité, quel que soit le groupe
 }
 
 
@@ -44,9 +51,13 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
         cfg["actif"] = bool(brut["actif"])
     for k, lo, hi in (("capacite_couverts", 1, 1000), ("duree_min", 15, 360), ("pas_min", 5, 120),
                       ("couverts_max_resa", 1, 100), ("delai_annulation_h", 0, 720),
+                      ("empreinte_min_couverts", 1, 100), ("penalite_par_couvert_cents", 0, 100_000),
+                      ("penalite_max_cents", 0, 1_000_000),
                       ("delai_min_h", 0, 168), ("avance_max_jours", 1, 365)):
         if brut.get(k) is not None:
             cfg[k] = _entier(brut[k], cfg[k], lo, hi)
+    if brut.get("empreinte_exigee") is not None:
+        cfg["empreinte_exigee"] = bool(brut["empreinte_exigee"])
     if brut.get("services") is not None and isinstance(brut["services"], list):
         svc = []
         for s in brut["services"][:6]:
@@ -87,7 +98,7 @@ def couverts_occupes(resas: list[dict], jour: str, heure: str, duree_min: int) -
     b = a + timedelta(minutes=duree_min)
     total = 0
     for r in resas:
-        if r["statut"] in ("annulee", "no_show") or r["date"] != jour:
+        if r["statut"] in NE_COMPTE_PAS or r["date"] != jour:
             continue
         ra = _debut(r["date"], r["heure"])
         if ra < b and a < ra + timedelta(minutes=duree_min):
@@ -119,3 +130,27 @@ def verifier(cfg: dict, resas_du_jour: list[dict], jour: str, heure: str, couver
 def annulation_gratuite(cfg: dict, jour: str, heure: str, maintenant: datetime) -> bool:
     """Vrai tant qu'on est avant (début − délai d'annulation)."""
     return maintenant <= _debut(jour, heure) - timedelta(hours=cfg["delai_annulation_h"])
+
+
+# ── S279b — empreinte de carte & pénalité de no-show ─────────────
+def empreinte_requise(cfg: dict, couverts: int) -> bool:
+    return bool(cfg["empreinte_exigee"] and cfg["penalite_par_couvert_cents"] > 0
+                and couverts >= cfg["empreinte_min_couverts"])
+
+
+def penalite(cfg: dict, couverts: int) -> int:
+    """Pénalité MAXIMALE pour ce groupe : par couvert, plafonnée. Montrée au client AVANT qu'il
+    réserve ; c'est ce montant (et jamais un autre) qui pourra être débité."""
+    return max(0, min(cfg["penalite_max_cents"], cfg["penalite_par_couvert_cents"] * int(couverts)))
+
+
+def no_show_possible(jour: str, heure: str, maintenant: datetime) -> bool:
+    """On ne déclare pas « non venu » avant l'heure de la réservation."""
+    return maintenant >= _debut(jour, heure)
+
+
+def proposer_table(plan: list[dict], couverts: int) -> dict | None:
+    """Table LIBRE la plus petite qui accueille `couverts` (évite d'occuper une grande table pour
+    deux). None si aucune : le serveur décide."""
+    ok = [t for t in plan if t["statut"] == "libre" and (t["places"] or 0) >= couverts]
+    return min(ok, key=lambda t: (t["places"], str(t["numero"]))) if ok else None

@@ -102,6 +102,23 @@ class Mock:
     def annuler_paiement(self, paiement: dict) -> None:
         return None
 
+    # ── Empreintes de carte (S279b) : carte enregistrée SANS débit, débitable hors-session ──
+    def creer_empreinte(self, compte: dict, description: str) -> dict:
+        return {"customer_ref": _ref("cus_mock"), "setup_ref": _ref("seti_mock"),
+                "statut": "enregistree", "marque": "mock", "last4": "0000", "mode": "mock",
+                "message": "Empreinte SIMULÉE (mock) : aucune carte réelle."}
+
+    def statut_empreinte(self, empreinte: dict) -> dict:
+        return {"statut": empreinte["statut"], "marque": empreinte.get("marque"),
+                "last4": empreinte.get("last4"), "pm_ref": empreinte.get("pm_ref")}
+
+    def liberer_empreinte(self, empreinte: dict) -> None:
+        return None
+
+    def debiter_empreinte(self, compte: dict, empreinte: dict, montant_cents: int, devise: str,
+                          commission_cents: int, description: str) -> dict:
+        return {"ref_externe": _ref("pi_mock"), "statut": domaine.PAIEMENT_PAYE, "mode": "mock"}
+
 
 # ── Fournisseur STRIPE (réel, paresseux) ─────────────────────────
 class Stripe:
@@ -215,6 +232,67 @@ class Stripe:
             args["amount"] = int(montant_cents)
         r = self._stripe.Refund.create(**args)
         return {"ref_externe": r.id, "statut": domaine.PAIEMENT_REMBOURSE, "mode": "stripe"}
+
+
+def _empreinte_stripe(cls_stripe):
+    """Méthodes d'empreinte du fournisseur Stripe (greffées ci-dessous, pour garder la classe lisible)."""
+
+    def creer_empreinte(self, compte: dict, description: str) -> dict:
+        # Le client Stripe vit sur la PLATEFORME (destination charges) ; le SetupIntent enregistre
+        # la carte pour un usage futur hors-session, sans aucun débit.
+        cus = self._stripe.Customer.create(description=description or None,
+                                           metadata={"compte": compte["id"]})
+        si = self._stripe.SetupIntent.create(customer=cus.id, usage="off_session",
+                                             automatic_payment_methods={"enabled": True})
+        return {"customer_ref": cus.id, "setup_ref": si.id, "statut": "cree",
+                "client_secret": si.client_secret, "cle_publique": cle_publique(), "mode": "stripe"}
+
+    def statut_empreinte(self, empreinte: dict) -> dict:
+        """Relit le SetupIntent chez Stripe (source de vérité) : `succeeded` ⇒ carte enregistrée."""
+        si = self._stripe.SetupIntent.retrieve(empreinte["setup_ref"], expand=["payment_method"])
+        if si.status == "succeeded" and si.payment_method:
+            pm = si.payment_method
+            carte = getattr(pm, "card", None)
+            return {"statut": "enregistree", "pm_ref": pm.id,
+                    "marque": getattr(carte, "brand", None), "last4": getattr(carte, "last4", None)}
+        if si.status == "canceled":
+            return {"statut": "liberee"}
+        return {"statut": empreinte["statut"]}
+
+    def liberer_empreinte(self, empreinte: dict) -> None:
+        """Détache la carte du client (RGPD : on ne garde pas une carte dont on n'a plus besoin)."""
+        try:
+            if empreinte.get("pm_ref"):
+                self._stripe.PaymentMethod.detach(empreinte["pm_ref"])
+            else:
+                self._stripe.SetupIntent.cancel(empreinte["setup_ref"])
+        except Exception:                      # déjà détachée/annulée : rien à faire
+            pass
+
+    def debiter_empreinte(self, compte: dict, empreinte: dict, montant_cents: int, devise: str,
+                          commission_cents: int, description: str) -> dict:
+        """Débit HORS-SESSION de la carte enregistrée (destination charge + commission). Un refus
+        de la banque ou une authentification exigée ⇒ `echoue` (jamais un faux « payé »)."""
+        try:
+            pi = self._stripe.PaymentIntent.create(
+                amount=int(montant_cents), currency=devise.lower(), description=description or None,
+                customer=empreinte["customer_ref"], payment_method=empreinte["pm_ref"],
+                off_session=True, confirm=True, application_fee_amount=int(commission_cents),
+                transfer_data={"destination": compte["ref_externe"]})
+        except self._stripe.CardError as e:
+            ref = (getattr(e, "error", None) and getattr(e.error, "payment_intent", None) or {})
+            return {"ref_externe": (ref.get("id") if isinstance(ref, dict) else None) or "pi_refuse",
+                    "statut": domaine.PAIEMENT_ECHOUE, "mode": "stripe"}
+        statut = domaine.PAIEMENT_PAYE if pi.status == "succeeded" else domaine.PAIEMENT_ECHOUE
+        if statut == domaine.PAIEMENT_ECHOUE:
+            self.annuler_paiement({"ref_externe": pi.id})
+        return {"ref_externe": pi.id, "statut": statut, "mode": "stripe"}
+
+    cls_stripe.creer_empreinte, cls_stripe.statut_empreinte = creer_empreinte, statut_empreinte
+    cls_stripe.liberer_empreinte, cls_stripe.debiter_empreinte = liberer_empreinte, debiter_empreinte
+
+
+_empreinte_stripe(Stripe)
 
 
 def fournisseur():

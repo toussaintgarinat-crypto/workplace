@@ -94,6 +94,7 @@ PUBLIQUES = {
     ("GET", "/r/{restaurant_id}/reservation/creneaux"): "réservation publique : créneaux libres (S279a)",
     ("POST", "/r/{restaurant_id}/reservation"): "réservation publique : création, limitée par IP (S279a)",
     ("GET", "/r/{restaurant_id}/reservation/{code}"): "réservation : code secret du client (S279a)",
+    ("POST", "/r/{restaurant_id}/reservation/{code}/empreinte/confirmer"): "réservation : code secret, relit le rail (S279b)",
     ("POST", "/r/{restaurant_id}/reservation/{code}/annuler"): "réservation : code secret du client (S279a)",
     ("GET", "/cuisine"): "page statique (données derrière auth)",
     ("GET", "/salle"): "page statique (données derrière auth)",

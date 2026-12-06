@@ -91,3 +91,10 @@ python -m pytest -q   # domaine pur, isolation multi-tenant, parcours mock compl
 
 ## Paiement par carte de bout en bout (S275)
 `POST /paiements` renvoie `client_secret` + `cle_publique` ; `GET /paiements/{id}` **relit le PaymentIntent chez Stripe** tant qu'il est `cree` (ne dépend pas du webhook) ; `POST /paiements/{id}/annuler` ferme un paiement jamais confirmé. Le restaurant ne solde une addition / ne lance une commande en cuisine qu'après relecture `paye`.
+
+## Empreintes de carte (v0.4.0, S279b)
+
+Carte enregistrée **sans débit** (Stripe SetupIntent) puis débitable **une seule fois** hors-session (destination
+charge + commission). `POST /empreintes` → `client_secret` ; `GET /empreintes/{id}` relit le prestataire (jamais
+« enregistrée » sur parole) ; `POST /empreintes/{id}/debiter` (droit pris atomiquement, 402 si la banque refuse, jamais
+un faux « payé ») ; `POST /empreintes/{id}/liberer` (détache la carte, RGPD). Cloisonné par solution. Mock : enregistrée d'emblée.

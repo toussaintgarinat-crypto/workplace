@@ -2189,10 +2189,15 @@ class CorpsReservation(BaseModel):
     heure: str = Field(max_length=5)
     couverts: int = Field(ge=1, le=1000)
     note: str = Field("", max_length=300)
+    accepte_penalite: bool = False       # consentement explicite à la pénalité de no-show (S279b)
 
 
 class MajReservation(BaseModel):
     statut: str
+
+
+class CorpsPenalite(BaseModel):
+    renoncer: bool = False
 
 
 def _resa_contexte(restaurant_id: str):
@@ -2209,7 +2214,12 @@ def resa_publique(restaurant_id: str):
     cfg = c["cfg"]
     return {"nom": c["nom"], "actif": cfg["actif"], "couverts_max": cfg["couverts_max_resa"],
             "delai_annulation_h": cfg["delai_annulation_h"], "avance_max_jours": cfg["avance_max_jours"],
-            "jours_fermes": cfg["jours_fermes"]}
+            "jours_fermes": cfg["jours_fermes"],
+            # Conditions affichées AVANT de réserver (S279b) : le client sait ce qui peut être débité.
+            "empreinte_exigee": cfg["empreinte_exigee"] and cfg["penalite_par_couvert_cents"] > 0,
+            "empreinte_min_couverts": cfg["empreinte_min_couverts"],
+            "penalite_par_couvert_cents": cfg["penalite_par_couvert_cents"],
+            "penalite_max_cents": cfg["penalite_max_cents"]}
 
 
 @app.get("/r/{restaurant_id}/reservation/creneaux")
@@ -2224,17 +2234,72 @@ def resa_creneaux(restaurant_id: str, date: str, couverts: int = 2):
                          if rd.verifier(cfg, resas, date, h, couverts, maintenant) is None]}
 
 
+async def _liberer_carte(resa: dict | None) -> None:
+    """Détache la carte d'une réservation terminée (RGPD), au mieux, sans bloquer la réponse."""
+    if resa and resa.get("empreinte_id") and rail.configure():
+        await asyncio.to_thread(rail.liberer_empreinte, resa["empreinte_id"])
+
+
 @app.post("/r/{restaurant_id}/reservation", status_code=201)
-def resa_creer(restaurant_id: str, corps: CorpsReservation, request: Request):
-    """Réservation publique. Capacité revérifiée serveur dans une transaction verrouillée."""
+async def resa_creer(restaurant_id: str, corps: CorpsReservation, request: Request):
+    """Réservation publique. Capacité revérifiée serveur dans une transaction verrouillée. Si une
+    empreinte de carte est exigée (S279b) : AUCUN débit ; le client doit voir et accepter le
+    montant maximal de la pénalité, puis enregistrer sa carte (SetupIntent) pour confirmer."""
     _limiter_vente(request, "resa", 10)
     c, maintenant = _resa_contexte(restaurant_id)
+    cfg = c["cfg"]
+    consentement = 0
+    compte = stockage.rail_compte_de(restaurant_id)
+    if rd.empreinte_requise(cfg, corps.couverts):
+        if not corps.accepte_penalite:
+            raise HTTPException(409, "Vous devez accepter les conditions d'annulation (pénalité en "
+                                     "cas de non-présentation) pour réserver.")
+        if not (compte and rail.configure()):
+            raise HTTPException(503, "L'enregistrement de carte n'est pas disponible pour le moment.")
+        consentement = rd.penalite(cfg, corps.couverts)
     try:
-        r = stockage.creer_reservation(restaurant_id, c["cfg"], maintenant, corps.nom, corps.telephone,
-                                       corps.email, corps.date, corps.heure, corps.couverts, corps.note)
+        r = await asyncio.to_thread(stockage.creer_reservation, restaurant_id, cfg, maintenant,
+                                    corps.nom, corps.telephone, corps.email, corps.date, corps.heure,
+                                    corps.couverts, corps.note, consentement)
     except ValueError as e:
         raise HTTPException(409, str(e))
-    return {**r, "annulation_gratuite_jusqu_a_h": c["cfg"]["delai_annulation_h"]}
+    sortie = {**r, "annulation_gratuite_jusqu_a_h": cfg["delai_annulation_h"],
+              "penalite_max_cents": consentement}
+    if consentement:
+        try:
+            emp = await asyncio.to_thread(rail.creer_empreinte, compte,
+                                          f"Réservation {corps.date} {corps.heure}")
+        except (httpx.HTTPError, ValueError):
+            await asyncio.to_thread(stockage.abandonner_resa_attente, r["id"])
+            raise HTTPException(503, "L'enregistrement de carte n'est pas disponible pour le moment. "
+                                     "Vous n'avez pas été débité.")
+        await asyncio.to_thread(stockage.lier_empreinte_resa, r["id"], emp["id"])
+        sortie["statut"] = "attente_carte"
+        if emp.get("statut") == "enregistree":      # rail simulé (mock) : déjà enregistrée
+            await asyncio.to_thread(stockage.confirmer_resa_carte, r["id"])
+            sortie.update({"statut": "confirmee", "demo": True})
+        else:
+            sortie["empreinte"] = {"client_secret": emp.get("client_secret"),
+                                   "cle_publique": emp.get("cle_publique")}
+    return sortie
+
+
+@app.post("/r/{restaurant_id}/reservation/{code}/empreinte/confirmer")
+async def resa_empreinte_confirmer(restaurant_id: str, code: str):
+    """Le navigateur dit « carte enregistrée » : on RELIT le rail, on ne le croit jamais sur parole.
+    Idempotent. Réservation expirée entre-temps : 409 (la place a pu être reprise)."""
+    r = await asyncio.to_thread(stockage.resa_par_code, restaurant_id, code, True)
+    if not r:
+        raise HTTPException(404, "Réservation introuvable.")
+    if r["statut"] == "confirmee":
+        return {"statut": "confirmee"}
+    if r["statut"] != "attente_carte" or not r["empreinte_id"]:
+        raise HTTPException(409, "Cette réservation a expiré : recommencez.")
+    e = await asyncio.to_thread(rail.lire_empreinte, r["empreinte_id"])
+    if not e or e.get("statut") != "enregistree":
+        return {"statut": "attente_carte"}
+    await asyncio.to_thread(stockage.confirmer_resa_carte, r["id"])
+    return {"statut": "confirmee"}
 
 
 @app.get("/r/{restaurant_id}/reservation/{code}")
@@ -2243,13 +2308,13 @@ def resa_lire(restaurant_id: str, code: str):
     if not r:
         raise HTTPException(404, "Réservation introuvable.")
     c, maintenant = _resa_contexte(restaurant_id)
-    r["annulation_gratuite"] = (r["statut"] == "confirmee" and
+    r["annulation_gratuite"] = (r["statut"] in ("confirmee", "attente_carte") and
                                 rd.annulation_gratuite(c["cfg"], r["date"], r["heure"], maintenant))
     return r
 
 
 @app.post("/r/{restaurant_id}/reservation/{code}/annuler")
-def resa_annuler(restaurant_id: str, code: str):
+async def resa_annuler(restaurant_id: str, code: str):
     """Annulation en un lien. Dans le délai : gratuite. Hors délai : annulée quand même (la table
     se libère) mais signalée `tardive` — la pénalité éventuelle relève de S279b (empreinte carte)."""
     r = stockage.resa_par_code(restaurant_id, code)
@@ -2257,8 +2322,10 @@ def resa_annuler(restaurant_id: str, code: str):
         raise HTTPException(404, "Réservation introuvable.")
     c, maintenant = _resa_contexte(restaurant_id)
     gratuite = rd.annulation_gratuite(c["cfg"], r["date"], r["heure"], maintenant)
+    complet = stockage.resa_par_code(restaurant_id, code, True)
     if not stockage.annuler_resa_par_code(restaurant_id, code):
         raise HTTPException(409, "Cette réservation ne peut plus être annulée.")
+    await _liberer_carte(complet)          # annulée → on ne garde pas la carte
     return {"statut": "annulee", "tardive": not gratuite}
 
 
@@ -2296,16 +2363,57 @@ def resa_liste(restaurant_id: str, date: Optional[str] = None, compte_id: str = 
 
 
 @app.patch("/restaurants/{restaurant_id}/reservations/{resa_id}")
-def resa_statut(restaurant_id: str, resa_id: str, corps: MajReservation,
-                compte_id: str = Depends(compte_actuel)):
-    """Le restaurateur marque une réservation arrivée / no-show / annulée."""
+async def resa_statut(restaurant_id: str, resa_id: str, corps: MajReservation,
+                      compte_id: str = Depends(compte_actuel)):
+    """Le restaurateur marque une réservation arrivée / no-show / annulée. « Non venu » n'est
+    possible qu'à partir de l'heure réservée. À l'arrivée : une table libre adaptée est proposée."""
     _exige_resto(compte_id, restaurant_id)
-    if corps.statut not in rd.STATUTS or corps.statut == "confirmee":
+    if corps.statut not in ("arrivee", "no_show", "annulee"):
         raise HTTPException(400, "Statut invalide.")
+    avant = stockage.resa_par_id(restaurant_id, resa_id)
+    if not avant:
+        raise HTTPException(409, "Réservation introuvable ou déjà clôturée.")
+    c, maintenant = _resa_contexte(restaurant_id)
+    if corps.statut == "no_show" and not rd.no_show_possible(avant["date"], avant["heure"], maintenant):
+        raise HTTPException(409, "Trop tôt : la réservation n'a pas encore commencé.")
+    if avant["statut"] == "attente_carte":
+        raise HTTPException(409, "Carte pas encore enregistrée : réservation non confirmée.")
     r = stockage.changer_statut_resa(restaurant_id, resa_id, corps.statut)
     if not r:
         raise HTTPException(409, "Réservation introuvable ou déjà clôturée.")
+    if corps.statut in ("arrivee", "annulee"):
+        await _liberer_carte(avant)        # la carte n'a plus d'objet
+    if corps.statut == "arrivee":
+        plan = await asyncio.to_thread(stockage.plan_de_salle, compte_id, restaurant_id) or []
+        t = rd.proposer_table(plan, r["couverts"])
+        r["table_proposee"] = {"id": t["id"], "numero": t["numero"], "places": t["places"]} if t else None
     return r
+
+
+@app.post("/restaurants/{restaurant_id}/reservations/{resa_id}/penalite")
+async def resa_penalite(restaurant_id: str, resa_id: str, corps: CorpsPenalite,
+                        compte_id: str = Depends(compte_actuel)):
+    """Débite la pénalité de no-show (action EXPLICITE du restaurateur, jamais automatique) du
+    montant que le client a accepté à la réservation — jamais plus. Une seule fois ; la carte est
+    libérée ensuite. `renoncer` : pas de débit, carte libérée."""
+    _exige_resto(compte_id, restaurant_id)
+    r = await asyncio.to_thread(stockage.reserver_penalite, restaurant_id, resa_id)
+    if not r:
+        raise HTTPException(409, "Pénalité impossible : réservation non « non venue », sans carte, "
+                                 "ou déjà traitée.")
+    if corps.renoncer:
+        stockage.finir_penalite(resa_id, "abandonnee", 0)
+        await _liberer_carte(r)
+        return {"penalite_statut": "abandonnee", "penalite_cents": 0}
+    montant = r["consentement_cents"]
+    paiement = await asyncio.to_thread(rail.debiter_empreinte, r["empreinte_id"], montant,
+                                       f"Pénalité no-show {r['date']} {r['heure']}")
+    if not paiement or paiement.get("statut") != "paye":
+        stockage.finir_penalite(resa_id, "echouee")
+        raise HTTPException(402, "Le débit a été refusé ou le rail est injoignable : rien n'a été prélevé.")
+    stockage.finir_penalite(resa_id, "debitee", montant)
+    await _liberer_carte(r)
+    return {"penalite_statut": "debitee", "penalite_cents": montant}
 
 
 @app.get("/commander/{restaurant_id}", response_class=HTMLResponse)

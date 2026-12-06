@@ -52,6 +52,14 @@ def init() -> None:
             CREATE INDEX IF NOT EXISTS idx_paie_solution ON paiements(solution);
             CREATE INDEX IF NOT EXISTS idx_paie_ref ON paiements(ref_externe);
 
+            -- Empreintes de carte (S279b) : carte enregistrée sans débit, débitable hors-session.
+            CREATE TABLE IF NOT EXISTS empreintes (
+                id TEXT PRIMARY KEY, solution TEXT NOT NULL, compte_id TEXT NOT NULL,
+                customer_ref TEXT, setup_ref TEXT, pm_ref TEXT,
+                statut TEXT NOT NULL DEFAULT 'cree', marque TEXT, last4 TEXT,
+                description TEXT DEFAULT '', cree_le TEXT, maj_le TEXT);
+            CREATE INDEX IF NOT EXISTS idx_emp_solution ON empreintes(solution);
+
             CREATE TABLE IF NOT EXISTS cagnottes (
                 id TEXT PRIMARY KEY, solution TEXT NOT NULL,
                 cible_cents INTEGER NOT NULL, devise TEXT NOT NULL DEFAULT 'EUR',
@@ -186,6 +194,39 @@ def paiement_par_ref(ref_externe: str) -> dict | None:
     with _conn() as c:
         r = c.execute("SELECT * FROM paiements WHERE ref_externe=?", (ref_externe,)).fetchone()
     return (_paiement_dict(r) | {"solution": r["solution"]}) if r else None
+
+
+# ── Empreintes de carte (S279b) ──────────────────────────────────
+def creer_empreinte(solution: str, compte_id: str, res: dict, description: str = "") -> dict:
+    eid, now = _id(), _maintenant()
+    with _conn() as c:
+        c.execute("INSERT INTO empreintes (id, solution, compte_id, customer_ref, setup_ref, pm_ref, "
+                  "statut, marque, last4, description, cree_le, maj_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (eid, solution, compte_id, res.get("customer_ref"), res.get("setup_ref"),
+                   res.get("pm_ref"), res.get("statut", "cree"), res.get("marque"), res.get("last4"),
+                   description, now, now))
+    return lire_empreinte(solution, eid)
+
+
+def lire_empreinte(solution: str, empreinte_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM empreintes WHERE id=? AND solution=?",
+                      (empreinte_id, solution)).fetchone()
+    return dict(r) if r else None
+
+
+def maj_empreinte(empreinte_id: str, statut: str, pm_ref=None, marque=None, last4=None) -> None:
+    with _conn() as c:
+        c.execute("UPDATE empreintes SET statut=?, pm_ref=COALESCE(?,pm_ref), marque=COALESCE(?,marque), "
+                  "last4=COALESCE(?,last4), maj_le=? WHERE id=?",
+                  (statut, pm_ref, marque, last4, _maintenant(), empreinte_id))
+
+
+def verrouiller_debit_empreinte(empreinte_id: str) -> bool:
+    """Réserve ATOMIQUEMENT le droit de débiter (une seule fois) : enregistree → debit_en_cours."""
+    with _conn() as c:
+        return c.execute("UPDATE empreintes SET statut='debit_en_cours', maj_le=? WHERE id=? "
+                         "AND statut='enregistree'", (_maintenant(), empreinte_id)).rowcount == 1
 
 
 # ── Cagnottes (S166) ─────────────────────────────────────────────

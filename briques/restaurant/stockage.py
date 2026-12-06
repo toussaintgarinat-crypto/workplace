@@ -267,6 +267,11 @@ def _conn() -> sqlite3.Connection:
     if "vente_cfg" not in _colonnes("restaurants"):
         # S270 : réglages emporter/livraison (JSON validé par vente_distance.normaliser_config).
         c.execute("ALTER TABLE restaurants ADD COLUMN vente_cfg TEXT NOT NULL DEFAULT '{}'")
+    for col, typ in (("empreinte_id", "TEXT"), ("consentement_cents", "INTEGER NOT NULL DEFAULT 0"),
+                     ("consentement_le", "TEXT"), ("penalite_statut", "TEXT"),
+                     ("penalite_cents", "INTEGER NOT NULL DEFAULT 0"), ("penalite_le", "TEXT")):
+        if col not in _colonnes("reservations"):
+            c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
     if "resa_cfg" not in _colonnes("restaurants"):
         # S279a : réglages de réservation (JSON validé par reservation_domaine.normaliser_config).
         c.execute("ALTER TABLE restaurants ADD COLUMN resa_cfg TEXT NOT NULL DEFAULT '{}'")
@@ -1125,7 +1130,13 @@ def encaissements_en_ligne(restaurant_id: str, depuis_iso: str, avant_iso: str) 
                for r in c.execute("SELECT numero, total_cents, paye_le FROM ventes WHERE restaurant_id=? "
                                   "AND moyen='rail' AND statut!='annulee' AND paye_le>=? AND paye_le<?",
                                   (restaurant_id, depuis_iso, avant_iso)).fetchall()]
-    return sorted(tab + ven, key=lambda x: x["date"])
+        pen = [{"date": r["penalite_le"], "origine": "penalite", "reference": f"{r['date']} {r['nom']}",
+                "brut_cents": r["penalite_cents"]}
+               for r in c.execute("SELECT date, nom, penalite_cents, penalite_le FROM reservations "
+                                  "WHERE restaurant_id=? AND penalite_statut='debitee' "
+                                  "AND penalite_le>=? AND penalite_le<?",
+                                  (restaurant_id, depuis_iso, avant_iso)).fetchall()]
+    return sorted(tab + ven + pen, key=lambda x: x["date"])
 
 
 def lister_tickets(compte_id: str, restaurant_id: str, limite: int = 50) -> list | None:
@@ -1790,21 +1801,33 @@ def enregistrer_config_resa(compte_id: str, restaurant_id: str, brut: dict) -> d
 
 def _resa_dict(r, public: bool = False) -> dict:
     d = {"id": r["id"], "date": r["date"], "heure": r["heure"], "couverts": r["couverts"],
-         "statut": r["statut"], "nom": r["nom"], "note": r["note"]}
+         "statut": r["statut"], "nom": r["nom"], "note": r["note"],
+         "consentement_cents": r["consentement_cents"], "penalite_statut": r["penalite_statut"],
+         "carte": bool(r["empreinte_id"])}
     if not public:
-        d.update({"telephone": r["telephone"], "email": r["email"], "cree_le": r["cree_le"]})
+        d.update({"telephone": r["telephone"], "email": r["email"], "cree_le": r["cree_le"],
+                  "empreinte_id": r["empreinte_id"], "penalite_cents": r["penalite_cents"]})
     return d
+
+
+def _expirer_attentes_carte(c: sqlite3.Connection) -> None:
+    """Une réservation dont la carte n'a pas été enregistrée dans le délai rend sa place."""
+    limite = (datetime.now(timezone.utc) - timedelta(minutes=rd.DELAI_ATTENTE_CARTE_MIN)).isoformat()
+    c.execute("UPDATE reservations SET statut='expiree' WHERE statut='attente_carte' AND cree_le<?",
+              (limite,))
 
 
 def resas_du_jour(restaurant_id: str, jour: str) -> list[dict]:
     with _conn() as c:
+        _expirer_attentes_carte(c)
         return [_resa_dict(r) for r in c.execute(
             "SELECT * FROM reservations WHERE restaurant_id=? AND date=? ORDER BY heure, cree_le",
             (restaurant_id, jour)).fetchall()]
 
 
 def creer_reservation(restaurant_id: str, cfg: dict, maintenant, nom: str, telephone: str,
-                      email: str, jour: str, heure: str, couverts: int, note: str) -> dict:
+                      email: str, jour: str, heure: str, couverts: int, note: str,
+                      consentement_cents: int = 0) -> dict:
     """Crée la réservation APRÈS avoir revérifié la capacité dans la MÊME transaction verrouillée
     (deux clients simultanés sur le dernier créneau : un seul passe). Lève ValueError(raison)."""
     nom, telephone = (nom or "").strip()[:80], (telephone or "").strip()[:30]
@@ -1814,6 +1837,7 @@ def creer_reservation(restaurant_id: str, cfg: dict, maintenant, nom: str, telep
     c = _conn()
     try:
         c.execute("BEGIN IMMEDIATE")
+        _expirer_attentes_carte(c)
         existantes = [_resa_dict(r) for r in c.execute(
             "SELECT * FROM reservations WHERE restaurant_id=? AND date=?",
             (restaurant_id, jour)).fetchall()]
@@ -1822,21 +1846,71 @@ def creer_reservation(restaurant_id: str, cfg: dict, maintenant, nom: str, telep
             c.execute("ROLLBACK")
             raise ValueError(raison)
         rid = _id()
+        statut = "attente_carte" if consentement_cents > 0 else "confirmee"
         c.execute("INSERT INTO reservations (id, restaurant_id, code, nom, telephone, email, date, "
-                  "heure, couverts, note, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  "heure, couverts, note, statut, consentement_cents, consentement_le, cree_le) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (rid, restaurant_id, code, nom, telephone, (email or "").strip()[:120], jour,
-                   heure, couverts, (note or "").strip()[:300], _maintenant()))
+                   heure, couverts, (note or "").strip()[:300], statut, int(consentement_cents),
+                   _maintenant() if consentement_cents > 0 else None, _maintenant()))
         c.execute("COMMIT")
     finally:
         c.close()
-    return {"id": rid, "code": code, "date": jour, "heure": heure, "couverts": couverts, "nom": nom}
+    return {"id": rid, "code": code, "date": jour, "heure": heure, "couverts": couverts, "nom": nom,
+            "statut": statut}
 
 
-def resa_par_code(restaurant_id: str, code: str) -> dict | None:
+def resa_par_code(restaurant_id: str, code: str, complet: bool = False) -> dict | None:
     with _conn() as c:
+        _expirer_attentes_carte(c)
         r = c.execute("SELECT * FROM reservations WHERE restaurant_id=? AND code=?",
                       (restaurant_id, code)).fetchone()
-    return _resa_dict(r, public=True) if r else None
+    return _resa_dict(r, public=not complet) if r else None
+
+
+def resa_par_id(restaurant_id: str, resa_id: str) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM reservations WHERE restaurant_id=? AND id=?",
+                      (restaurant_id, resa_id)).fetchone()
+    return _resa_dict(r) if r else None
+
+
+def lier_empreinte_resa(resa_id: str, empreinte_id: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE reservations SET empreinte_id=? WHERE id=?", (empreinte_id, resa_id))
+
+
+def confirmer_resa_carte(resa_id: str) -> bool:
+    """Carte enregistrée (relue au rail) → la réservation est confirmée. Atomique, idempotent."""
+    with _conn() as c:
+        return c.execute("UPDATE reservations SET statut='confirmee' WHERE id=? AND statut='attente_carte'",
+                         (resa_id,)).rowcount == 1
+
+
+def abandonner_resa_attente(resa_id: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE reservations SET statut='expiree' WHERE id=? AND statut='attente_carte'", (resa_id,))
+
+
+def reserver_penalite(restaurant_id: str, resa_id: str) -> dict | None:
+    """Prend ATOMIQUEMENT le droit de pénaliser (une fois) : no-show, carte liée, pas déjà tentée."""
+    with _conn() as c:
+        cur = c.execute("UPDATE reservations SET penalite_statut='en_cours' WHERE id=? AND restaurant_id=? "
+                        "AND statut='no_show' AND empreinte_id IS NOT NULL AND consentement_cents>0 "
+                        "AND penalite_statut IS NULL", (resa_id, restaurant_id))
+        if cur.rowcount == 0:
+            return None
+    return resa_par_id(restaurant_id, resa_id)
+
+
+def finir_penalite(resa_id: str, statut: str, cents: int = 0) -> None:
+    """statut : 'debitee' | 'echouee' (redébitable : on remet à NULL) | 'abandonnee' (renoncement)."""
+    with _conn() as c:
+        if statut == "echouee":
+            c.execute("UPDATE reservations SET penalite_statut=NULL WHERE id=?", (resa_id,))
+        else:
+            c.execute("UPDATE reservations SET penalite_statut=?, penalite_cents=?, penalite_le=? WHERE id=?",
+                      (statut, int(cents), _maintenant(), resa_id))
 
 
 def changer_statut_resa(restaurant_id: str, resa_id: str, statut: str) -> dict | None:
@@ -1846,7 +1920,7 @@ def changer_statut_resa(restaurant_id: str, resa_id: str, statut: str) -> dict |
     with _conn() as c:
         cur = c.execute("UPDATE reservations SET statut=?, annulee_le=CASE WHEN ?='annulee' THEN ? "
                         "ELSE annulee_le END WHERE id=? AND restaurant_id=? "
-                        "AND statut IN ('confirmee','arrivee')",
+                        "AND statut IN ('confirmee','arrivee','attente_carte')",
                         (statut, statut, _maintenant(), resa_id, restaurant_id))
         if cur.rowcount == 0:
             return None
@@ -1858,6 +1932,6 @@ def annuler_resa_par_code(restaurant_id: str, code: str) -> dict | None:
     with _conn() as c:
         r = c.execute("SELECT id, statut FROM reservations WHERE restaurant_id=? AND code=?",
                       (restaurant_id, code)).fetchone()
-    if not r or r["statut"] != "confirmee":
+    if not r or r["statut"] not in ("confirmee", "attente_carte"):
         return None
     return changer_statut_resa(restaurant_id, r["id"], "annulee")

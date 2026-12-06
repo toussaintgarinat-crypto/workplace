@@ -59,15 +59,30 @@ function vueFormulaire(){
     <label for="tel">Téléphone</label><input id="tel" type="tel" autocomplete="tel">
     <label for="mail">E-mail (facultatif)</label><input id="mail" type="email" autocomplete="email">
     <label for="note">Précision (allergie, occasion…) — facultatif</label><textarea id="note" maxlength="300"></textarea>
-    <p class="doux">Annulation gratuite jusqu'à ${info.delai_annulation_h} h avant, en un lien. Aucune carte demandée.</p>
+    <p class="doux" id="cond">Annulation gratuite jusqu'à ${info.delai_annulation_h} h avant, en un lien. Aucune carte demandée.</p>
+    <label id="cons" style="display:none;color:var(--texte)"><input type="checkbox" id="acc" style="width:auto;margin-right:8px"><span id="cons-t"></span></label>
     <button class="gros" id="ok" disabled>Réserver</button><div class="msg" id="res"></div></div>`;
   $('#d').onchange = $('#n').oninput = chargerCreneaux;
+  $('#n').addEventListener('input', majConditions); $('#acc').onchange = majBouton;
   $('#ok').onclick = reserver;
-  chargerCreneaux();
+  chargerCreneaux(); majConditions();
 }
 
+const euros = c => (c/100).toLocaleString('fr-FR', {style:'currency', currency:'EUR'});
+function penaliteMax(n){ return Math.min(info.penalite_max_cents, info.penalite_par_couvert_cents * n); }
+function carteExigee(){ const n = parseInt($('#n').value, 10) || 0; return info.empreinte_exigee && n >= info.empreinte_min_couverts; }
+function majConditions(){
+  const exige = carteExigee(), n = parseInt($('#n').value, 10) || 0;
+  $('#cons').style.display = exige ? 'block' : 'none';
+  $('#cond').textContent = exige ? `Annulation gratuite jusqu'à ${info.delai_annulation_h} h avant.` :
+    `Annulation gratuite jusqu'à ${info.delai_annulation_h} h avant, en un lien. Aucune carte demandée.`;
+  if(exige) $('#cons-t').textContent = `J'enregistre ma carte (aucun débit maintenant). J'autorise le restaurant à débiter au maximum ${euros(penaliteMax(n))} si je ne me présente pas sans avoir annulé au moins ${info.delai_annulation_h} h avant.`;
+  majBouton();
+}
+function majBouton(){ $('#ok').disabled = !heure || (carteExigee() && !$('#acc').checked); }
+
 async function chargerCreneaux(){
-  heure = ''; $('#ok').disabled = true;
+  heure = ''; majBouton();
   const d = $('#d').value, n = parseInt($('#n').value, 10);
   if(!d || !(n >= 1)){ $('#cr').innerHTML = ''; return; }
   const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation/creneaux?date=${d}&couverts=${n}`);
@@ -75,7 +90,7 @@ async function chargerCreneaux(){
   $('#cr').innerHTML = l.map(h => `<button data-h="${esc(h)}">${esc(h)}</button>`).join('');
   $('#crmsg').textContent = l.length ? '' : 'Aucun créneau disponible ce jour-là pour ce nombre de personnes.';
   document.querySelectorAll('#cr button').forEach(b => b.onclick = () => {
-    heure = b.dataset.h; $('#ok').disabled = false;
+    heure = b.dataset.h; majBouton();
     document.querySelectorAll('#cr button').forEach(x => x.classList.toggle('on', x === b));
   });
 }
@@ -85,22 +100,57 @@ async function reserver(){
   const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation`, {method:'POST',
     headers:{'Content-Type':'application/json'}, body:JSON.stringify({
       nom:$('#nom-c').value, telephone:$('#tel').value, email:$('#mail').value, note:$('#note').value,
-      date:$('#d').value, heure, couverts:parseInt($('#n').value, 10)})});
+      date:$('#d').value, heure, couverts:parseInt($('#n').value, 10),
+      accepte_penalite: carteExigee() && $('#acc').checked})});
   const j = await r.json().catch(() => ({}));
-  if(!r.ok){ $('#res').className = 'msg ko'; $('#res').textContent = j.detail || 'Réservation impossible.'; $('#ok').disabled = false; chargerCreneaux(); return; }
+  if(!r.ok){ $('#res').className = 'msg ko'; $('#res').textContent = j.detail || 'Réservation impossible.'; majBouton(); chargerCreneaux(); return; }
+  if(j.statut === 'attente_carte' && j.empreinte) return enregistrerCarte(j);
   location.href = `${location.pathname}?c=${encodeURIComponent(j.code)}`;
+}
+
+// Enregistrement de la carte (Stripe SetupIntent) : AUCUN débit, la carte ne touche pas notre serveur.
+// La réservation n'est confirmée que quand le serveur a relu l'enregistrement chez le prestataire.
+let _stripeP = null;
+function chargerStripe(){
+  if(window.Stripe) return Promise.resolve(window.Stripe);
+  return _stripeP ||= new Promise((ok, ko) => { const s = document.createElement('script');
+    s.src = 'https://js.stripe.com/v3/'; s.onload = () => ok(window.Stripe); s.onerror = () => { _stripeP = null; ko(); };
+    document.head.appendChild(s); });
+}
+async function enregistrerCarte(j){
+  $('#app').innerHTML = `<div class="bloc"><b>Dernière étape : votre carte</b>
+    <p class="doux">Votre table est gardée 15 minutes. Aucun débit maintenant ; au maximum ${euros(j.penalite_max_cents)} pourront être débités en cas de non-présentation sans annulation à temps.</p>
+    <div id="carte-element" style="margin-top:10px"></div>
+    <button class="gros" id="carte-ok">Enregistrer ma carte et confirmer</button><div class="msg" id="res"></div></div>`;
+  let Stripe; try { Stripe = await chargerStripe(); } catch { $('#res').className = 'msg ko'; $('#res').textContent = 'Module de carte indisponible.'; return; }
+  const stripe = Stripe(j.empreinte.cle_publique);
+  const elements = stripe.elements({clientSecret: j.empreinte.client_secret, locale:'fr'});
+  elements.create('payment').mount('#carte-element');
+  $('#carte-ok').onclick = async () => {
+    $('#carte-ok').disabled = true; $('#res').className = 'msg'; $('#res').textContent = 'Enregistrement…';
+    const {error} = await stripe.confirmSetup({elements, redirect:'if_required'});
+    if(error){ $('#res').className = 'msg ko'; $('#res').textContent = error.message || 'Carte refusée.'; $('#carte-ok').disabled = false; return; }
+    for(let i = 0; i < 8; i++){            // le serveur relit l'enregistrement (quelques tentatives)
+      const c = await fetch(`/r/${encodeURIComponent(rid)}/reservation/${encodeURIComponent(j.code)}/empreinte/confirmer`, {method:'POST'});
+      if(c.ok && (await c.json()).statut === 'confirmee'){ location.href = `${location.pathname}?c=${encodeURIComponent(j.code)}`; return; }
+      if(!c.ok){ $('#res').className = 'msg ko'; $('#res').textContent = 'Réservation expirée : recommencez.'; return; }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    $('#res').className = 'msg ko'; $('#res').textContent = 'Confirmation en attente : rechargez cette page dans un instant.';
+  };
 }
 
 async function vueReservation(){
   const r = await fetch(`/r/${encodeURIComponent(rid)}/reservation/${encodeURIComponent(code)}`);
   if(!r.ok){ $('#app').innerHTML = '<div class="bloc">Réservation introuvable.</div>'; return; }
   const v = await r.json();
-  const etat = {confirmee:'Confirmée ✓', annulee:'Annulée', arrivee:'Honorée', no_show:'Non honorée'}[v.statut] || v.statut;
+  const etat = {attente_carte:'En attente de la carte', expiree:'Expirée', confirmee:'Confirmée ✓', annulee:'Annulée', arrivee:'Honorée', no_show:'Non honorée'}[v.statut] || v.statut;
   const info2 = v.annulation_gratuite ? 'Annulation gratuite possible.' : (v.statut === 'confirmee' ? 'Le délai d\'annulation gratuite est dépassé : prévenez-nous si possible.' : '');
   $('#app').innerHTML = `<div class="bloc"><b>${esc(etat)}</b>
     <p>${esc(v.nom)} · ${v.couverts} pers. · ${esc(v.date)} à ${esc(v.heure)}</p>
+    ${v.carte && v.consentement_cents ? `<p class="doux">Carte enregistrée (aucun débit). Pénalité maximale en cas de non-présentation : ${euros(v.consentement_cents)}.</p>` : ''}
     <p class="doux">${esc(info2)} Gardez ce lien : il permet de retrouver ou d'annuler votre réservation.</p>
-    ${v.statut === 'confirmee' ? '<button class="gros" id="ann" style="background:transparent;color:var(--ko);border:1px solid var(--ko)">Annuler ma réservation</button>' : ''}
+    ${(v.statut === 'confirmee' || v.statut === 'attente_carte') ? '<button class="gros" id="ann" style="background:transparent;color:var(--ko);border:1px solid var(--ko)">Annuler ma réservation</button>' : ''}
     <div class="msg" id="res"></div></div>`;
   const b = $('#ann'); if(b) b.onclick = async () => {
     if(!confirm('Annuler cette réservation ?')) return;
