@@ -41,6 +41,7 @@ import carte_ia
 import geocodage
 import plan_ia
 import rail
+import rappels
 import reservation_domaine as rd
 import souvenir
 import stockage
@@ -86,6 +87,15 @@ async def _demarrer_reconciliateur():
         t.add_done_callback(_TACHES.discard)
 
 
+@app.on_event("startup")
+async def _demarrer_rappels():
+    """Rappels de réservation (S279c) : SMS + e-mail avant le créneau, une seule fois."""
+    if os.getenv("RESTAURANT_RAPPELS", "1") != "0":
+        t = asyncio.create_task(_boucle_rappels())
+        _TACHES.add(t)
+        t.add_done_callback(_TACHES.discard)
+
+
 _LOG = logging.getLogger("restaurant.paiements")
 RECONCILIATION_PERIODE_S = 20
 ALERTE_ATTENTE_MIN = 5
@@ -126,6 +136,41 @@ async def _boucle_reconciliation():
             await reconcilier_paiements()
         except Exception:                             # noqa: BLE001
             pass
+
+
+RAPPELS_PERIODE_S = 60
+
+
+async def envoyer_rappels() -> int:
+    """Un tour : envoie les rappels dus. Le droit d'envoyer est pris ATOMIQUEMENT avant l'envoi
+    (jamais deux rappels, même à deux processus) ; un envoi raté n'est pas rejoué à l'infini.
+    Le résultat par canal est noté sur la réservation. Renvoie le nombre de rappels traités."""
+    base = os.getenv("RESTAURANT_PUBLIC_URL", "").strip().rstrip("/")
+    n = 0
+    dus = await asyncio.to_thread(stockage.resas_a_rappeler,
+                                  lambda fuseau: _maintenant_local({"fuseau": fuseau}))
+    for d in dus:
+        r, cfg = d["resa"], d["cfg"]
+        if not await asyncio.to_thread(stockage.prendre_rappel, r["id"]):
+            continue
+        lien = f"{base}/reserver/{d['restaurant_id']}?c={r['code']}" if base else ""
+        sms, corps = rappels.composer(d["resto_nom"], r, lien, cfg["delai_annulation_h"],
+                                      r["consentement_cents"])
+        res_sms = await asyncio.to_thread(rappels.envoyer_sms, r["telephone"], sms)
+        res_mail = await asyncio.to_thread(rappels.envoyer_mail, r["email"],
+                                           f"{d['resto_nom']} — rappel de votre réservation", corps)
+        await asyncio.to_thread(stockage.noter_rappel, r["id"], res_sms, res_mail)
+        n += 1
+    return n
+
+
+async def _boucle_rappels():
+    while True:
+        await asyncio.sleep(RAPPELS_PERIODE_S)
+        try:
+            await envoyer_rappels()
+        except Exception as e:                        # noqa: BLE001
+            _LOG.warning(f"[S279c] rappels : {type(e).__name__}")
 
 
 # ── Anti-brute-force minimal (en mémoire) sur les routes d'auth ──

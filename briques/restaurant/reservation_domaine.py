@@ -28,6 +28,8 @@ CFG_DEFAUT = {
     "empreinte_min_couverts": 1,    # exigée à partir de X couverts (ex. 6 : grandes tablées)
     "penalite_par_couvert_cents": 2000,
     "penalite_max_cents": 10000,    # plafond DUR de la pénalité, quel que soit le groupe
+    # S279c — rappel SMS/e-mail X heures avant le créneau (0 = aucun rappel).
+    "rappel_h": 24,
 }
 
 
@@ -50,7 +52,7 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
     if brut.get("actif") is not None:
         cfg["actif"] = bool(brut["actif"])
     for k, lo, hi in (("capacite_couverts", 1, 1000), ("duree_min", 15, 360), ("pas_min", 5, 120),
-                      ("couverts_max_resa", 1, 100), ("delai_annulation_h", 0, 720),
+                      ("couverts_max_resa", 1, 100), ("delai_annulation_h", 0, 720), ("rappel_h", 0, 168),
                       ("empreinte_min_couverts", 1, 100), ("penalite_par_couvert_cents", 0, 100_000),
                       ("penalite_max_cents", 0, 1_000_000),
                       ("delai_min_h", 0, 168), ("avance_max_jours", 1, 365)):
@@ -154,3 +156,13 @@ def proposer_table(plan: list[dict], couverts: int) -> dict | None:
     deux). None si aucune : le serveur décide."""
     ok = [t for t in plan if t["statut"] == "libre" and (t["places"] or 0) >= couverts]
     return min(ok, key=lambda t: (t["places"], str(t["numero"]))) if ok else None
+
+
+# ── S279c — rappels ──────────────────────────────────────────────
+def rappel_du(cfg: dict, jour: str, heure: str, maintenant: datetime) -> bool:
+    """Vrai quand on est dans la fenêtre [début − rappel_h, début) : trop tard = pas de rappel
+    (une réservation prise 2 h avant ne reçoit pas un « rappel » absurde après coup)."""
+    if not cfg["rappel_h"]:
+        return False
+    d = _debut(jour, heure)
+    return d - timedelta(hours=cfg["rappel_h"]) <= maintenant < d

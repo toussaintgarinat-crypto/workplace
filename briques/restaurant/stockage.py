@@ -269,7 +269,8 @@ def _conn() -> sqlite3.Connection:
         c.execute("ALTER TABLE restaurants ADD COLUMN vente_cfg TEXT NOT NULL DEFAULT '{}'")
     for col, typ in (("empreinte_id", "TEXT"), ("consentement_cents", "INTEGER NOT NULL DEFAULT 0"),
                      ("consentement_le", "TEXT"), ("penalite_statut", "TEXT"),
-                     ("penalite_cents", "INTEGER NOT NULL DEFAULT 0"), ("penalite_le", "TEXT")):
+                     ("penalite_cents", "INTEGER NOT NULL DEFAULT 0"), ("penalite_le", "TEXT"),
+                     ("rappel_le", "TEXT"), ("rappel_sms", "TEXT"), ("rappel_mail", "TEXT")):
         if col not in _colonnes("reservations"):
             c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
     if "resa_cfg" not in _colonnes("restaurants"):
@@ -1805,6 +1806,7 @@ def _resa_dict(r, public: bool = False) -> dict:
          "consentement_cents": r["consentement_cents"], "penalite_statut": r["penalite_statut"],
          "carte": bool(r["empreinte_id"])}
     if not public:
+        d.update({"rappel_le": r["rappel_le"], "rappel_sms": r["rappel_sms"], "rappel_mail": r["rappel_mail"]})
         d.update({"telephone": r["telephone"], "email": r["email"], "cree_le": r["cree_le"],
                   "empreinte_id": r["empreinte_id"], "penalite_cents": r["penalite_cents"]})
     return d
@@ -1815,6 +1817,44 @@ def _expirer_attentes_carte(c: sqlite3.Connection) -> None:
     limite = (datetime.now(timezone.utc) - timedelta(minutes=rd.DELAI_ATTENTE_CARTE_MIN)).isoformat()
     c.execute("UPDATE reservations SET statut='expiree' WHERE statut='attente_carte' AND cree_le<?",
               (limite,))
+
+
+def resas_a_rappeler(maintenant_fn) -> list[dict]:
+    """Réservations confirmées dont le rappel est dû et pas encore pris. `maintenant_fn(fuseau)`
+    donne l'heure locale du restaurant. Chaque élément porte nom du resto, cfg et résa complète."""
+    sortie = []
+    with _conn() as c:
+        _expirer_attentes_carte(c)
+        for rs in c.execute("SELECT id, nom, resa_cfg, vente_cfg FROM restaurants").fetchall():
+            cfg = _cfg_resa(rs)
+            if not (cfg["actif"] and cfg["rappel_h"]):
+                continue
+            try:
+                fuseau = json.loads(rs["vente_cfg"] or "{}").get("fuseau")
+            except (ValueError, TypeError):
+                fuseau = None
+            maintenant = maintenant_fn(fuseau or "Europe/Paris")
+            jours = {maintenant.strftime("%Y-%m-%d"),
+                     (maintenant + timedelta(hours=cfg["rappel_h"])).strftime("%Y-%m-%d")}
+            for r in c.execute("SELECT * FROM reservations WHERE restaurant_id=? AND statut='confirmee' "
+                               "AND rappel_le IS NULL AND date IN (%s)" % ",".join("?" * len(jours)),
+                               (rs["id"], *sorted(jours))).fetchall():
+                if rd.rappel_du(cfg, r["date"], r["heure"], maintenant):
+                    sortie.append({"resto_nom": rs["nom"], "cfg": cfg, "resa": _resa_dict(r)
+                                   | {"code": r["code"]}, "restaurant_id": rs["id"]})
+    return sortie
+
+
+def prendre_rappel(resa_id: str) -> bool:
+    """Prend ATOMIQUEMENT le droit d'envoyer le rappel (une seule fois, même avec deux boucles)."""
+    with _conn() as c:
+        return c.execute("UPDATE reservations SET rappel_le=? WHERE id=? AND rappel_le IS NULL "
+                         "AND statut='confirmee'", (_maintenant(), resa_id)).rowcount == 1
+
+
+def noter_rappel(resa_id: str, sms: str, mail: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE reservations SET rappel_sms=?, rappel_mail=? WHERE id=?", (sms, mail, resa_id))
 
 
 def resas_du_jour(restaurant_id: str, jour: str) -> list[dict]:
