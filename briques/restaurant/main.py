@@ -2815,7 +2815,7 @@ def caisse_pousser(corps: AdditionCaisse, request: Request, ctx: dict = Depends(
     tcode = stockage.table_code_par_numero(ctx["restaurant_id"], add["table"])
     base = os.getenv("RESTAURANT_PUBLIC_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
     from fastapi.responses import JSONResponse
-    return JSONResponse({**res, "table": add["table"], "url_paiement": f"{base}/t/{tcode}", "rejeu": code == "identique"},
+    return JSONResponse({**res, "table": add["table"], "url_paiement": f"{base}/carte/{tcode}", "rejeu": code == "identique"},
                         status_code=http)
 
 

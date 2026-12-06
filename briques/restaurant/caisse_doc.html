@@ -27,7 +27,7 @@
   -d '{"ref":"TICKET-2041","table":"12",
        "lignes":[{"nom":"Entrecôte","prix_cents":2400,"quantite":2},
                  {"nom":"Vin rouge 75cl","prix_cents":3200,"quantite":1}]}'</pre>
-<p>Réponse <code>201</code> : <code>{"id","ref","statut":"ouverte","total_cents":8000,"url_paiement":".../t/CODE"}</code>. Le total est <b>recalculé côté serveur</b>.</p>
+<p>Réponse <code>201</code> : <code>{"id","ref","statut":"ouverte","total_cents":8000,"url_paiement":".../carte/CODE"}</code>. Le total est <b>recalculé côté serveur</b>.</p>
 <table><tr><th>Cas</th><th>Réponse</th></tr>
 <tr><td>Première fois</td><td>201, addition créée sur la table</td></tr>
 <tr><td>Même <code>ref</code>, même contenu (rejeu, timeout réseau…)</td><td>200, <code>"rejeu":true</code>, <b>aucun doublon</b></td></tr>

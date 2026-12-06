@@ -115,7 +115,7 @@ def test_back_office_cloisonne():
 def test_idempotence_rejeu_identique():
     h, rid, K, code = _caisse()
     r1 = client.post("/api/caisse/v1/additions", json=ADD, headers=K)
-    assert r1.status_code == 201 and r1.json()["total_cents"] == 8000 and code in r1.json()["url_paiement"]
+    assert r1.status_code == 201 and r1.json()["total_cents"] == 8000 and r1.json()["url_paiement"].endswith("/carte/" + code)
     r2 = client.post("/api/caisse/v1/additions", json=ADD, headers=K)
     assert r2.status_code == 200 and r2.json()["rejeu"] is True and r2.json()["id"] == r1.json()["id"]
     etat = stockage.etat_table(rid, stockage.table_par_code(code)["id"])
