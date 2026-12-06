@@ -18,7 +18,7 @@ client = TestClient(main.app)
 def _env(monkeypatch):
     main._LIMITES_VENTE.clear()
     monkeypatch.setenv("RESTAURANT_PUBLIC_URL", "https://resto.test")
-    for k in ("TELEPHONIE_URL", "TELEPHONIE_API_KEY", "RESTAURANT_SMS_DE", "MAIL_URL", "MAIL_API_KEY"):
+    for k in ("TELEPHONIE_URL", "TELEPHONIE_API_KEY", "RESTAURANT_SMS_DE", "MAIL_URL", "MAIL_API_KEY", "MAIL_KEY"):
         monkeypatch.delenv(k, raising=False)
     yield
 

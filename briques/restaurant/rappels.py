@@ -5,7 +5,7 @@ Principe cardinal (comme le rail) : jamais de faux envoi présenté comme réel.
 simulé (pas de Twilio/SMTP) sont rapportées « simule ». Config par variables d'environnement :
 
   • TELEPHONIE_URL / TELEPHONIE_API_KEY / RESTAURANT_SMS_DE : brique SMS + numéro émetteur possédé ;
-  • MAIL_URL / MAIL_API_KEY : brique mail (boîte réelle connectée, sinon envoi simulé côté brique).
+  • MAIL_URL / MAIL_API_KEY (ou MAIL_KEY) : brique mail (boîte réelle connectée, sinon envoi simulé côté brique).
 """
 from __future__ import annotations
 
@@ -26,8 +26,13 @@ def sms_configure() -> bool:
     return bool(_url("TELEPHONIE_URL") and os.getenv("TELEPHONIE_API_KEY") and os.getenv("RESTAURANT_SMS_DE"))
 
 
+def _cle_mail() -> str:
+    """MAIL_API_KEY, sinon MAIL_KEY (nom du .env racine). Vide = brique mail sans API_KEYS (dev)."""
+    return os.getenv("MAIL_API_KEY") or os.getenv("MAIL_KEY") or ""
+
+
 def mail_configure() -> bool:
-    return bool(_url("MAIL_URL") and os.getenv("MAIL_API_KEY"))
+    return bool(_url("MAIL_URL"))
 
 
 def envoyer_sms(vers: str, texte: str) -> str:
@@ -52,7 +57,7 @@ def envoyer_mail(vers: str, sujet: str, corps: str) -> str:
         return NON_CONFIGURE
     try:
         with httpx.Client(timeout=_TIMEOUT) as cl:
-            r = cl.post(f"{_url('MAIL_URL')}/mail/envoyer", headers={"X-API-Key": os.environ["MAIL_API_KEY"]},
+            r = cl.post(f"{_url('MAIL_URL')}/mail/envoyer", headers={"X-API-Key": _cle_mail()},
                         json={"a": vers.strip(), "sujet": sujet, "corps": corps})
             r.raise_for_status()
             return ENVOYE if r.json().get("envoye") else SIMULE
