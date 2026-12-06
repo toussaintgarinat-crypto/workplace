@@ -302,3 +302,56 @@ def statut_table(nb_commandes: int, nb_en_attente: int, total_cents: int, reste_
     if nb_en_attente > 0:
         return "commande"
     return "a_encaisser" if appel == "addition" else "en_repas"
+
+
+# ── S278 — Transparence des frais ────────────────────────────────
+# Frais de traitement carte estimés (Stripe, cartes européennes standard : 1,5 % + 0,25 €).
+# Une ESTIMATION, réglable par env ; le relevé Stripe fait foi.
+FRAIS_STRIPE_BPS_DEFAUT = 150
+FRAIS_STRIPE_FIXE_DEFAUT = 25
+
+
+def frais_paiement(brut_cents: int, commission_bps: int, stripe_bps: int = FRAIS_STRIPE_BPS_DEFAUT,
+                   stripe_fixe_cents: int = FRAIS_STRIPE_FIXE_DEFAUT,
+                   stripe_a_charge_restaurant: bool = False) -> dict:
+    """Ventile UN encaissement en ligne : commission plateforme (réelle, en points de base) et
+    frais de traitement carte (estimés). Pur, en centimes entiers, jamais négatif.
+
+    Par défaut les frais Stripe sont supportés par la PLATEFORME (compte connecté créé avec
+    `fees_collector: application`) : ils sont montrés à titre indicatif mais ne réduisent PAS le
+    net du restaurateur (`net = brut − commission`). Avec `stripe_a_charge_restaurant`, ils sont
+    déduits du net."""
+    brut = max(0, int(brut_cents))
+    com = brut * max(0, int(commission_bps)) // 10_000
+    stripe = (brut * max(0, int(stripe_bps)) // 10_000 + max(0, int(stripe_fixe_cents))) if brut else 0
+    com, stripe = min(com, brut), min(stripe, brut - min(com, brut))
+    return {"brut_cents": brut, "commission_cents": com, "frais_stripe_cents": stripe,
+            "stripe_a_charge_restaurant": bool(stripe_a_charge_restaurant),
+            "net_cents": brut - com - (stripe if stripe_a_charge_restaurant else 0)}
+
+
+def synthese_frais(lignes: list[dict]) -> dict:
+    """Totaux d'une liste de lignes déjà ventilées par `frais_paiement`."""
+    tot = {k: sum(l[k] for l in lignes) for k in
+           ("brut_cents", "commission_cents", "frais_stripe_cents", "net_cents")}
+    tot["nb"] = len(lignes)
+    # Coût RÉEL pour le restaurateur : la commission, plus les frais carte seulement s'il les supporte.
+    tot["frais_total_cents"] = tot["brut_cents"] - tot["net_cents"]
+    tot["taux_effectif_pct"] = (round(100 * tot["frais_total_cents"] / tot["brut_cents"], 2)
+                                if tot["brut_cents"] else 0.0)
+    return tot
+
+
+def csv_frais(lignes: list[dict]) -> str:  # colonne frais_stripe_estimes = indicatif sauf si à charge
+    """CSV du mois pour le tableur / l'expert-comptable (séparateur « ; », décimale « , »)."""
+    def e(c: int) -> str:
+        return f"{c / 100:.2f}".replace(".", ",")
+    sortie = ["date;origine;reference;encaisse;commission_plateforme;frais_stripe_estimes;net_estime"]
+    for l in lignes:
+        sortie.append(";".join([l["date"], l["origine"], str(l["reference"]), e(l["brut_cents"]),
+                                e(l["commission_cents"]), e(l["frais_stripe_cents"]),
+                                e(l["net_cents"])]))
+    t = synthese_frais(lignes)
+    sortie.append(";".join(["TOTAL", "", "", e(t["brut_cents"]), e(t["commission_cents"]),
+                            e(t["frais_stripe_cents"]), e(t["net_cents"])]))
+    return "\r\n".join(sortie) + "\r\n"

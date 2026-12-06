@@ -298,6 +298,15 @@ le plat reste à prix unique (comportement inchangé). Édition dans le back-off
 **Formats** : `25cl=3.50, 50cl=7, 1L=13, Girafe 2,5L=28` ; vider = repasser en prix unique) et via
 les capacités `restaurant_plat_ajouter/_modifier` (param `formats`). Stockés en JSON sur le plat.
 
+## Transparence des frais (v0.23.0, S278)
+
+- **Aucun frais ajouté au client** : il paie l'addition + le pourboire qu'il choisit. Le pourboire n'est
+  **jamais présélectionné** (défaut « Sans » = 0, remis à 0 après chaque paiement) ; test de non-présélection.
+- Onglet **Mes frais** (back-office) : par mois et par paiement carte (table + emporter/livraison), commission
+  plateforme (taux réel `RESTAURANT_COMMISSION_BPS`) + frais carte **estimés, supportés par la plateforme** (`fees_collector: application` : indicatifs, NON déduits du net ; `RESTAURANT_FRAIS_STRIPE_A_CHARGE=restaurant` pour les déduire) (`RESTAURANT_STRIPE_BPS`=150,
+  `RESTAURANT_STRIPE_FIXE_CENTS`=25 par défaut), net estimé, coût effectif. `GET /restaurants/{id}/frais?mois=AAAA-MM`
+  et `/frais/export` (CSV `;`, virgule décimale). Espèces/démo exclus ; remboursements non déduits (limite assumée).
+
 ## Plan de salle modifiable à la main (v0.22.0, S276)
 
 - **Ajouter une table depuis le plan** (mode « Modifier le plan », patron) : nom facultatif, **forme**

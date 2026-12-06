@@ -1097,6 +1097,23 @@ def enregistrer_paiement(restaurant_id: str, table_id: str, convive: str, moyen:
             "pourboire_cents": pourboire_cents, "moyen": moyen}
 
 
+def encaissements_en_ligne(restaurant_id: str, depuis_iso: str, avant_iso: str) -> list[dict]:
+    """Encaissements par carte (moyen « rail ») réglés entre deux instants UTC : paiements de
+    table + ventes emporter/livraison payées et non annulées. Base du relevé de frais (S278)."""
+    with _conn() as c:
+        tab = [{"date": r["regle_le"], "origine": "table", "reference": r["table_id"],
+                "brut_cents": r["montant_cents"] + r["pourboire_cents"]}
+               for r in c.execute("SELECT table_id, montant_cents, pourboire_cents, regle_le FROM paiements "
+                                  "WHERE restaurant_id=? AND moyen='rail' AND regle_le>=? AND regle_le<?",
+                                  (restaurant_id, depuis_iso, avant_iso)).fetchall()]
+        ven = [{"date": r["paye_le"], "origine": "vente", "reference": f"#{r['numero']}",
+                "brut_cents": r["total_cents"]}
+               for r in c.execute("SELECT numero, total_cents, paye_le FROM ventes WHERE restaurant_id=? "
+                                  "AND moyen='rail' AND statut!='annulee' AND paye_le>=? AND paye_le<?",
+                                  (restaurant_id, depuis_iso, avant_iso)).fetchall()]
+    return sorted(tab + ven, key=lambda x: x["date"])
+
+
 def lister_tickets(compte_id: str, restaurant_id: str, limite: int = 50) -> list | None:
     """Historique des tickets archivés (clôtures), récents d'abord. Pour la compta du resto."""
     import json as _json

@@ -203,7 +203,7 @@ const T = {
         ma_part:"ma part", du:"Dû", paye:"Payé", reste:"Reste à payer", payer:"Payer",
         regle:"Réglé ✓", en_attente:"En attente", total_table:"Reste sur la table",
         demo:"Paiement de démonstration (aucun débit réel)", carte_titre:"Paiement par carte", carte_payer:"Payer", carte_annuler:"Annuler", carte_traitement:"Paiement en cours…", carte_verif:"Vérification du paiement…", carte_echec:"Le paiement a échoué. Vous n'avez pas été débité.", carte_indispo:"Paiement par carte indisponible.", rien_addition:"Aucune commande pour l'instant.",
-        dont_tva:"dont TVA", pourboire:"Pourboire", sans:"Sans", des:"dès",
+        dont_tva:"dont TVA", pourboire:"Pourboire", sans:"Sans", des:"dès", transparence:"Aucun frais ajouté : vous payez l'addition, plus le pourboire que vous choisissez (facultatif).",
         repartir:"Partager autrement", repartir_sous:"Réglez ce qu'il reste sur la table comme vous voulez :",
         rep_egal:"Partage égal", rep_libre:"Montant libre", nb_convives:"À combien partagez-vous ?",
         une_part:"Une part", payer_libre:"Payer ce montant", montant_ex:"ex. 20",
@@ -234,7 +234,7 @@ nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         ma_part:"my share", du:"Due", paye:"Paid", reste:"Left to pay", payer:"Pay",
         regle:"Settled ✓", en_attente:"Pending", total_table:"Left on the table",
         demo:"Demo payment (no real charge)", carte_titre:"Card payment", carte_payer:"Pay", carte_annuler:"Cancel", carte_traitement:"Processing…", carte_verif:"Checking payment…", carte_echec:"Payment failed. You were not charged.", carte_indispo:"Card payment unavailable.", rien_addition:"No orders yet.",
-        dont_tva:"incl. VAT", pourboire:"Tip", sans:"None", des:"from",
+        dont_tva:"incl. VAT", pourboire:"Tip", sans:"None", des:"from", transparence:"No fees added: you pay the bill, plus the tip you choose (optional).",
         repartir:"Split differently", repartir_sous:"Settle what's left on the table however you like:",
         rep_egal:"Split evenly", rep_libre:"Custom amount", nb_convives:"How many are splitting?",
         une_part:"One share", payer_libre:"Pay this amount", montant_ex:"e.g. 20",
@@ -563,6 +563,7 @@ async function chargerAddition(){
       }).join('');
       const tip = Math.round(c.reste_cents*pourboirePct/100);
       bloc = `<div class="tips">${tips}</div>
+        <div class="ligne" style="margin-top:8px;font-size:12px"><span>${t('transparence')}</span></div>
         <button class="gros" style="margin-top:10px" onclick="payer('${esc(c.convive)}',${c.reste_cents})">${t('payer')} · ${euro(c.reste_cents+tip)}</button>
         ${noteDemo()}`;
     }

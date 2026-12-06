@@ -2065,6 +2065,56 @@ def paiements_en_attente(restaurant_id: str, minutes: int = 5,
     return {"bloques": stockage.paiements_bloques(restaurant_id, max(1, min(minutes, 1440)))}
 
 
+def _frais_du_mois(restaurant_id: str, mois: str | None) -> tuple[str, list[dict]]:
+    """Relevé des encaissements en ligne d'un mois LOCAL (« AAAA-MM », défaut : mois courant),
+    chacun ventilé commission plateforme / frais carte estimés / net (S278)."""
+    cfg = (stockage.config_vente_publique(restaurant_id) or {}).get("cfg") or {}
+    tz = ZoneInfo(cfg.get("fuseau") or "Europe/Paris")
+    if mois is None:
+        mois = datetime.now(tz).strftime("%Y-%m")
+    try:
+        debut_local = datetime.strptime(mois, "%Y-%m").replace(tzinfo=tz)
+    except ValueError:
+        raise HTTPException(400, "Mois invalide (attendu AAAA-MM).")
+    fin_local = (debut_local + timedelta(days=32)).replace(day=1)
+    brut = stockage.encaissements_en_ligne(
+        restaurant_id, debut_local.astimezone(timezone.utc).isoformat(),
+        fin_local.astimezone(timezone.utc).isoformat())
+    s_bps, s_fixe = rail.frais_stripe_estimes()
+    lignes = []
+    for b in brut:
+        f = domaine.frais_paiement(b["brut_cents"], rail.commission_bps(), s_bps, s_fixe,
+                                    rail.stripe_a_charge_restaurant())
+        lignes.append({**b, **f, "date": datetime.fromisoformat(b["date"]).astimezone(tz)
+                       .strftime("%Y-%m-%d %H:%M")})
+    return mois, lignes
+
+
+@app.get("/restaurants/{restaurant_id}/frais")
+def frais(restaurant_id: str, mois: Optional[str] = None, compte_id: str = Depends(compte_actuel)):
+    """« Mes frais » : ce que coûtent les encaissements en ligne, par paiement et au total du
+    mois. Commission plateforme = réelle ; frais carte = estimation (le relevé Stripe fait foi).
+    Les paiements en espèces/démo n'ont aucun frais et n'apparaissent pas."""
+    _exige_resto(compte_id, restaurant_id)
+    m, lignes = _frais_du_mois(restaurant_id, mois)
+    s_bps, s_fixe = rail.frais_stripe_estimes()
+    return {"mois": m, "lignes": lignes, "total": domaine.synthese_frais(lignes),
+            "commission_bps": rail.commission_bps(),
+            "stripe_estime": {"bps": s_bps, "fixe_cents": s_fixe,
+                              "a_charge_restaurant": rail.stripe_a_charge_restaurant()},
+            "client_paie_des_frais": False}
+
+
+@app.get("/restaurants/{restaurant_id}/frais/export")
+def frais_export(restaurant_id: str, mois: Optional[str] = None,
+                 compte_id: str = Depends(compte_actuel)):
+    """Export CSV des frais du mois (tableur, expert-comptable)."""
+    _exige_resto(compte_id, restaurant_id)
+    m, lignes = _frais_du_mois(restaurant_id, mois)
+    return Response(domaine.csv_frais(lignes), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="frais-{m}.csv"'})
+
+
 @app.get("/r/{restaurant_id}/vente/suivi/{code}")
 def vente_suivi(restaurant_id: str, code: str):
     """Suivi d'UNE commande, par son code secret. Aucune autre vente n'est accessible."""

@@ -40,6 +40,20 @@ def commission_bps() -> int:
         return 0
 
 
+def frais_stripe_estimes() -> tuple[int, int]:
+    """(points de base, fixe en centimes) des frais de traitement carte, ESTIMÉS (S278)."""
+    try:
+        return (max(0, int(os.getenv("RESTAURANT_STRIPE_BPS", "150"))),
+                max(0, int(os.getenv("RESTAURANT_STRIPE_FIXE_CENTS", "25"))))
+    except ValueError:
+        return 150, 25
+
+
+def stripe_a_charge_restaurant() -> bool:
+    """Qui supporte les frais carte ? Par défaut la plateforme (fees_collector=application)."""
+    return os.getenv("RESTAURANT_FRAIS_STRIPE_A_CHARGE", "plateforme").strip().lower() == "restaurant"
+
+
 def _entetes() -> dict:
     return {"X-API-Key": _cle() or ""}
 
