@@ -68,6 +68,10 @@ def init() -> None:
             CREATE INDEX IF NOT EXISTS idx_contrib_cagnotte ON contributions(cagnotte_id);
             """
         )
+        try:   # S277 : remboursement partiel (montant déjà rendu)
+            c.execute("ALTER TABLE paiements ADD COLUMN rembourse_cents INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
 
 
 # Schéma prêt dès l'import (idempotent) : robuste même sans événement de démarrage (TestClient).
@@ -83,7 +87,8 @@ def _paiement_dict(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "compte_id": r["compte_id"], "ref_externe": r["ref_externe"],
             "montant_cents": r["montant_cents"], "commission_cents": r["commission_cents"],
             "net_cents": r["net_cents"], "devise": r["devise"], "statut": r["statut"],
-            "description": r["description"] or "", "cree_le": r["cree_le"], "maj_le": r["maj_le"]}
+            "description": r["description"] or "", "cree_le": r["cree_le"], "maj_le": r["maj_le"],
+            "rembourse_cents": r["rembourse_cents"]}
 
 
 # ── Comptes connectés (vendeurs) ─────────────────────────────────
@@ -163,6 +168,17 @@ def maj_statut_paiement(paiement_id: str, statut: str, ref_externe: str | None =
         else:
             c.execute("UPDATE paiements SET statut=?, maj_le=? WHERE id=?",
                       (statut, _maintenant(), paiement_id))
+
+
+def ajouter_remboursement(paiement_id: str, montant_cents: int, total: bool) -> None:
+    """Cumule un remboursement ; un remboursement du solde bascule le paiement en `rembourse`."""
+    with _conn() as c:
+        if total:
+            c.execute("UPDATE paiements SET rembourse_cents=montant_cents, statut='rembourse', "
+                      "maj_le=? WHERE id=?", (_maintenant(), paiement_id))
+        else:
+            c.execute("UPDATE paiements SET rembourse_cents=rembourse_cents+?, maj_le=? WHERE id=?",
+                      (montant_cents, _maintenant(), paiement_id))
 
 
 def paiement_par_ref(ref_externe: str) -> dict | None:

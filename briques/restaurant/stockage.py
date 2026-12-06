@@ -1591,6 +1591,31 @@ def paiements_attente_ouverts() -> list[dict]:
             "SELECT * FROM paiements_attente WHERE statut='attente'").fetchall()]
 
 
+def restaurants_ids() -> list[str]:
+    with _conn() as c:
+        return [r["id"] for r in c.execute("SELECT id FROM restaurants").fetchall()]
+
+
+def paiements_bloques(restaurant_id: str, minutes: int) -> list[dict]:
+    """Paiements carte encore « en attente » depuis plus de `minutes` (client parti sans payer,
+    ou rail en panne) — pour alerter le restaurateur (S277)."""
+    limite = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    with _conn() as c:
+        ventes = [{"type": "vente", "id": r["id"], "numero": r["numero"],
+                   "montant_cents": r["total_cents"], "depuis": r["cree_le"]}
+                  for r in c.execute(
+                      "SELECT id, numero, total_cents, cree_le FROM ventes WHERE restaurant_id=? "
+                      "AND statut='attente_paiement' AND rail_paiement_id IS NOT NULL AND cree_le<?",
+                      (restaurant_id, limite)).fetchall()]
+        tables = [{"type": "table", "id": r["id"], "table_id": r["table_id"],
+                   "montant_cents": r["charge_cents"], "depuis": r["cree_le"]}
+                  for r in c.execute(
+                      "SELECT id, table_id, charge_cents, cree_le FROM paiements_attente "
+                      "WHERE restaurant_id=? AND statut='attente' AND cree_le<?",
+                      (restaurant_id, limite)).fetchall()]
+    return ventes + tables
+
+
 def clore_paiement_attente(attente_id: str, statut: str) -> bool:
     """Passe 'attente' → 'regle'/'annule', UNE seule fois (True pour le seul appel gagnant) :
     deux confirmations simultanées (client + réconciliateur) ne soldent jamais deux fois."""

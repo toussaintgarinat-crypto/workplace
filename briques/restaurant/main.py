@@ -87,6 +87,8 @@ async def _demarrer_reconciliateur():
 
 _LOG = logging.getLogger("restaurant.paiements")
 RECONCILIATION_PERIODE_S = 20
+ALERTE_ATTENTE_MIN = 5
+_ALERTES_VUES: set = set()      # une alerte log par paiement bloqué
 
 
 async def reconcilier_paiements() -> int:
@@ -101,6 +103,12 @@ async def reconcilier_paiements() -> int:
             n += 1
         except Exception as e:                        # noqa: BLE001
             _LOG.warning(f"[S275] réconciliation vente {v['id']} : {type(e).__name__}")
+    for r in await asyncio.to_thread(stockage.restaurants_ids):
+        for b in await asyncio.to_thread(stockage.paiements_bloques, r, ALERTE_ATTENTE_MIN):
+            if b["id"] not in _ALERTES_VUES:
+                _ALERTES_VUES.add(b["id"])
+                _LOG.warning(f"[S277] paiement carte bloqué > {ALERTE_ATTENTE_MIN} min "
+                             f"({b['type']} {b['id']}, resto {r}).")
     for a in await asyncio.to_thread(stockage.paiements_attente_ouverts):
         try:
             await _finaliser_paiement_table(a)
@@ -1404,9 +1412,11 @@ async def _finaliser_paiement_table(a: dict) -> str:
             await asyncio.to_thread(rail.rembourser, a["rail_paiement_id"])   # plus rien à devoir
         elif res["montant_cents"] + a["pourboire_cents"] < a["charge_cents"]:
             # Reste plus faible que prévu (un autre convive a payé entre-temps) : l'écart est
-            # signalé au restaurateur dans les logs, le remboursement partiel n'existe pas au rail.
-            _LOG.warning(f"[S275] paiement {a['rail_paiement_id']} : {a['charge_cents']} débités, "
-                  f"{res['montant_cents'] + a['pourboire_cents']} imputés (à régulariser).")
+            # rendu au client par un remboursement PARTIEL (S277) ; s'il échoue, il est loggé.
+            ecart = a["charge_cents"] - (res["montant_cents"] + a["pourboire_cents"])
+            if not await asyncio.to_thread(rail.rembourser, a["rail_paiement_id"], ecart):
+                _LOG.warning(f"[S277] paiement {a['rail_paiement_id']} : {ecart} cts à rembourser "
+                             "(remboursement partiel refusé — à régulariser).")
         await _diffuser_paiement_table(a["restaurant_id"], a["table_id"],
                                        stockage.etat_table(a["restaurant_id"], a["table_id"]))
         return "regle"
@@ -2011,6 +2021,36 @@ async def vente_confirmer(request: Request, restaurant_id: str, code: str):
         raise HTTPException(404, "Commande introuvable.")
     etat = await _finaliser_vente(v)
     return {"etat": etat}
+
+
+@app.post("/r/{restaurant_id}/vente/suivi/{code}/abandonner")
+async def vente_abandonner(request: Request, restaurant_id: str, code: str):
+    """Le client ferme la fenêtre de carte (S277) : on annule le paiement ouvert au rail et on
+    rend le stock tout de suite, sans attendre l'expiration. Si la carte est déjà passée (course),
+    la commande est confirmée normalement : l'argent a bougé."""
+    _limiter_vente(request, "abandonner", 60)
+    v = stockage.vente_rail_par_code(restaurant_id, code)
+    if not v:
+        raise HTTPException(404, "Commande introuvable.")
+    if v["statut"] == "attente_paiement" and v.get("rail_paiement_id"):
+        p = await asyncio.to_thread(rail.annuler_paiement, v["rail_paiement_id"])
+        if p is not None and p.get("statut") != "paye":
+            await asyncio.to_thread(stockage.abandonner_vente, v["id"])
+            await _diffuser_carte_modifiee(restaurant_id, {"type": "carte_modifiee"})
+        else:
+            await _finaliser_vente(v)        # payée entre-temps, ou rail injoignable → on attend
+    v2 = stockage.vente_rail_par_code(restaurant_id, code) or v
+    return {"etat": "annulee" if v2["statut"] == "annulee" else
+            ("attente" if v2["statut"] == "attente_paiement" else "payee")}
+
+
+@app.get("/restaurants/{restaurant_id}/paiements/en-attente")
+def paiements_en_attente(restaurant_id: str, minutes: int = 5,
+                         compte_id: str = Depends(compte_actuel)):
+    """Paiements carte bloqués en « attente » depuis plus de `minutes` (défaut 5) — pour le
+    back-office du restaurateur (client parti sans payer, rail en panne)."""
+    _exige_resto(compte_id, restaurant_id)
+    return {"bloques": stockage.paiements_bloques(restaurant_id, max(1, min(minutes, 1440)))}
 
 
 @app.get("/r/{restaurant_id}/vente/suivi/{code}")

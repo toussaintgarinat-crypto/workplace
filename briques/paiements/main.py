@@ -18,7 +18,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import domaine
 import fournisseurs
@@ -226,16 +226,27 @@ def annuler_paiement(paiement_id: str, sol: str = Depends(solution_actuelle)):
     return p
 
 
+class RemboursementEntree(BaseModel):
+    montant_cents: Optional[int] = Field(default=None, gt=0)   # absent = remboursement du solde
+
+
 @app.post("/paiements/{paiement_id}/rembourser")
-def rembourser(paiement_id: str, sol: str = Depends(solution_actuelle)):
-    """Rembourse un paiement encaissé (transition gardée : seul un paiement PAYÉ peut l'être)."""
+def rembourser(paiement_id: str, corps: Optional[RemboursementEntree] = None,
+               sol: str = Depends(solution_actuelle)):
+    """Rembourse un paiement encaissé (seul un paiement PAYÉ peut l'être). Sans montant : tout le
+    solde. Avec `montant_cents` : remboursement PARTIEL (cumulable, jamais au-delà du payé) ; le
+    paiement reste `paye` tant qu'il reste du solde, et passe `rembourse` quand tout est rendu."""
     p = stockage.lire_paiement(sol, paiement_id)
     if not p:
         raise HTTPException(404, "Paiement introuvable.")
     if not domaine.transition_paiement_permise(p["statut"], domaine.PAIEMENT_REMBOURSE):
         raise HTTPException(409, f"Remboursement impossible depuis l'état « {p['statut']} ».")
-    fournisseurs.fournisseur().rembourser(p)
-    stockage.maj_statut_paiement(paiement_id, domaine.PAIEMENT_REMBOURSE)
+    reste = p["montant_cents"] - p["rembourse_cents"]
+    montant = corps.montant_cents if corps and corps.montant_cents is not None else reste
+    if montant > reste:
+        raise HTTPException(409, f"Montant supérieur au solde remboursable ({reste} cts).")
+    fournisseurs.fournisseur().rembourser(p, None if montant == reste else montant)
+    stockage.ajouter_remboursement(paiement_id, montant, total=(montant == reste))
     return stockage.lire_paiement(sol, paiement_id)
 
 

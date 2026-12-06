@@ -116,12 +116,14 @@ def annuler_paiement(paiement_id: str) -> dict | None:
         return None
 
 
-def rembourser(paiement_id: str) -> bool:
-    """Rembourse un paiement payé (ex. la commande ne peut plus être honorée). True si fait."""
+def rembourser(paiement_id: str, montant_cents: int | None = None) -> bool:
+    """Rembourse un paiement payé (ex. la commande ne peut plus être honorée). Sans montant :
+    tout le solde ; avec `montant_cents` : remboursement PARTIEL (S277). True si fait."""
     base = _base()
     try:
         with httpx.Client(timeout=_TIMEOUT) as cl:
-            r = cl.post(f"{base}/paiements/{paiement_id}/rembourser", headers=_entetes())
+            r = cl.post(f"{base}/paiements/{paiement_id}/rembourser", headers=_entetes(),
+                        json={"montant_cents": int(montant_cents)} if montant_cents else None)
         return r.status_code == 200
     except httpx.HTTPError:
         return False

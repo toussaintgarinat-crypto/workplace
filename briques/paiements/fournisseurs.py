@@ -93,7 +93,7 @@ class Mock:
                 "mode": "mock",
                 "message": "Paiement SIMULÉ (mock) : aucun débit, aucun virement réel."}
 
-    def rembourser(self, paiement: dict) -> dict:
+    def rembourser(self, paiement: dict, montant_cents: int | None = None) -> dict:
         return {"ref_externe": _ref("re_mock"), "statut": domaine.PAIEMENT_REMBOURSE, "mode": "mock"}
 
     def statut_paiement(self, paiement: dict) -> str:
@@ -209,9 +209,11 @@ class Stripe:
         except Exception:                    # déjà payé/annulé : rien à faire, l'état se relit
             pass
 
-    def rembourser(self, paiement: dict) -> dict:
-        r = self._stripe.Refund.create(payment_intent=paiement["ref_externe"],
-                                       refund_application_fee=True)
+    def rembourser(self, paiement: dict, montant_cents: int | None = None) -> dict:
+        args = {"payment_intent": paiement["ref_externe"], "refund_application_fee": True}
+        if montant_cents is not None:      # partiel ; absent = tout le solde
+            args["amount"] = int(montant_cents)
+        r = self._stripe.Refund.create(**args)
         return {"ref_externe": r.id, "statut": domaine.PAIEMENT_REMBOURSE, "mode": "stripe"}
 
 

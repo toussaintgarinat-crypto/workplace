@@ -78,6 +78,7 @@ PUBLIQUES = {
     ("POST", "/t/{code}/payer/{attente_id}/confirmer"): "client : sa table, relit le rail (S275)",
     ("POST", "/t/{code}/payer/{attente_id}/abandonner"): "client : sa table (S275)",
     ("POST", "/r/{restaurant_id}/vente/suivi/{code}/confirmer"): "client : code secret, relit le rail (S275)",
+    ("POST", "/r/{restaurant_id}/vente/suivi/{code}/abandonner"): "client : code secret, annule le paiement ouvert (S277)",
     ("POST", "/t/{code}/nommer"): "client : sa table",
     ("GET", "/t/{code}/resume"): "client : sa table",
     ("POST", "/t/{code}/avis"): "client : sa table",

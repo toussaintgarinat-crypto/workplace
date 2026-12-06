@@ -39,9 +39,11 @@ class RailStripe:
             self.paiements[pid]["statut"] = "echoue"
         return dict(self.paiements[pid])
 
-    def rembourser(self, pid):
+    def rembourser(self, pid, montant_cents=None):
         self.rembourses.append(pid)
-        self.paiements[pid]["statut"] = "rembourse"
+        self.partiels = getattr(self, "partiels", []) + ([montant_cents] if montant_cents else [])
+        if not montant_cents:
+            self.paiements[pid]["statut"] = "rembourse"
         return True
 
     def payer(self, pid):
@@ -191,3 +193,52 @@ def test_table_confirmer_exige_la_bonne_table(rail):
     h2, code2, _ = _resto_avec_table_commandee()
     a = client.post(f"/t/{code}/payer", json={"convive": "Marc"}).json()["attente_id"]
     assert client.post(f"/t/{code2}/payer/{a}/confirmer").status_code == 404
+
+
+# ── S277 : abandon de vente, remboursement partiel, alerte ───────────────────────
+def test_vente_abandon_annule_le_paiement_et_rend_le_stock_tout_de_suite(rail):
+    h, resto, burger, _ = _monde()
+    j = _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche").json()
+    r = client.post(f"/r/{resto}/vente/suivi/{j['code_suivi']}/abandonner").json()
+    assert r["etat"] == "annulee" and rail.paiements["pay_1"]["statut"] == "echoue"
+    assert not _cuisine(h, resto)
+    # Idempotent, et le client peut recommander (stock rendu).
+    assert client.post(f"/r/{resto}/vente/suivi/{j['code_suivi']}/abandonner").json()["etat"] == "annulee"
+    assert _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche").status_code == 200
+
+
+def test_vente_abandon_apres_paiement_est_honore(rail):
+    h, resto, burger, _ = _monde()
+    j = _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche").json()
+    rail.payer("pay_1")                                   # course : payé avant l'abandon
+    assert client.post(f"/r/{resto}/vente/suivi/{j['code_suivi']}/abandonner").json()["etat"] == "payee"
+    assert len(_cuisine(h, resto)) == 1
+
+
+def test_vente_abandon_rail_injoignable_attend(rail):
+    h, resto, burger, _ = _monde()
+    j = _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche").json()
+    rail.indisponible = True
+    assert client.post(f"/r/{resto}/vente/suivi/{j['code_suivi']}/abandonner").json()["etat"] == "attente"
+
+
+def test_table_ecart_rembourse_en_partiel(rail, monkeypatch):
+    h, code, rid = _resto_avec_table_commandee()
+    a = client.post(f"/t/{code}/payer", json={"convive": "Marc", "pourboire_cents": 0}).json()["attente_id"]
+    vrai = stockage.enregistrer_paiement
+    monkeypatch.setattr(stockage, "enregistrer_paiement",
+                        lambda *a_, **k: {**vrai(*a_, **k), "montant_cents": 1500})   # reste plus faible
+    rail.payer("pay_1")
+    client.post(f"/t/{code}/payer/{a}/confirmer")
+    assert rail.partiels == [500]                          # 2000 débités - 1500 imputés
+
+
+def test_paiements_bloques_listes_pour_le_restaurateur(rail, monkeypatch):
+    h, resto, burger, _ = _monde()
+    _commander(resto, [(burger["id"], 1)], mode="livraison", adresse="proche")
+    assert client.get(f"/restaurants/{resto}/paiements/en-attente", headers=h).json()["bloques"] == []
+    monkeypatch.setattr(stockage, "paiements_bloques", stockage.paiements_bloques)
+    b = stockage.paiements_bloques(resto, 0)               # seuil nul : tout ce qui attend
+    assert len(b) == 1 and b[0]["type"] == "vente"
+    assert client.get(f"/restaurants/{resto}/paiements/en-attente?minutes=1", headers=h).status_code == 200
+    assert client.get(f"/restaurants/{resto}/paiements/en-attente").status_code in (401, 403)
