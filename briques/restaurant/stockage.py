@@ -314,6 +314,8 @@ def _conn() -> sqlite3.Connection:
             c.execute(f"ALTER TABLE reservations ADD COLUMN {col} {typ}")   # S279b
     if "fidelite_cfg" not in _colonnes("restaurants"):
         c.execute("ALTER TABLE restaurants ADD COLUMN fidelite_cfg TEXT NOT NULL DEFAULT '{}'")   # S280
+    if "prep_min" not in _colonnes("plats"):
+        c.execute("ALTER TABLE plats ADD COLUMN prep_min INTEGER")   # S282b : minutes/portion, NULL = défaut
     if "avis_cfg" not in _colonnes("restaurants"):
         c.execute("ALTER TABLE restaurants ADD COLUMN avis_cfg TEXT NOT NULL DEFAULT '{}'")   # S282
     if "resa_cfg" not in _colonnes("restaurants"):
@@ -726,13 +728,24 @@ def _plat_dict(r: sqlite3.Row) -> dict:
             "station": (r["station"] if "station" in r.keys() else None) or "cuisine",
             "service": (r["service"] if "service" in r.keys() else None) or "plat",
             "disponible": bool(r["disponible"]), "plat_du_jour": bool(r["plat_du_jour"]),
-            "ordre": r["ordre"]}
+            "ordre": r["ordre"],
+            "prep_min": r["prep_min"] if "prep_min" in r.keys() else None}
+
+
+def _normaliser_prep(v) -> int | None:
+    """Minutes de préparation d'UNE portion : 1 à 240 ; vide/invalide = None (réglage général)."""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= 240 else None
 
 
 def creer_plat(compte_id: str, restaurant_id: str, nom: str, description: str = "",
                prix_cents: int = 0, photo: str = "", plat_du_jour: bool = False,
                categorie: str = "", formats=None, stock=None,
-               station: str = "", service: str = "") -> dict | None:
+               station: str = "", service: str = "", prep_min=None) -> dict | None:
+    prep_min = _normaliser_prep(prep_min)
     station = domaine.normaliser_station(station, categorie)
     service = domaine.normaliser_service(service, categorie)
     formats = _normaliser_formats(formats)
@@ -748,11 +761,11 @@ def creer_plat(compte_id: str, restaurant_id: str, nom: str, description: str = 
                            (restaurant_id,)).fetchone()[0])
         c.execute("""INSERT INTO plats (id, restaurant_id, nom, description, prix_cents, photo,
                      categorie, formats, stock, station, service, disponible, plat_du_jour,
-                     ordre, cree_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     ordre, cree_le, prep_min) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                   (pid, restaurant_id, nom.strip() or "Plat", description.strip(),
                    max(0, int(prix_cents)), photo.strip(), (categorie or "").strip(),
                    json.dumps(formats, ensure_ascii=False), stock, station, service,
-                   1, 1 if plat_du_jour else 0, ordre, _maintenant()))
+                   1, 1 if plat_du_jour else 0, ordre, _maintenant(), prep_min))
         r = c.execute("SELECT * FROM plats WHERE id=?", (pid,)).fetchone()
     return _plat_dict(r)
 
@@ -811,17 +824,19 @@ def maj_plat(compte_id: str, restaurant_id: str, plat_id: str, champs: dict) -> 
         if "service" in champs and champs["service"] is not None:
             d["service"] = domaine.normaliser_service(champs["service"], d["categorie"])
         # Stock : présent dans `champs` ⇒ on l'applique, y compris None (= réappro illimité).
+        if "prep_min" in champs:
+            d["prep_min"] = _normaliser_prep(champs["prep_min"])
         if "stock" in champs:
             d["stock"] = _normaliser_stock(champs["stock"])
             d["epuise"] = d["stock"] is not None and d["stock"] <= 0
         c.execute("""UPDATE plats SET nom=?, description=?, prix_cents=?, photo=?,
                      categorie=?, formats=?, stock=?, station=?, service=?, disponible=?,
-                     plat_du_jour=? WHERE id=? AND restaurant_id=?""",
+                     plat_du_jour=?, prep_min=? WHERE id=? AND restaurant_id=?""",
                   (d["nom"], d["description"], d["prix_cents"], d["photo"], d["categorie"],
                    json.dumps(d["formats"], ensure_ascii=False), d["stock"],
                    d["station"], d["service"],
                    1 if d["disponible"] else 0, 1 if d["plat_du_jour"] else 0,
-                   plat_id, restaurant_id))
+                   d["prep_min"], plat_id, restaurant_id))
     return d
 
 
@@ -1679,28 +1694,32 @@ def paiements_attente_ouverts() -> list[dict]:
             "SELECT * FROM paiements_attente WHERE statut='attente'").fetchall()]
 
 
-def charge_postes(restaurant_id: str) -> dict:
+def charge_postes(restaurant_id: str, defaut: int | None = None) -> dict:
     """Portions encore EN PRÉPARATION par poste (cuisine/bar) : commandes sur place ET ventes
-    payées à emporter/livrer. Sert au délai de retrait dynamique (S277b)."""
+    payées à emporter/livrer. Sert au délai de retrait dynamique (S277b). Avec `defaut` (minutes
+    par portion), renvoie des MINUTES de travail : temps propre à chaque plat, sinon `defaut` (S282b)."""
+    poids = "COALESCE(p.prep_min, ?)" if defaut is not None else "1"
     with _conn() as c:
         rows = c.execute(
-            "SELECT cmd.station AS st, COALESCE(SUM(l.quantite),0) AS n FROM commandes cmd "
-            "JOIN lignes l ON l.commande_id=cmd.id LEFT JOIN ventes v ON v.id=cmd.vente_id "
+            f"SELECT cmd.station AS st, COALESCE(SUM(l.quantite*{poids}),0) AS n FROM commandes cmd "
+            "JOIN lignes l ON l.commande_id=cmd.id LEFT JOIN plats p ON p.id=l.plat_id "
+            "LEFT JOIN ventes v ON v.id=cmd.vente_id "
             "WHERE cmd.restaurant_id=? AND cmd.statut='en_cuisine' "
             "AND (cmd.vente_id IS NULL OR v.statut='en_preparation') GROUP BY cmd.station",
-            (restaurant_id,)).fetchall()
+            ((defaut,) if defaut is not None else ()) + (restaurant_id,)).fetchall()
     return {r["st"]: int(r["n"]) for r in rows}
 
 
-def portions_par_poste(restaurant_id: str, items: list[dict]) -> dict:
+def portions_par_poste(restaurant_id: str, items: list[dict], defaut: int | None = None) -> dict:
     """Portions d'une commande à venir, par poste (selon la station de chaque plat)."""
     out: dict = {}
     with _conn() as c:
         for it in items:
-            r = c.execute("SELECT station FROM plats WHERE id=? AND restaurant_id=?",
+            r = c.execute("SELECT station, prep_min FROM plats WHERE id=? AND restaurant_id=?",
                           (it.get("plat_id"), restaurant_id)).fetchone()
             st = (r["station"] if r else None) or "cuisine"
-            out[st] = out.get(st, 0) + max(0, int(it.get("quantite") or 0))
+            poids = 1 if defaut is None else ((r["prep_min"] if r else None) or defaut)
+            out[st] = out.get(st, 0) + max(0, int(it.get("quantite") or 0)) * poids
     return out
 
 

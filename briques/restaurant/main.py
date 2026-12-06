@@ -375,6 +375,7 @@ class PlatEntree(BaseModel):
     stock: Optional[int] = None        # unités restantes ; None = stock illimité (défaut)
     station: str = ""                  # cuisine | bar ; vide = déduit de la catégorie
     service: str = ""                  # entree | plat | dessert ; vide = déduit de la catégorie
+    prep_min: Optional[int] = None     # minutes pour préparer UNE portion ; vide = réglage général
 
 
 class MajPlat(BaseModel):
@@ -389,6 +390,7 @@ class MajPlat(BaseModel):
     stock: Optional[int] = None        # réappro : entier = unités ; null = repasser en illimité
     station: Optional[str] = None      # cuisine | bar
     service: Optional[str] = None      # entree | plat | dessert
+    prep_min: Optional[int] = None     # minutes/portion ; null = repasser au réglage général
 
 
 class ReordonnerPlats(BaseModel):
@@ -803,7 +805,7 @@ def creer_plat(restaurant_id: str, corps: PlatEntree, compte_id: str = Depends(c
     _exige_resto(compte_id, restaurant_id)
     p = stockage.creer_plat(compte_id, restaurant_id, corps.nom, corps.description,
                             corps.prix_cents, corps.photo, corps.plat_du_jour, corps.categorie,
-                            corps.formats, corps.stock, corps.station, corps.service)
+                            corps.formats, corps.stock, corps.station, corps.service, corps.prep_min)
     if not p:
         raise HTTPException(404, "Restaurant introuvable.")
     return p
@@ -1892,7 +1894,7 @@ def _delai_min(cfg: dict, mode: str, charge: dict | None = None,
     """Délai avant retrait/livraison : préparation de base (`prep_min`, plancher) OU la charge
     réelle des postes si elle est plus longue (sur place + autres ventes + cette commande,
     S277b), puis le trajet pour une livraison."""
-    prep = max(cfg.get("prep_min") or 0, vd.delai_cuisine_min(cfg, charge or {}, propres))
+    prep = max(cfg.get("prep_min") or 0, vd.delai_cuisine_min(cfg, charge or {}, propres, en_minutes=True))
     return prep + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
 
 
@@ -1918,7 +1920,7 @@ def vente_info(restaurant_id: str):
     maintenant = _maintenant_local(cfg)
     ouvert = (not cfg["en_pause"]) and vd.ouvert_a(cfg["horaires"], maintenant)
     pay = _paiement_en_ligne(restaurant_id)
-    charge = stockage.charge_postes(restaurant_id)
+    charge = stockage.charge_postes(restaurant_id, cfg["min_par_plat"])
     return {
         "restaurant": {"nom": info["nom"], "devise": info["devise"]},
         "modes": {"emporter": cfg["emporter_actif"], "livraison": cfg["livraison_actif"]},
@@ -1996,8 +1998,8 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     maintenant = _maintenant_local(cfg)
     items = [l.model_dump() for l in corps.plats]
     # Délai RÉEL : la charge des postes (sur place + autres ventes) et cette commande comptent.
-    delai = _delai_min(cfg, mode, stockage.charge_postes(restaurant_id),
-                       stockage.portions_par_poste(restaurant_id, items))
+    delai = _delai_min(cfg, mode, stockage.charge_postes(restaurant_id, cfg["min_par_plat"]),
+                       stockage.portions_par_poste(restaurant_id, items, cfg["min_par_plat"]))
     if corps.creneau:
         permis = [_iso_local(d) for d in vd.creneaux(cfg["horaires"], maintenant, delai)]
         if corps.creneau not in permis:

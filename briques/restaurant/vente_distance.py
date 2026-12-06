@@ -173,12 +173,15 @@ def frais_livraison(cfg: dict, sous_total_cents: int) -> int:
     return cfg.get("frais_cents") or 0
 
 
-def delai_cuisine_min(cfg: dict, charge: dict, propres: dict | None = None) -> int:
+def delai_cuisine_min(cfg: dict, charge: dict, propres: dict | None = None,
+                      en_minutes: bool = False) -> int:
     """Temps d'attente dû à la CHARGE des postes (S277b). `charge` et `propres` : portions par
     station (cuisine/bar) — déjà en préparation (sur place + autres ventes) et celles de la
     commande demandée. Les stations travaillent en parallèle : le délai est celui de la plus
     chargée ; `cuisiniers` divise le travail de chaque poste. Renvoie des minutes arrondies au-dessus."""
-    par_plat = cfg.get("min_par_plat") or 0
+    # S282b : `en_minutes` = les charges sont déjà des MINUTES de travail (temps propre à chaque
+    # plat, sinon `min_par_plat`) ; sinon ce sont des portions à multiplier par `min_par_plat`.
+    par_plat = 1 if en_minutes else (cfg.get("min_par_plat") or 0)
     eq = max(1, cfg.get("cuisiniers") or 1)
     pire = 0.0
     for st in set(charge) | set(propres or {}):
