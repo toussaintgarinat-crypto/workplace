@@ -209,6 +209,37 @@ def _conn() -> sqlite3.Connection:
             fournisseur_id TEXT, cree_le TEXT);
         CREATE INDEX IF NOT EXISTS idx_prod_resto ON produits(restaurant_id);
 
+
+        -- S284 — hygiène (HACCP) : relevés de température, plan de nettoyage, lots/DLC.
+        CREATE TABLE IF NOT EXISTS hy_appareils (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL, type TEXT NOT NULL,
+            temp_min REAL NOT NULL, temp_max REAL NOT NULL, frequence_h INTEGER NOT NULL DEFAULT 12,
+            actif INTEGER NOT NULL DEFAULT 1, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_hy_app ON hy_appareils(restaurant_id);
+        CREATE TABLE IF NOT EXISTS hy_releves (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, appareil_id TEXT NOT NULL,
+            appareil_nom TEXT, valeur REAL NOT NULL, conforme INTEGER NOT NULL, par TEXT DEFAULT '',
+            action_corrective TEXT DEFAULT '', alerte TEXT DEFAULT '', cree_le TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_hy_rel ON hy_releves(appareil_id, cree_le);
+        CREATE TABLE IF NOT EXISTS hy_taches (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, nom TEXT NOT NULL, zone TEXT DEFAULT '',
+            frequence TEXT NOT NULL, actif INTEGER NOT NULL DEFAULT 1, cree_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_hy_tac ON hy_taches(restaurant_id);
+        CREATE TABLE IF NOT EXISTS hy_nettoyages (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, tache_id TEXT NOT NULL, tache_nom TEXT,
+            par TEXT DEFAULT '', note TEXT DEFAULT '', cree_le TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_hy_net ON hy_nettoyages(tache_id, cree_le);
+        CREATE TABLE IF NOT EXISTS hy_lots (
+            id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, produit TEXT NOT NULL,
+            fournisseur TEXT DEFAULT '', numero_lot TEXT DEFAULT '', origine TEXT DEFAULT '',
+            quantite TEXT DEFAULT '', dlc TEXT, jours_apres_ouverture INTEGER, dlc_ouverture TEXT,
+            ouvert_le TEXT, statut TEXT NOT NULL DEFAULT 'en_stock', lu_par_ia INTEGER NOT NULL DEFAULT 0,
+            par TEXT DEFAULT '', recu_le TEXT NOT NULL, cloture_le TEXT);
+        CREATE INDEX IF NOT EXISTS idx_hy_lot ON hy_lots(restaurant_id, statut);
+        -- Une alerte par (objet, jour) : jamais de pluie de mails, résultat par canal conservé.
+        CREATE TABLE IF NOT EXISTS hy_alertes (
+            cle TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, texte TEXT, resultat TEXT, cree_le TEXT);
+
         CREATE TABLE IF NOT EXISTS recettes (
             plat_id TEXT NOT NULL, produit_id TEXT NOT NULL, quantite REAL NOT NULL,
             PRIMARY KEY (plat_id, produit_id));

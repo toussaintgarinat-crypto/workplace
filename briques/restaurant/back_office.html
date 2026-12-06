@@ -85,6 +85,7 @@
 <!-- Socle « manipulation directe » (S102) : menu contextuel (clic droit / appui long)
      + modale de confirmation, servi par la brique restaurant. -->
 <script src="/manipulation_directe.js"></script>
+<script src="/hygiene_ui.js"></script>
 </head>
 <body>
 
@@ -125,6 +126,7 @@
     <button data-o="bar"></button>
     <button data-o="salle"></button>
     <button data-o="stock"></button>
+    <button data-o="hygiene"></button>
     <button data-o="livraison"></button>
     <button data-o="equipe"></button>
     <button data-o="resa"></button>
@@ -230,7 +232,7 @@ const T = {
  }
 };
 
-Object.assign(T.fr, {o_stock:"Stock", st_produits:"Produits", st_four:"Fournisseurs", st_recettes:"Recettes", st_cmd:"Commandes fournisseurs",
+Object.assign(T.fr, {o_stock:"Stock", o_hygiene:"Hygiène", st_produits:"Produits", st_four:"Fournisseurs", st_recettes:"Recettes", st_cmd:"Commandes fournisseurs",
   st_aide:"Les produits (kg, L, caisses…) se décomptent tout seuls selon les recettes des plats commandés. Cela sert à préparer vos commandes fournisseurs ; la disponibilité d'un plat reste réglée par les portions du jour de la cuisine.",
   st_nom:"Nom", st_unite:"Unité", st_stock:"Stock", st_seuil:"Seuil d'alerte", st_lot:"Lot de commande (ex. caisse de 12)", st_four1:"Fournisseur", st_aucun:"— aucun —",
   st_ajouter:"Ajouter", st_conso:"conso/jour", st_recu:"Réception", st_perte:"Perte", st_inv:"Inventaire", st_qte:"Quantité ?", st_suppr:"Supprimer",
@@ -240,7 +242,7 @@ Object.assign(T.fr, {o_stock:"Stock", st_produits:"Produits", st_four:"Fournisse
   st_bons:"Commandes passées", st_texte:"Texte à envoyer", st_csv:"CSV", st_recue:"Marquer reçue (stock +)", st_annuler:"Annuler", st_copier:"Copier",
   st_recette_aide:"Quantité de chaque produit pour UNE portion du plat.", st_enreg:"Enregistrer", st_ajout_ligne:"+ ingrédient", st_ok:"Enregistré.",
   st_s:{validee:"En attente de livraison", recue:"Reçue", annulee:"Annulée"}, st_vide:"Aucun élément." });
-Object.assign(T.en, {o_stock:"Stock", st_produits:"Products", st_four:"Suppliers", st_recettes:"Recipes", st_cmd:"Supplier orders",
+Object.assign(T.en, {o_stock:"Stock", o_hygiene:"Hygiene", st_produits:"Products", st_four:"Suppliers", st_recettes:"Recipes", st_cmd:"Supplier orders",
   st_aide:"Products (kg, L, cases…) are deducted automatically from the recipes of ordered dishes. This prepares supplier orders; a dish's availability is still set by the kitchen's daily portions.",
   st_nom:"Name", st_unite:"Unit", st_stock:"Stock", st_seuil:"Alert threshold", st_lot:"Order lot (e.g. case of 12)", st_four1:"Supplier", st_aucun:"— none —",
   st_ajouter:"Add", st_conso:"use/day", st_recu:"Receipt", st_perte:"Loss", st_inv:"Stocktake", st_qte:"Quantity?", st_suppr:"Delete",
@@ -296,7 +298,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', livraison:'o_livraison', equipe:'o_equipe', resa:'o_resa', fidelite:'o_fidelite', caisse:'o_caisse', frais:'o_frais', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', hygiene:'o_hygiene', livraison:'o_livraison', equipe:'o_equipe', resa:'o_resa', fidelite:'o_fidelite', caisse:'o_caisse', frais:'o_frais', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
@@ -366,6 +368,7 @@ function rendre(){
   else if(onglet==='additions') vueAdditions();
   else if(onglet==='avis') vueAvis();
   else if(onglet==='stock') vueStock();
+  else if(onglet==='hygiene') vueHygiene();
 else if(onglet==='livraison') vueLivraison();
 else if(onglet==='equipe') vueEquipe();
 else if(onglet==='resa') vueResa();
@@ -1153,6 +1156,10 @@ window.exporterFrais = async ()=>{
   a.download = `frais-${moisFrais}.csv`; a.click(); URL.revokeObjectURL(a.href);
 };
 
+function vueHygiene(){
+  $('#vue').innerHTML = '<div id="hy-zone">…</div>';
+  HygieneUI.monter($('#hy-zone'), {resto:restoActif, patron:true, par:()=>'', entetes:H});
+}
 async function vueAvis(){
   const cfgAvis = ((await (await fetch(`/restaurants/${restoActif}/avis/config`, {headers:H()})).json().catch(()=>({}))).config) || {};
   $('#vue').innerHTML = `<h2>${t('o_avis')}</h2>

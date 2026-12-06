@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- S284 — page Hygiène pour l'ÉQUIPE (saisie : relevés, nettoyages, lots). Le patron la voit dans le back-office. -->
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hygiène</title>
+<style>
+:root{--bg:#0f172a;--carte:#1e293b;--texte:#e2e8f0;--bord:#334155;--accent:#f59e0b}
+body{margin:0;background:var(--bg);color:var(--texte);font:15px system-ui,sans-serif;padding:14px}
+.conv{background:var(--carte);border:1px solid var(--bord);border-radius:12px;padding:14px}
+.champ{background:var(--bg);color:var(--texte);border:1px solid var(--bord);border-radius:8px;padding:8px;font:inherit;width:100%;box-sizing:border-box}
+.btn{background:var(--carte);color:var(--texte);border:1px solid var(--bord);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+.btn.or{background:var(--accent);color:#000;border-color:var(--accent);font-weight:700}.btn.danger{color:#f87171}
+.liv-sub{color:#94a3b8;font-size:.82rem}.ligne-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+</style></head><body>
+<div id="app"></div>
+<script src="/hygiene_ui.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
+let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
+const patron = !!localStorage.getItem('resto_session');
+const session = localStorage.getItem('resto_session') || (equipe && equipe.restaurant_id===resto ? equipe.session : '');
+if(!resto || !session){ document.getElementById('app').innerHTML = '<div class="conv">Connectez-vous d\'abord (écran cuisine ou back-office).</div>'; }
+else HygieneUI.monter(document.getElementById('app'), {resto, patron, par: ()=> (equipe && !patron ? equipe.nom : '') || '',
+  entetes: ()=>({'Content-Type':'application/json', Authorization:'Bearer '+session})});
+</script></body></html>

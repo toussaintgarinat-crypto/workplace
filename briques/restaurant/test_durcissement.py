@@ -83,6 +83,7 @@ PUBLIQUES = {
     ("GET", "/t/{code}/resume"): "client : sa table",
     ("POST", "/t/{code}/avis"): "client : sa table",
     ("GET", "/manipulation_directe.js"): "asset statique",
+    ("GET", "/hygiene_ui.js"): "asset statique",
     ("GET", "/"): "page statique",
     ("GET", "/r/{restaurant_id}/vente"): "carte publique emporter/livraison",
     ("POST", "/r/{restaurant_id}/vente/adresse"): "vente à distance : vérif zone",
@@ -113,6 +114,7 @@ PUBLIQUES = {
     ("GET", "/salle"): "page statique (données derrière auth)",
     ("GET", "/bar"): "page statique (données derrière auth)",
     ("GET", "/carte/{code}"): "page statique client",
+    ("GET", "/hygiene"): "page statique (données derrière auth)",
 }
 
 

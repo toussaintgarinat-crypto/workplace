@@ -46,6 +46,8 @@ import geocodage
 import plan_ia
 import rail
 import rappels
+import hygiene
+import hygiene_api
 import reservation_domaine as rd
 import souvenir
 import stockage
@@ -105,6 +107,28 @@ async def _demarrer_rappels():
     """Rappels de réservation (S279c) : SMS + e-mail avant le créneau, une seule fois."""
     if os.getenv("RESTAURANT_RAPPELS", "1") != "0":
         t = asyncio.create_task(_boucle_rappels())
+        _TACHES.add(t)
+        t.add_done_callback(_TACHES.discard)
+
+
+HYGIENE_PERIODE_S = 600
+
+
+async def _boucle_hygiene():
+    """Alertes hygiène (S284) : relevé hors plage/en retard, DLC proche — un mail par objet et par jour."""
+    while True:
+        await asyncio.sleep(HYGIENE_PERIODE_S)
+        try:
+            for rid in await asyncio.to_thread(stockage.restaurants_ids):
+                await asyncio.to_thread(hygiene.envoyer_alertes, rid)
+        except Exception:                             # noqa: BLE001
+            pass
+
+
+@app.on_event("startup")
+async def _demarrer_hygiene():
+    if os.getenv("RESTAURANT_HYGIENE_ALERTES", "1") != "0":
+        t = asyncio.create_task(_boucle_hygiene())
         _TACHES.add(t)
         t.add_done_callback(_TACHES.discard)
 
@@ -1657,6 +1681,21 @@ async def ws_table(ws: WebSocket, code: str):
 # ── Fronts (servis par la brique) ────────────────────────────────
 def _page(nom: str) -> str:
     return (_ICI / nom).read_text(encoding="utf-8")
+
+
+app.include_router(hygiene_api.creer_routeur(compte_actuel, _exige_resto, _role_equipe))
+
+
+@app.get("/hygiene", response_class=HTMLResponse)
+def front_hygiene():
+    """Page Hygiène (équipe : saisie ; patron : tout, aussi dans le back-office)."""
+    return _page("hygiene.html")
+
+
+@app.get("/hygiene_ui.js", include_in_schema=False)
+def front_hygiene_js():
+    from fastapi.responses import FileResponse
+    return FileResponse(_ICI / "hygiene_ui.js", media_type="application/javascript")
 
 
 @app.get("/manipulation_directe.js", include_in_schema=False)

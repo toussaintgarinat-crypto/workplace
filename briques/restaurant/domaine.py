@@ -242,10 +242,14 @@ ROLES_EQUIPE = ("cuisinier", "barman", "serveur")
 
 _LECTURE_BASE = [("GET", r""), ("GET", r"/plats")]
 _STATUT = [("POST", r"/commandes/[^/]+/statut")]
+# S284 : l'équipe SAISIT (relevés, nettoyages, lots) ; le patron règle et exporte.
+_HYGIENE_EQUIPE = [("GET", r"/hygiene/aujourdhui"), ("POST", r"/hygiene/releves"), ("POST", r"/hygiene/nettoyages"),
+                   ("GET", r"/hygiene/lots"), ("POST", r"/hygiene/lots"), ("POST", r"/hygiene/lots/lire-etiquette"),
+                   ("POST", r"/hygiene/lots/[^/]+/ouvrir"), ("POST", r"/hygiene/lots/[^/]+/cloturer")]
 _PERMISSIONS: dict[str, list[tuple[str, str]]] = {
-    "cuisinier": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
-    "barman": _LECTURE_BASE + _STATUT + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
-    "serveur": _LECTURE_BASE + _STATUT + [
+    "cuisinier": _LECTURE_BASE + _STATUT + _HYGIENE_EQUIPE + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
+    "barman": _LECTURE_BASE + _STATUT + _HYGIENE_EQUIPE + [("GET", r"/cuisine"), ("PATCH", r"/plats/[^/]+")],
+    "serveur": _LECTURE_BASE + _STATUT + _HYGIENE_EQUIPE + [
         ("GET", r"/cuisine"), ("GET", r"/salle"), ("POST", r"/tables/[^/]+/appel/acquitter"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
         ("POST", r"/tables/[^/]+/paiement-especes"), ("POST", r"/tables/[^/]+/cloturer"),
         ("DELETE", r"/commandes/[^/]+"),
