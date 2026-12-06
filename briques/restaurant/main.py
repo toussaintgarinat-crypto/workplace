@@ -1819,6 +1819,7 @@ class MajVenteCfg(BaseModel):
     franco_cents: Optional[int] = None
     minimum_cents: Optional[int] = None
     prep_min: Optional[int] = None
+    attente_dynamique: Optional[bool] = None
     min_par_plat: Optional[int] = None
     cuisiniers: Optional[int] = None
     trajet_min: Optional[int] = None
@@ -1894,7 +1895,9 @@ def _delai_min(cfg: dict, mode: str, charge: dict | None = None,
     """Délai avant retrait/livraison : préparation de base (`prep_min`, plancher) OU la charge
     réelle des postes si elle est plus longue (sur place + autres ventes + cette commande,
     S277b), puis le trajet pour une livraison."""
-    prep = max(cfg.get("prep_min") or 0, vd.delai_cuisine_min(cfg, charge or {}, propres, en_minutes=True))
+    prep = cfg.get("prep_min") or 0
+    if cfg.get("attente_dynamique"):          # opt-in : sans lui, délai fixe `prep_min`
+        prep = max(prep, vd.delai_cuisine_min(cfg, charge or {}, propres, en_minutes=True))
     return prep + (cfg.get("trajet_min") or 0 if mode == "livraison" else 0)
 
 

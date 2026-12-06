@@ -41,5 +41,7 @@ def test_delai_annonce_suit_le_temps_du_plat():
     assert stockage.portions_par_poste(resto, items((vite["id"], 2)), 3) == {"cuisine": 6}   # défaut 3 min
     assert stockage.portions_par_poste(resto, items((vite["id"], 2))) == {"cuisine": 2}      # mode portions
     cfg = vd.normaliser_config({"prep_min": 10, "min_par_plat": 3, "cuisiniers": 1})
+    assert main._delai_min(cfg, "emporter", {}, {"cuisine": 60}) == 10      # option désactivée : délai fixe
+    cfg = vd.normaliser_config({"prep_min": 10, "attente_dynamique": True, "min_par_plat": 3, "cuisiniers": 1})
     assert main._delai_min(cfg, "emporter", {}, {"cuisine": 60}) == 60
     assert main._delai_min(cfg, "emporter", {}, {"cuisine": 6}) == 10      # plancher prep_min

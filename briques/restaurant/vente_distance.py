@@ -25,6 +25,7 @@ CONFIG_DEFAUT = {
     "adresse": "", "lat": None, "lon": None,
     "rayon_km": 3.0, "frais_cents": 0, "franco_cents": 0, "minimum_cents": 0,
     "prep_min": 20, "trajet_min": 15, "en_pause": False,
+    "attente_dynamique": False,   # S282c : OPT-IN — sinon délai fixe `prep_min` (beaucoup de restos ne chronomètrent pas)
     "min_par_plat": 3, "cuisiniers": 1,   # S277b : charge de la cuisine → délai de retrait dynamique
     "fuseau": "Europe/Paris", "horaires": {},
     "retention_jours": 30,     # RGPD : anonymisation des ventes terminées après N jours
@@ -149,6 +150,8 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
             cfg[k] = _entier(brut[k], cfg[k], 0, maxi)
     if "prep_min" in brut and brut["prep_min"] is not None:
         cfg["prep_min"] = _entier(brut["prep_min"], cfg["prep_min"], 0, 240)
+    if brut.get("attente_dynamique") is not None:
+        cfg["attente_dynamique"] = bool(brut["attente_dynamique"])
     if "min_par_plat" in brut and brut["min_par_plat"] is not None:
         cfg["min_par_plat"] = _entier(brut["min_par_plat"], cfg["min_par_plat"], 0, 60)
     if "cuisiniers" in brut and brut["cuisiniers"] is not None:

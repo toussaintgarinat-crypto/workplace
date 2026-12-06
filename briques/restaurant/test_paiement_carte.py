@@ -258,9 +258,9 @@ def test_les_commandes_sur_place_decalent_les_creneaux_a_emporter():
     h, code, rid = _resto_avec_table_commandee()
     charge = stockage.charge_postes(rid)
     assert sum(charge.values()) >= 1                      # la table a des plats en préparation
-    _config(h, rid, prep_min=20, min_par_plat=3, cuisiniers=1)
+    _config(h, rid, prep_min=20, attente_dynamique=True, min_par_plat=3, cuisiniers=1)
     calme = client.get(f"/r/{rid}/vente").json()
-    _config(h, rid, prep_min=20, min_par_plat=40, cuisiniers=1)        # cuisine lente → très chargée
+    _config(h, rid, prep_min=20, attente_dynamique=True, min_par_plat=40, cuisiniers=1)        # cuisine lente → très chargée
     charge_resto = client.get(f"/r/{rid}/vente").json()
     assert charge_resto["delai_min"]["emporter"] >= 40 * max(charge.values()) > calme["delai_min"]["emporter"]
     assert charge_resto["creneaux"]["emporter"][0] > calme["creneaux"]["emporter"][0]
