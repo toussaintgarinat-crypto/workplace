@@ -9,7 +9,7 @@ cmd="${1:-aide}"; shift || true
 case "$cmd" in
   init)   # ./instance.sh init <url-publique>   (ex. http://192.168.1.89:6011 ou https://commande.exemple.fr)
     if [ -f instance.env ]; then echo "instance.env existe déjà — rien écrasé."; exit 1; fi
-    url="${1:?donner l'URL publique, ex. http://192.168.1.89:6011}"
+    url="${1:?donner URL publique, ex. http://192.168.1.89:6011}"
     secret="$(openssl rand -hex 32)"
     sed -e "s|__A_GENERER__|$secret|" -e "s|^RESTAURANT_PUBLIC_URL=.*|RESTAURANT_PUBLIC_URL=$url|" \
         -e "s|^CORS_ORIGINS=.*|CORS_ORIGINS=$url|" instance.env.example > instance.env
