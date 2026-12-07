@@ -1,0 +1,40 @@
+# Instance AUTONOME de la brique restaurant (un restaurant réel = une instance).
+# Tout ce qui lui appartient est dans CE dossier : instance.env (config + secrets) et data/ (base).
+# → déménager vers un VPS = ./instance.sh exporter, puis ./instance.sh importer sur le serveur.
+# Ne dépend ni du .env racine ni du réseau du HP.
+name: ${INSTANCE:-nami-dragon}
+
+services:
+  restaurant:
+    build:
+      context: ..
+    image: workplace/restaurant-instance:local
+    env_file: ./instance.env
+    environment:
+      - PORT=6010
+      - RESTAURANT_DB=/data/restaurant.db
+      - RESTAURANT_ENV=prod          # refuse un secret de dev ; aucun faux paiement
+    volumes:
+      - ./data:/data
+    ports:
+      # HP : joignable en LAN / tunnel sur ce port. VPS : mettre BIND=127.0.0.1 et passer par
+      # Caddy (profil https) pour ne rien exposer en clair.
+      - "${BIND:-0.0.0.0}:${HOST_PORT:-6011}:6010"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6010/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # HTTPS automatique (Let's Encrypt) — à activer sur le VPS : DOMAINE=commande.exemple.fr
+  caddy:
+    profiles: ["https"]
+    image: caddy:2.8-alpine
+    command: caddy reverse-proxy --from ${DOMAINE:?renseigner DOMAINE dans instance.env} --to restaurant:6010
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./caddy_data:/data
+    depends_on: [restaurant]
+    restart: unless-stopped

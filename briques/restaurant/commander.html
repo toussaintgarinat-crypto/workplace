@@ -125,6 +125,7 @@ async function suivi(code) {
   $('#app').innerHTML = `
     <div class="num">Commande #${v.numero}</div>
     <div class="sous" style="text-align:center">${v.mode === 'livraison' ? '🛵 Livraison' : '🥡 À emporter'} · prévue vers ${esc(hhmm(v.pret_pour))}</div>
+    ${v.moyen === 'retrait' && !['terminee','annulee'].includes(v.statut) ? `<div class="bandeau">💳 À régler au retrait : ${eur(v.total_cents)}</div>` : ''}
     ${v.statut === 'attente_paiement' ? '<div class="bandeau demo">Paiement en cours de vérification… Cette page se met à jour toute seule.</div>' : ''}
     ${v.statut === 'annulee'
       ? '<div class="bandeau ko">Cette commande a été annulée. Si vous avez été débité, contactez le restaurant pour le remboursement.</div>'
@@ -194,12 +195,13 @@ function rendreTotaux() {
   const manque = motifBloquant(t);
   const b = $('#payer');
   b.disabled = !!manque || envoi;
-  b.textContent = envoi ? 'Paiement en cours…' : manque || `Payer ${eur(t.total)}`;
+  b.textContent = envoi ? (info.paiement === 'retrait' ? 'Envoi…' : 'Paiement en cours…') : manque || (info.paiement === 'retrait' && mode === 'emporter' ? `Commander · ${eur(t.total)} à payer au retrait` : `Payer ${eur(t.total)}`);
   $('#pied').hidden = false;
 }
 
 function motifBloquant(t) {
   if (info.paiement === null) return 'Paiement en ligne indisponible';
+  if (info.paiement === 'retrait' && mode === 'livraison') return 'Livraison indisponible : paiement en ligne requis';
   if (!info.ouvert) return 'Restaurant fermé';
   if (!t.sous) return 'Ajoutez des plats';
   if (mode === 'livraison' && t.sous < info.minimum_cents) return `Minimum ${eur(info.minimum_cents)} pour la livraison`;
@@ -330,6 +332,7 @@ async function charger(garderPanier) {
       : info.en_pause ? '<div class="bandeau ko">Le restaurant ne prend plus de commandes pour le moment.</div>'
       : !info.ouvert ? '<div class="bandeau ko">Le restaurant est fermé. Vous pouvez programmer une commande sur un créneau d’ouverture.</div>' : '';
   $('#app').innerHTML = `${etat}
+    ${info.paiement === 'retrait' ? '<div class="bandeau">💳 Pas de paiement en ligne : vous réglez votre commande directement au restaurant, au moment du retrait.</div>' : ''}
     ${info.paiement_demo ? '<div class="bandeau demo">Mode démonstration : le paiement est simulé, aucun argent n’est prélevé.</div>' : ''}
     <div class="modes">${info.modes.emporter ? `<button class="mode" data-m="emporter" onclick="choisirMode('emporter')">🥡 À emporter<small>Retrait sur place</small></button>` : ''}
       ${info.modes.livraison ? `<button class="mode" data-m="livraison" onclick="choisirMode('livraison')">🛵 Livraison<small>${info.frais_cents ? eur(info.frais_cents) + (info.franco_cents ? ', offerte dès ' + eur(info.franco_cents) : '') : 'Gratuite'} · rayon ${info.rayon_km} km${info.minimum_cents ? ' · min. ' + eur(info.minimum_cents) : ''}</small></button>` : ''}</div>

@@ -1885,6 +1885,7 @@ class MajVenteCfg(BaseModel):
     prep_min: Optional[int] = None
     trajet_min: Optional[int] = None
     en_pause: Optional[bool] = None
+    paiement_retrait: Optional[bool] = None
     horaires: Optional[dict] = None
     fuseau: Optional[str] = None
     retention_jours: Optional[int] = None
@@ -1944,10 +1945,14 @@ def _mock_autorise() -> bool:
     return os.getenv("RESTAURANT_ENV", "").lower() != "prod"
 
 
-def _paiement_en_ligne(restaurant_id: str) -> str | None:
-    """'rail' (argent réel), 'mock' (démo, hors prod) ou None (vente en ligne indisponible)."""
+def _paiement_en_ligne(restaurant_id: str, cfg: dict | None = None) -> str | None:
+    """'rail' (argent réel), 'retrait' (S285 : à emporter payé sur place, option du restaurateur),
+    'mock' (démo, hors prod) ou None (vente en ligne indisponible). 'retrait' ne vaut QUE pour
+    l'emporter : la livraison exige toujours un paiement en ligne."""
     if stockage.rail_compte_de(restaurant_id) and rail.configure():
         return "rail"
+    if cfg and cfg.get("paiement_retrait") and cfg.get("emporter_actif"):
+        return "retrait"
     return "mock" if _mock_autorise() else None
 
 
@@ -1986,7 +1991,7 @@ def vente_info(restaurant_id: str):
     cfg = info["cfg"]
     maintenant = _maintenant_local(cfg)
     ouvert = (not cfg["en_pause"]) and vd.ouvert_a(cfg["horaires"], maintenant)
-    pay = _paiement_en_ligne(restaurant_id)
+    pay = _paiement_en_ligne(restaurant_id, cfg)
     att = stockage.config_attente(restaurant_id)
     charge = stockage.charge_postes(restaurant_id, att)
     return {
@@ -2041,7 +2046,9 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
     tel = vd.telephone_valide(corps.telephone)
     if not tel:
         raise HTTPException(422, "Numéro de téléphone invalide.")
-    pay = _paiement_en_ligne(restaurant_id)
+    pay = _paiement_en_ligne(restaurant_id, cfg)
+    if pay == "retrait" and mode != "emporter":
+        pay = "mock" if _mock_autorise() else None      # la livraison se paie en ligne
     if pay is None:
         raise HTTPException(503, "Le paiement en ligne n'est pas disponible pour ce restaurant.")
 
@@ -2088,7 +2095,7 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
                             {"message": e.message, "ruptures": e.ruptures})
 
     # Paiement. Échec → on rend le stock et on annule (rien n'est parti en cuisine).
-    moyen = "mock"
+    moyen = "retrait" if pay == "retrait" else "mock"
     if pay == "rail":
         try:
             paiement = await asyncio.to_thread(
@@ -2130,7 +2137,7 @@ async def vente_commander(request: Request, restaurant_id: str, corps: CommandeV
         await _diffuser_carte_modifiee(restaurant_id, {"type": "rupture", "plats": vente["ruptures"]})
     return {"code_suivi": vente["code_suivi"], "numero": vente["numero"], "mode": mode,
             "total_cents": vente["total_cents"], "frais_cents": vente["frais_cents"],
-            "pret_pour": pret_pour, "demo": moyen == "mock"}
+            "pret_pour": pret_pour, "demo": moyen == "mock", "a_payer_au_retrait": moyen == "retrait"}
 
 
 async def _finaliser_vente(v: dict) -> str:
@@ -2274,7 +2281,7 @@ def vente_suivi(restaurant_id: str, code: str):
 def lire_vente_cfg(restaurant_id: str, compte_id: str = Depends(compte_actuel)):
     _exige_resto(compte_id, restaurant_id)
     return {"config": stockage.config_vente(compte_id, restaurant_id),
-            "paiement": _paiement_en_ligne(restaurant_id)}
+            "paiement": _paiement_en_ligne(restaurant_id, stockage.config_vente(compte_id, restaurant_id))}
 
 
 @app.patch("/restaurants/{restaurant_id}/vente/config")
@@ -2300,7 +2307,7 @@ async def maj_vente_cfg(restaurant_id: str, corps: MajVenteCfg,
     if cfg["livraison_actif"] and (cfg["lat"] is None or cfg["rayon_km"] <= 0):
         raise HTTPException(422, "Pour livrer, renseignez l'adresse du restaurant et un rayon > 0.")
     return {"config": stockage.enregistrer_config_vente(compte_id, restaurant_id, cfg),
-            "paiement": _paiement_en_ligne(restaurant_id)}
+            "paiement": _paiement_en_ligne(restaurant_id, stockage.config_vente(compte_id, restaurant_id))}
 
 
 @app.get("/restaurants/{restaurant_id}/ventes")

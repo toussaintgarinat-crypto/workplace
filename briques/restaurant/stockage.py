@@ -1642,9 +1642,10 @@ def confirmer_paiement_vente(vente_id: str, moyen: str) -> dict | None:
     """Paiement encaissé → la vente part en cuisine. None si la vente n'est plus « en
     attente » (annulée entre-temps par expiration) : l'appelant doit alors rembourser."""
     with _conn() as c:
+        # « retrait » (S285) : rien n'est encaissé maintenant — paye_le reste vide jusqu'au retrait.
         cur = c.execute("UPDATE ventes SET statut='en_preparation', moyen=?, paye_le=?, maj_le=? "
                         "WHERE id=? AND statut='attente_paiement'",
-                        (moyen, _maintenant(), _maintenant(), vente_id))
+                        (moyen, None if moyen == "retrait" else _maintenant(), _maintenant(), vente_id))
         if cur.rowcount == 0:
             return None
     return vente_par_id(vente_id)
@@ -1877,7 +1878,7 @@ def lister_ventes(compte_id: str, restaurant_id: str, actives_seulement: bool = 
             return None
         _purger_ventes_expirees(c, restaurant_id)
         _anonymiser_ventes_anciennes(c, restaurant_id)
-        sql = "SELECT * FROM ventes WHERE restaurant_id=? AND paye_le IS NOT NULL"
+        sql = "SELECT * FROM ventes WHERE restaurant_id=? AND (paye_le IS NOT NULL OR moyen='retrait')"
         if actives_seulement:
             sql += " AND statut IN ('en_preparation','prete','en_livraison')"
         else:
@@ -1904,6 +1905,9 @@ def maj_statut_vente(compte_id: str, restaurant_id: str, vente_id: str, statut: 
                   (statut, _maintenant(), vente_id))
         if statut == "terminee":     # la file cuisine/bar n'a plus à la montrer
             c.execute("UPDATE commandes SET statut='servie' WHERE vente_id=?", (vente_id,))
+            # Payée au retrait : l'argent est encaissé à la remise de la commande.
+            c.execute("UPDATE ventes SET paye_le=? WHERE id=? AND moyen='retrait' AND paye_le IS NULL",
+                      (_maintenant(), vente_id))
         r = c.execute("SELECT * FROM ventes WHERE id=?", (vente_id,)).fetchone()
         return _vente_dict(c, r, True)
 

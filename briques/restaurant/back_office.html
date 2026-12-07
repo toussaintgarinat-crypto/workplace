@@ -254,7 +254,7 @@ Object.assign(T.en, {o_stock:"Stock", o_hygiene:"Hygiene", st_produits:"Products
   st_s:{validee:"Awaiting delivery", recue:"Received", annulee:"Cancelled"}, st_vide:"Nothing yet." });
 
 Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", lv_aide:"Vos clients commandent depuis ce lien, paient en ligne, et la commande arrive en cuisine/bar en respectant vos portions du jour. La livraison est limitée à un rayon autour de votre adresse (distance à vol d'oiseau).",
-  lv_lien:"Lien à partager / mettre en QR", lv_copier:"Copier", lv_emporter:"Proposer « à emporter »", lv_livraison:"Proposer la livraison", lv_pause:"Mettre en pause (plus de commandes)",
+  lv_lien:"Lien à partager / mettre en QR", lv_copier:"Copier", lv_retrait:"Payer au retrait (à emporter, sans paiement en ligne — le client règle sur place)", lv_emporter:"Proposer « à emporter »", lv_livraison:"Proposer la livraison", lv_pause:"Mettre en pause (plus de commandes)",
   lv_adresse:"Adresse du restaurant", lv_rayon:"Rayon de livraison (km)", lv_frais:"Frais de livraison (€)", lv_franco:"Livraison offerte dès (€, 0 = jamais)", lv_min:"Minimum de commande livraison (€)",
   lv_prep:"Préparation fixe (min)", lv_prep_aide:"Utilisée si le calcul d'attente cuisine (Réglages) est désactivé, et comme minimum sinon.", at_titre:"Attente cuisine", at_actif:"Calculer l'attente selon la charge de la cuisine (facultatif)", at_plat:"Minutes par plat (base)", at_ing:"+ minutes par ingrédient de la recette", at_cuis:"Personnes en cuisine/bar", at_aide:"Désactivé : aucun calcul, le client voit la préparation fixe de l'onglet Emporter/Livraison. Activé : l'attente = charge réelle de la cuisine (plats en cours × temps de chaque plat ÷ personnes). Temps d'un plat : sa taille, sinon son temps propre (menu ⏱), sinon base + ingrédients. Sert à l'emporter, à la livraison et aux serveurs.", at_ok:"Enregistré", at_maintenant:"Attente estimée", prep_plat:"Temps de préparation", prep_plat_aide:"Minutes pour préparer UNE portion (1 à 240). Vide = réglage général.", prep_plat_min:"min/portion", lv_trajet:"Trajet de livraison (min)", lv_retention:"Effacer nom/téléphone/adresse après (jours)", lv_horaires:"Horaires de prise de commande", lv_horaires_aide:"Ex. 11:30-14:00, 18:30-22:00 — vide = fermé ce jour-là",
   lv_enreg:"Enregistrer", lv_ok:"Réglages enregistrés.", lv_position:"Position retenue", lv_en_cours:"Commandes en cours", lv_aucune:"Aucune commande en cours.",
@@ -264,7 +264,7 @@ Object.assign(T.fr, {o_livraison:"Livraison", lv_titre:"Emporter & livraison", l
   lv_a:{prete:"Marquer prête",en_livraison:"Partie en livraison",terminee:"Terminée",annulee:"Annuler"},
   lv_annul_conf:"Annuler cette commande ? Elle est DÉJÀ PAYÉE : le remboursement est à faire manuellement.", lv_pour:"pour", lv_tel:"Tél." });
 Object.assign(T.en, {o_livraison:"Delivery", lv_titre:"Takeaway & delivery", lv_aide:"Customers order from this link and pay online; orders reach the kitchen/bar and respect your daily portions. Delivery is limited to a radius around your address (straight-line distance).",
-  lv_lien:"Link to share / turn into a QR", lv_copier:"Copy", lv_emporter:"Offer takeaway", lv_livraison:"Offer delivery", lv_pause:"Pause (no new orders)",
+  lv_lien:"Link to share / turn into a QR", lv_copier:"Copy", lv_retrait:"Pay at pickup (takeaway, no online payment — customer pays on the spot)", lv_emporter:"Offer takeaway", lv_livraison:"Offer delivery", lv_pause:"Pause (no new orders)",
   lv_adresse:"Restaurant address", lv_rayon:"Delivery radius (km)", lv_frais:"Delivery fee (€)", lv_franco:"Free delivery from (€, 0 = never)", lv_min:"Delivery minimum order (€)",
   lv_prep:"Fixed preparation (min)", lv_prep_aide:"Used when the kitchen wait calculation (Settings) is off, and as a minimum otherwise.", at_titre:"Kitchen wait", at_actif:"Calculate the wait from the kitchen load (optional)", at_plat:"Minutes per dish (base)", at_ing:"+ minutes per recipe ingredient", at_cuis:"People in kitchen/bar", at_aide:"Off: no calculation, customers see the fixed preparation of the Takeaway/Delivery tab. On: wait = real kitchen load (dishes in progress × each dish time ÷ people). A dish time: its size, else its own time (⏱ menu), else base + ingredients. Used for takeaway, delivery and waiters.", at_ok:"Saved", at_maintenant:"Estimated wait", prep_plat:"Preparation time", prep_plat_aide:"Minutes to prepare ONE portion (1 to 240). Empty = general setting.", prep_plat_min:"min/portion", lv_trajet:"Delivery trip (min)", lv_retention:"Erase name/phone/address after (days)", lv_horaires:"Ordering hours", lv_horaires_aide:"E.g. 11:30-14:00, 18:30-22:00 — empty = closed that day",
   lv_enreg:"Save", lv_ok:"Settings saved.", lv_position:"Resolved position", lv_en_cours:"Orders in progress", lv_aucune:"No order in progress.",
@@ -926,6 +926,7 @@ async function vueLivraison(){
       <label><input type="checkbox" id="lv-emp" ${cfg.emporter_actif?'checked':''}> ${t('lv_emporter')}</label>
       <label><input type="checkbox" id="lv-liv" ${cfg.livraison_actif?'checked':''}> ${t('lv_livraison')}</label>
       <label><input type="checkbox" id="lv-pause" ${cfg.en_pause?'checked':''}> ${t('lv_pause')}</label>
+      <label><input type="checkbox" id="lv-retrait" ${cfg.paiement_retrait?'checked':''}> ${t('lv_retrait')}</label>
       <div><label>${t('lv_adresse')}</label><input class="champ" id="lv-adr" value="${esc(cfg.adresse)}">
         ${cfg.lat!=null?`<div style="color:#34d399;font-size:.82rem;margin-top:4px">${t('lv_position')} : ${cfg.lat.toFixed(4)}, ${cfg.lon.toFixed(4)}</div>`:''}</div>
       <div class="ligne-form">
@@ -947,7 +948,7 @@ async function vueLivraison(){
 }
 window.enregistrerLivraison = async ()=>{
   const horaires = {}; document.querySelectorAll('[data-j]').forEach(i=>{ horaires[i.dataset.j] = _horObj(i.value); });
-  const corps = {emporter_actif:$('#lv-emp').checked, livraison_actif:$('#lv-liv').checked, en_pause:$('#lv-pause').checked,
+  const corps = {emporter_actif:$('#lv-emp').checked, livraison_actif:$('#lv-liv').checked, en_pause:$('#lv-pause').checked, paiement_retrait:$('#lv-retrait').checked,
     adresse:$('#lv-adr').value.trim(), rayon_km:parseFloat($('#lv-ray').value)||0, frais_cents:_eur2c($('#lv-fr').value),
     franco_cents:_eur2c($('#lv-fc').value), minimum_cents:_eur2c($('#lv-mn').value),
     prep_min:parseInt($('#lv-pr').value)||0, trajet_min:parseInt($('#lv-tr').value)||0, retention_jours:parseInt($('#lv-ret').value)||30, horaires};

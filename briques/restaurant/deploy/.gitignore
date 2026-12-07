@@ -1,0 +1,5 @@
+instance.env
+data/
+sauvegardes/
+caddy_data/
+export-*.tar.gz

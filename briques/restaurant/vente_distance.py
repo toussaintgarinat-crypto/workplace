@@ -26,6 +26,7 @@ CONFIG_DEFAUT = {
     "rayon_km": 3.0, "frais_cents": 0, "franco_cents": 0, "minimum_cents": 0,
     "prep_min": 20, "trajet_min": 15, "en_pause": False,
     "fuseau": "Europe/Paris", "horaires": {},
+    "paiement_retrait": False,   # S285 : emporter payé au retrait (sans rail carte)
     "retention_jours": 30,     # RGPD : anonymisation des ventes terminées après N jours
 }
 
@@ -129,7 +130,7 @@ def normaliser_config(brut: dict | None, base: dict | None = None) -> dict:
     courant. Aucune exception : une valeur illisible garde l'ancienne."""
     cfg = {**CONFIG_DEFAUT, **(base or {})}
     brut = brut or {}
-    for k in ("emporter_actif", "livraison_actif", "en_pause"):
+    for k in ("emporter_actif", "livraison_actif", "en_pause", "paiement_retrait"):
         if k in brut and brut[k] is not None:
             cfg[k] = bool(brut[k])
     if "adresse" in brut and brut["adresse"] is not None:
