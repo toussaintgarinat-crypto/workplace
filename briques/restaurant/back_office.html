@@ -298,7 +298,7 @@ function appliquer(){
   // app
   $('#b-deco').textContent = t('deco');
   $('#b-new-resto').textContent = t('new_resto');
-  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', hygiene:'o_hygiene', livraison:'o_livraison', equipe:'o_equipe', resa:'o_resa', fidelite:'o_fidelite', caisse:'o_caisse', frais:'o_frais', reglages:'o_reglages'};
+  const o = {carte:'o_carte', assistant:'o_assistant', tables:'o_tables', additions:'o_additions', avis:'o_avis', cuisine:'o_cuisine', bar:'o_bar', salle:'o_salle', stock:'o_stock', hygiene:'o_hygiene', livraison:'o_livraison', equipe:'o_equipe', resa:'o_resa', fidelite:'o_fidelite', caisse:'o_caisse', frais:'o_frais', reglages:'o_reglages'};
   document.querySelectorAll('.onglets button').forEach(b=>{ b.textContent=t(o[b.dataset.o]); b.classList.toggle('on', b.dataset.o===onglet); });
   if(session) rendre();
 }
