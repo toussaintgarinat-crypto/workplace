@@ -2,8 +2,12 @@
 # Pilotage d'une instance restaurant autonome. Usage : ./instance.sh <commande>
 set -euo pipefail
 cd "$(dirname "$0")"
+# --env-file : INSTANCE, HOST_PORT, BIND, DOMAINE sont lus dans instance.env (compose ne le fait pas seul).
 DC="docker compose"
-if [ -f instance.env ] && grep -q '^DOMAINE=.' instance.env; then DC="docker compose --profile https"; fi
+if [ -f instance.env ]; then
+  DC="docker compose --env-file instance.env"
+  if grep -q '^DOMAINE=.' instance.env; then DC="$DC --profile https"; fi
+fi
 
 cmd="${1:-aide}"; shift || true
 case "$cmd" in
@@ -24,7 +28,7 @@ case "$cmd" in
   sauvegarder)   # copie COHÉRENTE de la base (API sqlite backup), même en service
     mkdir -p sauvegardes; f="sauvegardes/restaurant-$(date +%Y%m%d-%H%M%S).db"
     $DC exec -T restaurant python -c "import sqlite3;s=sqlite3.connect('/data/restaurant.db');d=sqlite3.connect('/data/.sauv.tmp');s.backup(d);d.close()"
-    mv data/.sauv.tmp "$f"; chmod 600 "$f"; echo "Sauvegarde : deploy/$f" ;;
+    cp data/.sauv.tmp "$f"; rm -f data/.sauv.tmp; chmod 600 "$f"; echo "Sauvegarde : deploy/$f" ;;
   exporter)      # paquet de déménagement = base + config/secrets (SENSIBLE : transfert en scp/ssh)
     ./instance.sh sauvegarder >/dev/null
     base="$(ls -t sauvegardes/restaurant-*.db | head -1)"
