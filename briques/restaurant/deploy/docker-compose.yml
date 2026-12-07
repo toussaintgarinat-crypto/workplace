@@ -32,7 +32,7 @@ services:
   caddy:
     profiles: ["https"]
     image: caddy:2.8-alpine
-    command: caddy reverse-proxy --from ${DOMAINE:?renseigner DOMAINE dans instance.env} --to restaurant:6010
+    command: caddy reverse-proxy --from ${DOMAINE:-localhost} --to restaurant:6010
     ports: ["80:80", "443:443"]
     volumes:
       - ./caddy_data:/data
