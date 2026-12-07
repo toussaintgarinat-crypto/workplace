@@ -1,4 +1,4 @@
-# S285 — Instance « Nami Dragon » (Canet-en-Roussillon) + payer au retrait
+# Sprint Nami Dragon (S285) — instance Canet-en-Roussillon + payer au retrait
 
 ## Objectif
 Un restaurant RÉEL tourne sur le HP dans une instance **autonome**, et le jour venu son déménagement
