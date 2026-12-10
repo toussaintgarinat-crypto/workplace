@@ -1,0 +1,16 @@
+services:
+  app-builder:
+    build: .
+    container_name: workplace_app_builder
+    image: workplace/app-builder:0.1.0   # tag épinglé
+    ports:
+      - "6320:6320"
+    environment:
+      - PORT=6320
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6320/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s

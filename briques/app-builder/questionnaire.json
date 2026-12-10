@@ -1,0 +1,470 @@
+{
+  "source": "strategic-app-builder/index.html (QUESTIONS_DATA)",
+  "genere_le": "2026-12-10",
+  "phases": [
+    {
+      "id": "phase1",
+      "titre": "Phase 1 : Questions Magiques",
+      "questions": [
+        {
+          "id": "p1q1",
+          "texte": "Quelles sont les étapes principales de ton processus ?",
+          "type": "textarea",
+          "aide": "Décris le workflow complet. Ex: 'Inscription → Réservation → Paiement → Confirmation'"
+        },
+        {
+          "id": "p1q2",
+          "texte": "Dans quel ordre ces étapes doivent-elles se faire ?",
+          "type": "textarea",
+          "aide": "Y a-t-il des dépendances ? Une étape doit précéder une autre ?"
+        },
+        {
+          "id": "p1q3",
+          "texte": "Quels choix/décisions les utilisateurs font-ils ?",
+          "type": "textarea",
+          "aide": "Moments où l'utilisateur fait un choix qui change la suite"
+        },
+        {
+          "id": "p1q4",
+          "texte": "Quelles informations dois-tu retenir/stocker ?",
+          "type": "textarea",
+          "aide": "Données essentielles : utilisateurs, produits, commandes..."
+        },
+        {
+          "id": "p1q5",
+          "texte": "Qu'est-ce qui peut mal se passer ?",
+          "type": "textarea",
+          "aide": "Anticipe erreurs : paiement échoué, créneau pris, etc."
+        }
+      ]
+    },
+    {
+      "id": "phase2",
+      "titre": "Phase 2 : Questions Technologiques",
+      "questions": [
+        {
+          "id": "p2q1",
+          "texte": "Qui va utiliser ton application ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "grand_public",
+              "libelle": "Grand public"
+            },
+            {
+              "valeur": "entreprises",
+              "libelle": "Entreprises (B2B)"
+            },
+            {
+              "valeur": "interne",
+              "libelle": "Usage interne"
+            },
+            {
+              "valeur": "professions",
+              "libelle": "Professions réglementées"
+            }
+          ],
+          "aide": "Détermine le niveau de complexité et sécurité"
+        },
+        {
+          "id": "p2q2",
+          "texte": "Sur quelles plateformes ?",
+          "type": "multi-options",
+          "options": [
+            {
+              "valeur": "web",
+              "libelle": "Web (navigateur)"
+            },
+            {
+              "valeur": "ios",
+              "libelle": "iOS (iPhone/iPad)"
+            },
+            {
+              "valeur": "android",
+              "libelle": "Android"
+            },
+            {
+              "valeur": "desktop",
+              "libelle": "Desktop (Windows/Mac)"
+            }
+          ],
+          "aide": "Peut sélectionner plusieurs. Influence le choix technique."
+        },
+        {
+          "id": "p2q3",
+          "texte": "Combien d'utilisateurs simultanés prévus ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "small",
+              "libelle": "< 100"
+            },
+            {
+              "valeur": "medium",
+              "libelle": "100 - 10k"
+            },
+            {
+              "valeur": "large",
+              "libelle": "10k - 100k"
+            },
+            {
+              "valeur": "massive",
+              "libelle": "> 100k"
+            }
+          ],
+          "aide": "Détermine besoins en scalabilité"
+        },
+        {
+          "id": "p2q4",
+          "texte": "Taille de ton équipe ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "solo",
+              "libelle": "Solo"
+            },
+            {
+              "valeur": "small",
+              "libelle": "2-5 personnes"
+            },
+            {
+              "valeur": "medium",
+              "libelle": "5-15 personnes"
+            },
+            {
+              "valeur": "large",
+              "libelle": "15+ personnes"
+            }
+          ],
+          "aide": "Influence choix technologies"
+        },
+        {
+          "id": "p2q5",
+          "texte": "Fonctionnalités clés ?",
+          "type": "multi-options",
+          "options": [
+            {
+              "valeur": "auth",
+              "libelle": "Authentification"
+            },
+            {
+              "valeur": "payment",
+              "libelle": "Paiements"
+            },
+            {
+              "valeur": "chat",
+              "libelle": "Chat/Messagerie"
+            },
+            {
+              "valeur": "realtime",
+              "libelle": "Temps réel"
+            },
+            {
+              "valeur": "geo",
+              "libelle": "Géolocalisation"
+            },
+            {
+              "valeur": "ai",
+              "libelle": "IA/ML"
+            },
+            {
+              "valeur": "files",
+              "libelle": "Upload fichiers"
+            },
+            {
+              "valeur": "search",
+              "libelle": "Recherche avancée"
+            },
+            {
+              "valeur": "shop",
+              "libelle": "Boutique en ligne (catalogue, panier, commandes)"
+            },
+            {
+              "valeur": "crm",
+              "libelle": "CRM / suivi des clients et prospects"
+            },
+            {
+              "valeur": "shipping",
+              "libelle": "Livraison / expédition de colis"
+            }
+          ],
+          "aide": "Sélectionne toutes les fonctionnalités importantes"
+        },
+        {
+          "id": "p2q6",
+          "texte": "Budget et timeline ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "tight",
+              "libelle": "Serré / MVP rapide"
+            },
+            {
+              "valeur": "moderate",
+              "libelle": "Modéré / 3-6 mois"
+            },
+            {
+              "valeur": "comfortable",
+              "libelle": "Confortable / 6-12 mois"
+            },
+            {
+              "valeur": "enterprise",
+              "libelle": "Enterprise / 12+ mois"
+            }
+          ],
+          "aide": "Détermine l'approche : MVP vs développement complet"
+        },
+        {
+          "id": "p2q7",
+          "texte": "Besoins confidentialité/sécurité ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "standard",
+              "libelle": "Standard (HTTPS)"
+            },
+            {
+              "valeur": "rgpd",
+              "libelle": "RGPD compliant"
+            },
+            {
+              "valeur": "sensitive",
+              "libelle": "Données sensibles"
+            },
+            {
+              "valeur": "local",
+              "libelle": "BDD locale"
+            }
+          ],
+          "aide": "Avocats/médecins → local. EU → RGPD."
+        },
+        {
+          "id": "p2q8",
+          "texte": "Type d'hébergement souhaité ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "serverless",
+              "libelle": "Serverless (Vercel/Railway)"
+            },
+            {
+              "valeur": "managed",
+              "libelle": "Managed (AWS/OVH/Scw)"
+            },
+            {
+              "valeur": "selfhosted",
+              "libelle": "Auto-hébergé (VPS/Dédié)"
+            },
+            {
+              "valeur": "hybrid",
+              "libelle": "Hybride (multi-cloud)"
+            }
+          ],
+          "aide": "Serverless = pas d'ops. Managed = équilibre. Auto-hébergé = contrôle total mais DevOps nécessaire."
+        },
+        {
+          "id": "p2q9",
+          "texte": "Stratégie de déploiement ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "manual",
+              "libelle": "Manuel (FTP/SCP)"
+            },
+            {
+              "valeur": "basic_cd",
+              "libelle": "Git push → auto-déploy"
+            },
+            {
+              "valeur": "cicd",
+              "libelle": "CI/CD complet (tests + staging)"
+            },
+            {
+              "valeur": "gitops",
+              "libelle": "GitOps (ArgoCD/Flux)"
+            }
+          ],
+          "aide": "CI/CD = pipeline automatisé. GitOps = déclaratif, idéal pour équipes."
+        },
+        {
+          "id": "p2q10",
+          "texte": "Besoins monitoring et observabilité ?",
+          "type": "multi-options",
+          "options": [
+            {
+              "valeur": "basic_uptime",
+              "libelle": "Uptime simple"
+            },
+            {
+              "valeur": "metrics",
+              "libelle": "Métriques (CPU/mémoire)"
+            },
+            {
+              "valeur": "logs",
+              "libelle": "Logs centralisés"
+            },
+            {
+              "valeur": "tracing",
+              "libelle": "Traces APM"
+            },
+            {
+              "valeur": "alerts",
+              "libelle": "Alerting temps réel"
+            }
+          ],
+          "aide": "Plus tu scales, plus l'observabilité devient critique."
+        }
+      ]
+    },
+    {
+      "id": "phase3",
+      "titre": "Phase 3 : Business & Stratégie",
+      "questions": [
+        {
+          "id": "p3q1",
+          "texte": "Modèle économique ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "saas",
+              "libelle": "SaaS (abonnement)"
+            },
+            {
+              "valeur": "marketplace",
+              "libelle": "Marketplace (commission)"
+            },
+            {
+              "valeur": "ecommerce",
+              "libelle": "E-commerce (vente)"
+            },
+            {
+              "valeur": "freemium",
+              "libelle": "Freemium"
+            },
+            {
+              "valeur": "ads",
+              "libelle": "Publicité"
+            },
+            {
+              "valeur": "license",
+              "libelle": "Licence one-time"
+            }
+          ],
+          "aide": "Comment génères-tu des revenus ?"
+        },
+        {
+          "id": "p3q2",
+          "texte": "Clients cibles ?",
+          "type": "textarea",
+          "aide": "Sois spécifique : âge, profession, besoins"
+        },
+        {
+          "id": "p3q3",
+          "texte": "Proposition de valeur unique ?",
+          "type": "textarea",
+          "aide": "Qu'est-ce qui te différencie ?"
+        },
+        {
+          "id": "p3q4",
+          "texte": "Concurrents principaux ?",
+          "type": "textarea",
+          "aide": "Liste 3-5 concurrents directs et indirects"
+        },
+        {
+          "id": "p3q5",
+          "texte": "Budget démarrage ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "bootstrap",
+              "libelle": "Bootstrap (< 5k€)"
+            },
+            {
+              "valeur": "small",
+              "libelle": "Small (5-20k€)"
+            },
+            {
+              "valeur": "medium",
+              "libelle": "Medium (20-100k€)"
+            },
+            {
+              "valeur": "large",
+              "libelle": "Large (> 100k€)"
+            }
+          ],
+          "aide": "Budget pour dev, marketing, infrastructure"
+        }
+      ]
+    },
+    {
+      "id": "phase4",
+      "titre": "Phase 4 : Humain & Éthique",
+      "questions": [
+        {
+          "id": "p4q1",
+          "texte": "Valeurs fondamentales ?",
+          "type": "textarea",
+          "aide": "Ex: Transparence, confidentialité, open source..."
+        },
+        {
+          "id": "p4q2",
+          "texte": "Impact sociétal voulu ?",
+          "type": "textarea",
+          "aide": "Comment améliores-tu la vie des gens ?"
+        },
+        {
+          "id": "p4q3",
+          "texte": "Considérations éthiques ?",
+          "type": "multi-options",
+          "options": [
+            {
+              "valeur": "privacy",
+              "libelle": "Protection données"
+            },
+            {
+              "valeur": "accessibility",
+              "libelle": "Accessibilité"
+            },
+            {
+              "valeur": "transparency",
+              "libelle": "Transparence IA"
+            },
+            {
+              "valeur": "sustainability",
+              "libelle": "Durabilité"
+            },
+            {
+              "valeur": "fairness",
+              "libelle": "Équité"
+            }
+          ],
+          "aide": "Principes éthiques critiques"
+        },
+        {
+          "id": "p4q4",
+          "texte": "Stratégie de croissance ?",
+          "type": "options",
+          "options": [
+            {
+              "valeur": "organic",
+              "libelle": "Organique lente"
+            },
+            {
+              "valeur": "funded",
+              "libelle": "Levée de fonds"
+            },
+            {
+              "valeur": "bootstrap",
+              "libelle": "Bootstrap rentable"
+            },
+            {
+              "valeur": "exit",
+              "libelle": "Acquisition rapide"
+            }
+          ],
+          "aide": "Évolution long terme"
+        }
+      ]
+    }
+  ]
+}

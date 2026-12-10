@@ -1,0 +1,3 @@
+# Brique app-builder — dépendances minces et épinglées (alignées sur constraints-workplace.txt).
+fastapi==0.115.6
+uvicorn[standard]==0.34.0

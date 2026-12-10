@@ -1,0 +1,16 @@
+{
+  "nom": "app-builder",
+  "famille": "metier",
+  "version": "0.1.0",
+  "description": "Strategic App Builder Studio servi par Workplace : outil de cadrage (questionnaire, catalogue de solutions, blueprint) en page statique, avec le questionnaire exposé en JSON. Outil privé (aucune authentification propre) : à n'exposer que sur le mesh. Volontairement sans capacité d'assistant.",
+  "role": "app_builder",
+  "couche": "frontend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/app-builder",
+  "port": 6320,
+  "url_sante": "http://host.docker.internal:6320/sante",
+  "depends_on": ["prospects"],
+  "offre": ["cadrage_projet", "questionnaire_strategique", "catalogue_solutions"],
+  "capacites": [],
+  "taches": []
+}
