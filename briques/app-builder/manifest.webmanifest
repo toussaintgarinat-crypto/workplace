@@ -1,0 +1,19 @@
+{
+  "name": "Strategic App Builder Studio",
+  "short_name": "App Builder",
+  "description": "Cockpit d'architecte : du cadrage d'un projet à son blueprint d'infrastructure.",
+  "lang": "fr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#667eea",
+  "icons": [
+    {
+      "src": "icone.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

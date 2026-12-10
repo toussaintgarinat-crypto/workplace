@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Strategic App Builder">
+  <defs>
+    <linearGradient id="fond" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#667eea"/>
+      <stop offset="1" stop-color="#764ba2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#fond)"/>
+  <!-- Trois briques empilées : le geste de l'outil, assembler une architecture. -->
+  <g fill="#ffffff">
+    <rect x="128" y="132" width="256" height="68" rx="16"/>
+    <rect x="128" y="222" width="152" height="68" rx="16"/>
+    <rect x="302" y="222" width="82"  height="68" rx="16" fill-opacity="0.72"/>
+    <rect x="128" y="312" width="82"  height="68" rx="16" fill-opacity="0.72"/>
+    <rect x="232" y="312" width="152" height="68" rx="16"/>
+  </g>
+</svg>

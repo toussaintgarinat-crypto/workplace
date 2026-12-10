@@ -33,3 +33,10 @@ def test_absence_de_fichier_donne_503(monkeypatch, tmp_path):
     assert c.get("/").status_code == 503
     assert c.get("/questionnaire.json").status_code == 503
     assert c.get("/sante").json()["page"] is False
+
+
+def test_fichiers_pwa_servis_et_liste_blanche():
+    assert c.get("/icone.svg").status_code == 200
+    assert c.get("/manifest.webmanifest").status_code == 200
+    for interdit in ("main.py", "Dockerfile", "..%2fmain.py", "inconnu.txt"):
+        assert c.get("/" + interdit).status_code == 404

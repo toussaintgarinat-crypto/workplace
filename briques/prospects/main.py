@@ -23,8 +23,10 @@ import yop
 
 logger = logging.getLogger("prospects")
 app = FastAPI(title="Dossiers prospects", version="0.1.0")
+# App Builder (brique app-builder, 6320) appelle cette brique depuis le navigateur ; un autre hôte (mesh) → CORS_ORIGINS.
+CORS_PAR_DEFAUT = ["http://localhost", "http://localhost:6320", "http://127.0.0.1:6320"]
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=_cors or ["http://localhost"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=_cors or CORS_PAR_DEFAUT, allow_methods=["*"], allow_headers=["*"])
 
 
 def tenant_actuel(x_api_key: Optional[str] = Header(None), authorization: Optional[str] = Header(None)) -> str:

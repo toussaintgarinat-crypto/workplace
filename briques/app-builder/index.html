@@ -8013,6 +8013,13 @@ print("URL Colab :", tunnel.public_url)`}</pre>
             const [showNewProjectModal, setShowNewProjectModal] = useState(false);
             const [newProjectName, setNewProjectName] = useState('');
             const [showImportModal, setShowImportModal] = useState(false);
+            const [prospectsCfg, setProspectsCfg] = useState(() => {
+                try { const c = JSON.parse(localStorage.getItem('prospectsCfg') || 'null'); if (c && c.url) return c; } catch (e) {}
+                const h = location.protocol.startsWith('http') ? location.protocol + '//' + location.hostname : 'http://localhost';
+                return { url: h + ':6310', key: '' };
+            });
+            const [prospectsList, setProspectsList] = useState(null);
+            const [prospectsBusy, setProspectsBusy] = useState(false);
             const [importTab, setImportTab] = useState('etl'); // 'etl' | 'code' | 'json' | 'folder'
             const [importStatus, setImportStatus] = useState(null);
             const [pasteCode, setPasteCode] = useState('');
@@ -8221,6 +8228,39 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                 }
             };
 
+            // ── Dossiers prospects : brique Workplace « prospects » (GET /dossiers, POST /synchroniser) ──
+            const prospectsFetch = async (path, method = 'GET') => {
+                const base = prospectsCfg.url.trim().replace(/\/+$/, '');
+                const headers = prospectsCfg.key.trim() ? { 'X-API-Key': prospectsCfg.key.trim() } : {};
+                let res;
+                try { res = await fetch(base + path, { method, headers }); }
+                catch (e) { throw new Error('Brique prospects injoignable (' + base + '). Vérifie l\'URL, que la brique tourne, et son CORS_ORIGINS.'); }
+                if (res.status === 401) throw new Error('Clé API refusée (PROSPECTS_API_KEYS).');
+                if (!res.ok) { let d = ''; try { d = (await res.json()).detail || ''; } catch (e) {} throw new Error('Erreur ' + res.status + (d ? ' : ' + d : '')); }
+                return res.json();
+            };
+            const prospectsRefresh = async (synchroniser = false) => {
+                setProspectsBusy(true); setImportStatus(null);
+                try {
+                    try { localStorage.setItem('prospectsCfg', JSON.stringify(prospectsCfg)); } catch (e) {}
+                    let note = '';
+                    if (synchroniser) { const r = await prospectsFetch('/synchroniser', 'POST'); note = `${r.traites.length} nouvelle(s) demande(s) analysée(s).` + (r.reste_peut_etre ? ' Il en reste peut-être : relance.' : ''); }
+                    const r = await prospectsFetch('/dossiers?limite=100');
+                    setProspectsList(r.dossiers || []);
+                    if (note) setImportStatus({ success: true, message: note });
+                } catch (err) { setImportStatus({ error: err.message }); }
+                finally { setProspectsBusy(false); }
+            };
+            const prospectsImporter = async (d) => {
+                setProspectsBusy(true); setImportStatus(null);
+                try {
+                    const full = await prospectsFetch('/dossiers/' + encodeURIComponent(d.id));
+                    const result = await onImportProject(JSON.stringify(full), 'dossier-prospect.json', 'json', null);
+                    setImportStatus({ success: true, message: result.message });
+                } catch (err) { setImportStatus({ error: err.message }); }
+                finally { setProspectsBusy(false); }
+            };
+
             const handlePasteImport = async (etlSource = null) => {
                 if (!pasteCode.trim()) return;
                 setImportStatus('loading');
@@ -8410,7 +8450,8 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                                         { id: 'etl', label: '🔄 Migration' },
                                         { id: 'folder', label: '📁 Dossier' },
                                         { id: 'code', label: '💻 Code Source' },
-                                        { id: 'json', label: '📦 JSON' }
+                                        { id: 'json', label: '📦 JSON' },
+                                        { id: 'prospects', label: '🧲 Prospects' }
                                     ].map(t => (
                                         <button key={t.id}
                                             className={`btn ${importTab === t.id ? 'btn-primary' : 'btn-secondary'}`}
@@ -8580,6 +8621,40 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                                             <button className="btn btn-primary" onClick={() => handlePasteImport(null)} disabled={!pasteCode.trim() || importStatus === 'loading'}>
                                                 🔍 Analyser & Créer Projet
                                             </button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {importTab === 'prospects' && (
+                                    <div>
+                                        <div style={{ background: 'var(--light)', borderRadius: '10px', padding: '15px', marginBottom: '15px', fontSize: '0.9em', color: '#555' }}>
+                                            Dossiers de la brique Workplace « prospects » : demandes du site, déjà analysées. Importer un dossier crée un projet pré-rempli (réponses déclarées / déduites ; les inconnues restent à clarifier).
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                            <input className="input-field" style={{ flex: 2 }} placeholder="URL de la brique (http://localhost:6310)" value={prospectsCfg.url}
+                                                onChange={e => setProspectsCfg({ ...prospectsCfg, url: e.target.value })} />
+                                            <input className="input-field" style={{ flex: 1 }} type="password" placeholder="Clé API (si définie)" value={prospectsCfg.key}
+                                                onChange={e => setProspectsCfg({ ...prospectsCfg, key: e.target.value })} />
+                                        </div>
+                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                            <button className="btn btn-secondary" disabled={prospectsBusy} onClick={() => prospectsRefresh(false)}>🔃 Actualiser</button>
+                                            <button className="btn btn-primary" disabled={prospectsBusy} onClick={() => prospectsRefresh(true)}>⬇️ Récupérer les nouvelles demandes</button>
+                                        </div>
+                                        {prospectsList && prospectsList.length === 0 && <div style={{ color: '#888', padding: '10px' }}>Aucun dossier.</div>}
+                                        <div style={{ maxHeight: '260px', overflowY: 'auto' }}>
+                                            {(prospectsList || []).map(d => (
+                                                <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '8px 10px', borderBottom: '1px solid var(--border)' }}>
+                                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                                        <div style={{ fontWeight: 600 }}>{d.source} #{d.source_id} <span style={{ fontWeight: 400, fontSize: '0.8em', color: '#888' }}>— {d.statut}{d.statut === 'valide' ? ' ✓' : ''}</span></div>
+                                                        <div style={{ fontSize: '0.82em', color: '#666', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.resume || d.raison || '(pas de résumé)'}</div>
+                                                    </div>
+                                                    <button className="btn btn-secondary" disabled={prospectsBusy} onClick={() => prospectsImporter(d)}>Importer</button>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        {importStatus && importStatus.success && <div style={{ fontSize: '0.8em', color: '#888', marginTop: '8px' }}>Les projets importés apparaissent dans « Mes Projets ».</div>}
+                                        <div className="modal-actions">
+                                            <button className="btn btn-secondary" onClick={() => { setShowImportModal(false); setImportStatus(null); }}>Fermer</button>
                                         </div>
                                     </div>
                                 )}

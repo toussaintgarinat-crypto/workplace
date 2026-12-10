@@ -35,3 +35,15 @@ def questionnaire():
     if not f.exists():
         raise HTTPException(503, "questionnaire.json absent : lancer scripts/publier-vers-workplace.sh.")
     return FileResponse(f, media_type="application/json", headers={"Cache-Control": "no-cache"})
+
+
+# Fichiers PWA référencés par index.html (liste blanche : rien d'autre n'est servi depuis le dossier).
+_STATIQUES = {"icone.svg": "image/svg+xml", "manifest.webmanifest": "application/manifest+json"}
+
+
+@app.get("/{nom}")
+def statique(nom: str):
+    f = RACINE / nom
+    if nom not in _STATIQUES or not f.exists():
+        raise HTTPException(404, "Introuvable.")
+    return FileResponse(f, media_type=_STATIQUES[nom], headers={"Cache-Control": "no-cache"})

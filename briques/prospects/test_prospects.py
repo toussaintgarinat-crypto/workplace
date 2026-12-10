@@ -345,3 +345,12 @@ def test_yop_reponses_invalides(monkeypatch, reponse):
     monkeypatch.setenv("YOP_URL", "https://yop.example")
     with pytest.raises(yop.SiteIndisponible):
         yop.recuperer(0, client=_client(lambda r: reponse))
+
+
+def test_cors_autorise_app_builder_par_defaut():
+    r = TestClient(main.app).options("/dossiers", headers={"Origin": "http://localhost:6320",
+                                                          "Access-Control-Request-Method": "GET"})
+    assert r.headers.get("access-control-allow-origin") == "http://localhost:6320"
+    r = TestClient(main.app).options("/dossiers", headers={"Origin": "http://evil.example",
+                                                          "Access-Control-Request-Method": "GET"})
+    assert "access-control-allow-origin" not in r.headers
