@@ -381,3 +381,15 @@ def test_preuve_citee_dans_les_indications_du_formulaire_est_acceptee():
 def test_le_prompt_exige_une_preuve_et_interdit_de_completer():
     systeme = analyse.construire_messages("Je veux vendre en ligne.", SCHEMA)[0]["content"]
     assert '"preuve"' in systeme and "MOT POUR MOT" in systeme and "NOMBREUSES questions inconnues" in systeme
+
+
+def test_brouillon_mail_vouvoie_toutes_les_questions():
+    """Le questionnaire tutoie ; le brouillon destiné au prospect ne doit contenir aucun « tu/ton/ta/tes/toi »."""
+    import re
+    tous = {qid: {"valeur": None, "confiance": "inconnu"} for qid in SCHEMA}
+    for qid, q in SCHEMA.items():
+        texte = questions._question_texte(q)
+        assert not re.search(r"\b(tu|toi|ton|ta|tes|te)\b|-tu\b", texte, re.I), (qid, texte)
+    assert questions.vouvoyer("Qui va utiliser ton application ?") == "Qui va utiliser votre application ?"
+    assert questions.vouvoyer("Quelles informations dois-tu retenir ?") == "Quelles informations devez-vous retenir ?"
+    assert "ton" not in questions.brouillon_mail(questions.questions_de_cadrage(tous, SCHEMA)).lower().split()
