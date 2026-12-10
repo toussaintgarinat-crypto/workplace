@@ -37,8 +37,17 @@ class TimeTreeAuthError(TimeTreeError):
     """Identifiants refusés ou session non obtenue."""
 
 
-def _session(email: str, password: str) -> str:
-    """Login → identifiant de session. Traduit les erreurs en messages clairs (FR)."""
+# Session réutilisée en mémoire : chaque login TimeTree déclenche un mail « New sign-in
+# from a new device ». On ne se reconnecte donc que si la session a expiré.
+_SESSIONS: dict[tuple[str, str], str] = {}
+
+
+def _session(email: str, password: str, *, fresh: bool = False) -> str:
+    """Session TimeTree (réutilisée si possible), sinon login. Erreurs traduites (FR)."""
+    cle = (email, password)
+    if not fresh and cle in _SESSIONS:
+        return _SESSIONS[cle]
+    _SESSIONS.pop(cle, None)
     try:
         sid = _login(email, password)
     except InvalidCredentialsError as exc:
@@ -51,6 +60,7 @@ def _session(email: str, password: str) -> str:
         raise TimeTreeError(f"Connexion TimeTree échouée : {exc}") from exc
     if not sid:
         raise TimeTreeAuthError("TimeTree n'a pas renvoyé de session")
+    _SESSIONS[cle] = sid
     return sid
 
 
@@ -65,13 +75,25 @@ def list_calendars(email: str, password: str) -> list[dict]:
 
 
 def fetch(email: str, password: str, calendar_id: str) -> dict:
-    """Événements bruts + étiquettes (couleurs) du calendrier, en UNE seule session.
+    """Événements bruts + étiquettes (couleurs) du calendrier.
 
-    Renvoie {'events': [...], 'labels': {label_id: {'name', 'color'}}}. Les étiquettes
-    portent la couleur de chaque événement (dans TimeTree, la couleur vient du label).
+    Réutilise la session mémorisée ; si la lecture échoue (session expirée), se
+    reconnecte UNE fois et réessaie. Renvoie {'events': [...], 'labels': {...}}."""
+    reutilisee = (email, password) in _SESSIONS
+    try:
+        return _fetch(_session(email, password), calendar_id)
+    except TimeTreeError:
+        if not reutilisee:
+            raise  # session toute neuve : un nouveau login n'y changerait rien
+        logger.info("Session TimeTree expirée ? nouveau login")
+        return _fetch(_session(email, password, fresh=True), calendar_id)
+
+
+def _fetch(sid: str, calendar_id: str) -> dict:
+    """Lecture avec une session donnée (events + étiquettes).
+
     L'échec de lecture des labels est toléré (couleurs absentes ⇒ repli sur la couleur
     du calendrier côté affichage)."""
-    sid = _session(email, password)
     cid = int(calendar_id)
     api = TimeTreeCalendar(sid, capture_raw_responses=False)
     try:
