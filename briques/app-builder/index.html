@@ -6782,6 +6782,9 @@ Retourne UNIQUEMENT ce format JSON :
                     syncStatus={syncStatus}
                     onCreateProject={createProject}
                     onOpenProject={(project) => {
+                        // Un projet issu d'un dossier prospect s'ouvre sur son onglet de relecture ;
+                        // sinon on ne reste jamais sur un onglet « prospect » qui n'existe pas pour ce projet.
+                        setCurrentTab(prev => project.prospect ? 'prospect' : (prev === 'prospect' ? 'questionnaire' : prev));
                         setCurrentProject(project);
                         setView('workspace');
                     }}
@@ -8749,6 +8752,7 @@ ${folderFiles.slice(0, 30).join('\n')}`;
             }, [ipcraData]);
 
             const tabs = [
+                ...(project.prospect ? [{ id: 'prospect', label: '🧲 Prospect', icon: '🧲' }] : []),
                 { id: 'questionnaire', label: '📝 Questionnaire', icon: '📝' },
                 { id: 'reverse', label: '🔍 Reverse Engineering', icon: '🔍' },
                 { id: 'recommendations', label: '🎯 Recommandations', icon: '🎯' },
@@ -9035,6 +9039,10 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
 
                         <div className="workspace-split">
                             <div className="workspace-left">
+                            {currentTab === 'prospect' && project.prospect && (
+                                <ProspectTab project={project} answers={answers} onGoQuestionnaire={() => setCurrentTab('questionnaire')} />
+                            )}
+
                             {currentTab === 'questionnaire' && (
                                 <QuestionnaireTab
                                     mode={questionnaireMode}
@@ -9180,6 +9188,90 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
         };
 
         // Composants onglets
+        // ── Relecture d'un dossier prospect : ce que le LLM a déclaré / déduit, ce qui manque, l'e-mail à envoyer ──
+        const ProspectTab = ({ project, answers, onGoQuestionnaire }) => {
+            const p = project.prospect;
+            const [copie, setCopie] = React.useState('');
+            const [mail, setMail] = React.useState(p.brouillonMail || '');
+            const copier = async (texte, cle) => {
+                try { await navigator.clipboard.writeText(texte); setCopie(cle); setTimeout(() => setCopie(''), 1800); } catch (e) { setCopie('échec'); }
+            };
+            const libelle = (q, v) => {
+                const lib = x => (q.options || []).find(o => o.value === x)?.label || x;
+                return Array.isArray(v) ? v.map(lib).join(', ') : lib(v);
+            };
+            const statut = (q) => {
+                const v = answers[q.id];
+                const vide = v == null || v === '' || (Array.isArray(v) && !v.length);
+                if (vide) return 'inconnu';
+                return (p.deduites || []).includes(q.id) ? 'deduit' : 'declare';
+            };
+            const STYLE = {
+                declare: { txt: '✅ Déclaré', bg: '#e8f5e9', fg: '#2e7d32' },
+                deduit: { txt: '⚠️ Déduit — à vérifier', bg: '#fff8e1', fg: '#b26a00' },
+                inconnu: { txt: '❓ Inconnu', bg: '#f3f3f3', fg: '#777' }
+            };
+            const lignes = Object.entries(QUESTIONS_DATA).flatMap(([ph, d]) => d.questions.map(q => ({ ...q, phase: d.title })));
+            const compte = { declare: 0, deduit: 0, inconnu: 0 };
+            lignes.forEach(q => { compte[statut(q)]++; });
+            const questions = p.questions || [];
+            return (
+                <div className="fade-in" style={{ padding: '20px', maxWidth: '900px' }}>
+                    <h2 style={{ marginBottom: '6px' }}>🧲 Dossier prospect {p.source} #{p.sourceId}</h2>
+                    <div style={{ fontSize: '0.85em', color: '#888', marginBottom: '14px' }}>
+                        Statut : <strong>{p.statut}</strong>{p.raison ? ' — ' + p.raison : ''}
+                    </div>
+                    {p.statut !== 'analyse' && (
+                        <div className="alert alert-warning" style={{ marginBottom: '14px' }}>
+                            Ce dossier n'a pas été analysé par le LLM ({p.statut === 'manuel' ? 'demande confidentielle, vide ou à traiter à la main' : 'analyse impossible'}) : tout est à remplir à la main.
+                        </div>
+                    )}
+                    {p.resume && (
+                        <div style={{ background: 'var(--light)', borderRadius: '10px', padding: '14px', marginBottom: '16px' }}>
+                            <strong>Ce que veut le prospect</strong>
+                            <div style={{ marginTop: '6px' }}>{p.resume}</div>
+                        </div>
+                    )}
+
+                    <h3 style={{ margin: '18px 0 8px' }}>Réponses pré-remplies ({compte.declare} déclarées · {compte.deduit} déduites · {compte.inconnu} inconnues)</h3>
+                    <div style={{ fontSize: '0.82em', color: '#777', marginBottom: '8px' }}>
+                        Les réponses « déduites » viennent d'une phrase de la demande mais restent à confirmer avec le prospect. Corrige-les dans l'onglet{' '}
+                        <a href="#" onClick={e => { e.preventDefault(); onGoQuestionnaire(); }}>📝 Questionnaire</a>.
+                    </div>
+                    {lignes.map(q => {
+                        const st = statut(q); const S = STYLE[st];
+                        return (
+                            <div key={q.id} style={{ display: 'flex', gap: '10px', padding: '7px 10px', borderBottom: '1px solid var(--border)', alignItems: 'baseline' }}>
+                                <div style={{ flex: '0 0 38%', fontSize: '0.88em' }}>{q.text}</div>
+                                <div style={{ flex: 1, fontSize: '0.88em', color: st === 'inconnu' ? '#aaa' : 'inherit' }}>
+                                    {st === 'inconnu' ? '—' : libelle(q, answers[q.id])}
+                                </div>
+                                <div style={{ flex: '0 0 auto', fontSize: '0.75em', padding: '2px 8px', borderRadius: '10px', background: S.bg, color: S.fg, whiteSpace: 'nowrap' }}>{S.txt}</div>
+                            </div>
+                        );
+                    })}
+
+                    <h3 style={{ margin: '22px 0 8px' }}>Questions à poser au prospect ({questions.length})</h3>
+                    {questions.length === 0 && <div style={{ color: '#888' }}>Aucune question de cadrage.</div>}
+                    <ol style={{ paddingLeft: '20px' }}>
+                        {questions.map(q => <li key={q.id} style={{ marginBottom: '4px' }}>{q.texte}</li>)}
+                    </ol>
+
+                    {mail !== '' && (
+                        <div>
+                            <h3 style={{ margin: '22px 0 8px' }}>Brouillon d'e-mail <span style={{ fontWeight: 400, fontSize: '0.75em', color: '#888' }}>— à relire et envoyer par un humain, rien ne part tout seul</span></h3>
+                            <textarea className="input-field" style={{ width: '100%', minHeight: '220px', fontFamily: 'inherit' }} value={mail} onChange={e => setMail(e.target.value)} />
+                            <div style={{ marginTop: '8px', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                <button className="btn btn-primary" onClick={() => copier(mail, 'mail')}>📋 Copier le brouillon</button>
+                                {copie === 'mail' && <span style={{ color: '#2e7d32', fontSize: '0.85em' }}>Copié.</span>}
+                                {copie === 'échec' && <span style={{ color: '#c62828', fontSize: '0.85em' }}>Copie impossible : sélectionne le texte à la main.</span>}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
         const QuestionnaireTab = ({ mode, setMode, currentPhase, setCurrentPhase, answers, handleAnswer, showHelp, setShowHelp, chatMessages, chatInput, setChatInput, handleChatSend, project, settings, setShowSettings, chatLoading }) => {
             const phaseData = QUESTIONS_DATA[`phase${currentPhase}`];
             const [isRecording, setIsRecording] = React.useState(false);
