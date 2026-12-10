@@ -393,3 +393,84 @@ def test_brouillon_mail_vouvoie_toutes_les_questions():
     assert questions.vouvoyer("Qui va utiliser ton application ?") == "Qui va utiliser votre application ?"
     assert questions.vouvoyer("Quelles informations dois-tu retenir ?") == "Quelles informations devez-vous retenir ?"
     assert "ton" not in questions.brouillon_mail(questions.questions_de_cadrage(tous, SCHEMA)).lower().split()
+
+
+def _semer(api, ids):
+    for i in ids:
+        stockage.enregistrer("public", "yop", str(i), {"statut": "analyse", "raison": "", "resume": "r",
+                             "reponses": {}, "inconnus": [], "questions": [], "brouillon_mail": "", "modele": "m",
+                             "remplacements": 0})
+
+
+def _site(monkeypatch, ids):
+    monkeypatch.setenv("YOP_URL", "https://yop.example")
+    monkeypatch.setenv("YOP_TOKEN", "t")
+    monkeypatch.setattr(yop, "identifiants_presents", lambda client=None: set(ids))
+
+
+def test_purger_efface_les_demandes_supprimees_du_site(api, monkeypatch):
+    _semer(api, [1, 2, 3, 4])
+    _site(monkeypatch, [1, 2, 3])
+    r = api.post("/purger").json()
+    assert r["supprimes"] == 1 and r["source_ids"] == ["4"] and r["restants"] == 3
+    assert sorted(s for _, s in stockage.lister_source("public", "yop")) == ["1", "2", "3"]
+
+
+def test_purger_a_blanc_ne_supprime_rien(api, monkeypatch):
+    _semer(api, [1, 2, 3, 4])
+    _site(monkeypatch, [1, 2, 3])
+    r = api.post("/purger?a_blanc=true").json()
+    assert r["a_blanc"] is True and r["supprimes"] == 1 and len(stockage.lister_source("public", "yop")) == 4
+
+
+def test_purger_refuse_un_volume_anormal(api, monkeypatch):
+    _semer(api, [1, 2, 3, 4])
+    _site(monkeypatch, [1])                      # 3 sur 4 : plus de la moitié
+    assert api.post("/purger").status_code == 409
+    assert len(stockage.lister_source("public", "yop")) == 4
+    assert api.post("/purger?forcer=true").json()["supprimes"] == 3
+
+
+def test_purger_refuse_une_liste_vide(api, monkeypatch):
+    _semer(api, [1, 2])
+    _site(monkeypatch, [])
+    assert api.post("/purger").status_code == 409
+    assert len(stockage.lister_source("public", "yop")) == 2
+
+
+def test_purger_ne_touche_pas_les_autres_sources_ni_les_ids_non_numeriques(api, monkeypatch):
+    _semer(api, [1])
+    stockage.enregistrer("public", "manuel", "9", {"statut": "analyse", "raison": "", "resume": "", "reponses": {},
+                         "inconnus": [], "questions": [], "brouillon_mail": "", "modele": "m", "remplacements": 0})
+    stockage.enregistrer("public", "yop", "abc", {"statut": "analyse", "raison": "", "resume": "", "reponses": {},
+                         "inconnus": [], "questions": [], "brouillon_mail": "", "modele": "m", "remplacements": 0})
+    _site(monkeypatch, [1])
+    assert api.post("/purger").json()["supprimes"] == 0
+    assert len(stockage.lister_source("public", "manuel")) == 1
+
+
+def test_purger_site_en_panne_ou_non_configure(api, monkeypatch):
+    assert api.post("/purger").status_code == 503
+    monkeypatch.setenv("YOP_URL", "https://yop.example")
+    monkeypatch.setenv("YOP_TOKEN", "t")
+
+    def casse(client=None):
+        raise yop.SiteIndisponible("Site : HTTP 500.")
+
+    monkeypatch.setattr(yop, "identifiants_presents", casse)
+    _semer(api, [1])
+    assert api.post("/purger").status_code == 502 and len(stockage.lister_source("public", "yop")) == 1
+
+
+def test_identifiants_presents_refuse_une_liste_incomplete(monkeypatch):
+    def faux(corps, statut=200):
+        return httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(statut, json=corps)))
+    monkeypatch.setenv("YOP_URL", "https://yop.example")
+    monkeypatch.setenv("YOP_TOKEN", "t")
+    assert yop.identifiants_presents(faux({"ids": [1, 2], "complet": True})) == {1, 2}
+    for mauvais in ({"ids": [], "complet": False}, {"ids": [1, "x"], "complet": True}, {"ids": [True], "complet": True},
+                    {"ids": [1]}, [1, 2]):
+        with pytest.raises(yop.SiteIndisponible):
+            yop.identifiants_presents(faux(mauvais))
+    with pytest.raises(yop.SiteIndisponible):
+        yop.identifiants_presents(faux({"ids": [1], "complet": True}, 404))

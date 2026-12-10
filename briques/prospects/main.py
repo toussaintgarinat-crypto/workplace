@@ -111,6 +111,29 @@ def synchroniser(tenant: str = Depends(tenant_actuel)):
     return {"traites": traites, "curseur": derniers, "reste_peut_etre": len(lot) >= yop.LOT_MAX}
 
 
+@app.post("/purger")
+def purger(a_blanc: bool = False, forcer: bool = False, tenant: str = Depends(tenant_actuel)):
+    """Droit à l'effacement : supprime ICI les dossiers dont la demande a été supprimée du site.
+    Garde-fous : refus si le site est injoignable ou sa liste incomplète ; refus (409) si la purge viderait la liste
+    du site ou supprimerait plus de la moitié des dossiers — sauf `forcer=true` ; `a_blanc=true` montre sans supprimer."""
+    if not yop.configure():
+        raise HTTPException(503, "Site non configuré (YOP_URL et YOP_TOKEN).")
+    try:
+        presents = yop.identifiants_presents()
+    except yop.SiteIndisponible as err:
+        raise HTTPException(502, str(err))
+    locaux = stockage.lister_source(tenant, "yop")
+    a_supprimer = [(did, sid) for did, sid in locaux if sid.isdigit() and int(sid) not in presents]
+    if not forcer and a_supprimer and (not presents or (len(locaux) > 2 and len(a_supprimer) * 2 > len(locaux))):
+        raise HTTPException(409, f"{len(a_supprimer)} dossier(s) sur {len(locaux)} seraient supprimés : "
+                                 "volume anormal, rien n'est effacé (refaire avec forcer=true si c'est voulu).")
+    if not a_blanc:
+        for did, _ in a_supprimer:
+            stockage.supprimer(tenant, did)
+    return {"a_blanc": a_blanc, "supprimes": len(a_supprimer), "source_ids": sorted(sid for _, sid in a_supprimer),
+            "restants": len(locaux) - (0 if a_blanc else len(a_supprimer))}
+
+
 @app.get("/dossiers")
 def dossiers(statut: Optional[str] = None, limite: int = Query(50, ge=1, le=200), tenant: str = Depends(tenant_actuel)):
     return {"dossiers": stockage.lister(tenant, statut, limite)}

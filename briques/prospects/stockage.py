@@ -112,3 +112,15 @@ def meta_ecrire(tenant: str, k: str, v: str) -> None:
     with _conn() as c:
         c.execute("INSERT INTO meta (tenant, k, v) VALUES (?,?,?) ON CONFLICT(tenant, k) DO UPDATE SET v=excluded.v",
                   (tenant, k, v))
+
+
+def lister_source(tenant: str, source: str) -> list[tuple[str, str]]:
+    """[(id du dossier, source_id)] de toutes les demandes d'une source (pour l'effacement)."""
+    with _conn() as c:
+        return [(r["id"], r["source_id"]) for r in c.execute(
+            "SELECT id, source_id FROM dossiers WHERE tenant=? AND source=?", (tenant, source)).fetchall()]
+
+
+def supprimer(tenant: str, did: str) -> bool:
+    with _conn() as c:
+        return c.execute("DELETE FROM dossiers WHERE tenant=? AND id=?", (tenant, did)).rowcount > 0

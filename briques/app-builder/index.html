@@ -8247,7 +8247,20 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                 try {
                     try { localStorage.setItem('prospectsCfg', JSON.stringify(prospectsCfg)); } catch (e) {}
                     let note = '';
-                    if (synchroniser) { const r = await prospectsFetch('/synchroniser', 'POST'); note = `${r.traites.length} nouvelle(s) demande(s) analysée(s).` + (r.reste_peut_etre ? ' Il en reste peut-être : relance.' : ''); }
+                    if (synchroniser) {
+                        const r = await prospectsFetch('/synchroniser', 'POST');
+                        note = `${r.traites.length} nouvelle(s) demande(s) analysée(s).` + (r.reste_peut_etre ? ' Il en reste peut-être : relance.' : '');
+                        // Droit à l'effacement : une demande supprimée du site disparaît aussi des dossiers de Workplace.
+                        try {
+                            const pg = await prospectsFetch('/purger', 'POST');
+                            if (pg.supprimes) {
+                                let locaux = [];
+                                try { locaux = JSON.parse(localStorage.getItem('projects') || '[]').filter(x => x.prospect && x.prospect.source === 'yop' && pg.source_ids.includes(String(x.prospect.sourceId))).map(x => `« ${x.name} »`); } catch (e) {}
+                                note += ` ${pg.supprimes} dossier(s) effacé(s) côté Workplace (demande supprimée du site).` +
+                                    (locaux.length ? ` ⚠️ Supprime aussi ${locaux.length > 1 ? 'ces projets' : 'ce projet'} de cet outil (copie dans ce navigateur) : ${locaux.join(', ')}.` : '');
+                            }
+                        } catch (e) { note += ' ⚠️ Purge non faite : ' + e.message; }
+                    }
                     const r = await prospectsFetch('/dossiers?limite=100');
                     setProspectsList(r.dossiers || []);
                     if (note) setImportStatus({ success: true, message: note });
