@@ -13,11 +13,12 @@ import logging
 import os
 from typing import Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import analyse
+import cadrage
 import stockage
 import yop
 
@@ -145,6 +146,35 @@ def dossier(did: str, tenant: str = Depends(tenant_actuel)):
     if not d:
         raise HTTPException(404, "Dossier introuvable.")
     return d
+
+
+def _dossier_valide(tenant: str, did: str) -> dict:
+    d = stockage.lire(tenant, did)
+    if not d:
+        raise HTTPException(404, "Dossier introuvable.")
+    if d["statut"] != "valide":
+        raise HTTPException(409, "Le paquet de cadrage n'existe que pour un dossier validé (acompte ou décision humaine).")
+    return d
+
+
+@app.get("/dossiers/{did}/cadrage.md")
+def cadrage_md(did: str, tenant: str = Depends(tenant_actuel)):
+    """Paquet de cadrage d'un dossier VALIDÉ, en Markdown. Déterministe : aucun LLM, aucune donnée de contact."""
+    titre, md = cadrage.construire_markdown(_dossier_valide(tenant, did), analyse.charger_schema())
+    return Response(md, media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="cadrage-{did[:8]}.md"'})
+
+
+@app.get("/dossiers/{did}/cadrage.pdf")
+def cadrage_pdf(did: str, tenant: str = Depends(tenant_actuel)):
+    """Même paquet en PDF, rendu par la brique `export`. 502 si elle est indisponible (le .md reste disponible)."""
+    titre, md = cadrage.construire_markdown(_dossier_valide(tenant, did), analyse.charger_schema())
+    try:
+        pdf = cadrage.rendre_pdf(titre, md)
+    except cadrage.ExportIndisponible as err:
+        raise HTTPException(502, f"{err} Le Markdown reste disponible.")
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="cadrage-{did[:8]}.pdf"'})
 
 
 @app.post("/dossiers/{did}/valider")

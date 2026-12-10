@@ -9217,6 +9217,22 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
             const [note, setNote] = React.useState('');
             const [valBusy, setValBusy] = React.useState(false);
             const [valMsg, setValMsg] = React.useState(null);
+            const [paquetMsg, setPaquetMsg] = React.useState(null);
+            const telechargerPaquet = async (ext) => {
+                setPaquetMsg(null);
+                const cfg = prospectsConfig();
+                const base = cfg.url.trim().replace(/\/+$/, '');
+                try {
+                    let res;
+                    try { res = await fetch(`${base}/dossiers/${encodeURIComponent(p.dossierId)}/cadrage.${ext}`, { headers: cfg.key.trim() ? { 'X-API-Key': cfg.key.trim() } : {} }); }
+                    catch (e) { throw new Error('Brique prospects injoignable (' + base + ').'); }
+                    if (!res.ok) { let d = ''; try { d = (await res.json()).detail || ''; } catch (e) {} throw new Error(d || ('Erreur ' + res.status)); }
+                    const url = URL.createObjectURL(await res.blob());
+                    const a = document.createElement('a');
+                    a.href = url; a.download = `cadrage-${p.source}-${p.sourceId}.${ext}`; document.body.appendChild(a); a.click(); a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 4000);
+                } catch (err) { setPaquetMsg(err.message); }
+            };
             const valider = async () => {
                 if (!window.confirm(motif === 'acompte'
                     ? "Confirmer que l'acompte est reçu ? Workplace pourra alors prendre le dossier en charge."
@@ -9312,10 +9328,19 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
 
                     <h3 style={{ margin: '22px 0 8px' }}>Prise en charge par Workplace</h3>
                     {p.statut === 'valide' ? (
+                        <>
                         <div className="alert alert-success">
                             ✅ Dossier validé ({p.motifValidation === 'acompte' ? 'acompte reçu' : 'validation manuelle'}
                             {p.valideA ? ', le ' + new Date(p.valideA * 1000).toLocaleDateString('fr-FR') : ''}). Workplace peut le prendre en charge.
                         </div>
+                        <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                            <strong style={{ fontSize: '0.9em' }}>Paquet de cadrage :</strong>
+                            <button className="btn btn-secondary" onClick={() => telechargerPaquet('pdf')}>📄 PDF</button>
+                            <button className="btn btn-secondary" onClick={() => telechargerPaquet('md')}>📝 Markdown</button>
+                            <span style={{ fontSize: '0.78em', color: '#888' }}>Sans contact du prospect ; généré sans IA. La construction se fait à la main.</span>
+                        </div>
+                        {paquetMsg && <div className="alert alert-warning" style={{ marginTop: '8px' }}>❌ {paquetMsg}</div>}
+                        </>
                     ) : (
                         <div style={{ background: 'var(--light)', borderRadius: '10px', padding: '14px' }}>
                             <div style={{ fontSize: '0.85em', color: '#666', marginBottom: '10px' }}>

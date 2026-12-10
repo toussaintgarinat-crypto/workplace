@@ -22,6 +22,13 @@ site YOP (D1) ──GET /api/dossiers──► POST /synchroniser ──► anon
 - **Panne du LLM ≠ demande perdue** : le dossier passe en `a_traiter_a_la_main`.
 - **Rien n'est construit ni envoyé ici.** `valide` est une porte explicite ; l'assistant n'a **aucune capacité** sur cette brique.
 
+## Après validation : paquet de cadrage (option A, décidée le 2026-12-10)
+`GET /dossiers/{id}/cadrage.md` et `/cadrage.pdf` (409 tant que le dossier n'est pas `valide`). Document déterministe — aucun
+LLM, aucun coût, aucune donnée de contact (renvoi au n° de la demande dans l'admin du site). Le PDF est rendu par la brique
+`export` (`EXPORT_URL`, `EXPORT_KEY` si elle exige une clé) ; si elle est indisponible, 502 et le Markdown reste servi.
+**Rien n'est construit automatiquement** : l'humain relit, chiffre et construit. Option B (cahier des charges via `generateur`)
+écartée pour l'instant : `generateur` part d'un `audit_id`, pas d'un dossier prospect.
+
 ## Statuts
 `analyse` · `manuel` (confidentiel / vide) · `a_traiter_a_la_main` (LLM en panne) · `valide` (acompte ou décision humaine).
 
@@ -30,6 +37,7 @@ site YOP (D1) ──GET /api/dossiers──► POST /synchroniser ──► anon
 |---|---|
 | `PROSPECTS_LLM_MODEL` | alias Gateway (défaut `prospects/analyse`) — **réglable** : voir `litellm_config.yaml` |
 | `GATEWAY_URL` / `GATEWAY_KEY` | Gateway Workplace |
+| `EXPORT_URL` / `EXPORT_KEY` | brique `export` (PDF du paquet de cadrage) — optionnel |
 | `YOP_URL` / `YOP_TOKEN` | site à interroger (le token = `WORKPLACE_TOKEN` du Worker) |
 | `PROSPECTS_API_KEYS` | clés d'API (vide = ouvert : à poser en prod) |
 

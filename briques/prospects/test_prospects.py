@@ -474,3 +474,83 @@ def test_identifiants_presents_refuse_une_liste_incomplete(monkeypatch):
             yop.identifiants_presents(faux(mauvais))
     with pytest.raises(yop.SiteIndisponible):
         yop.identifiants_presents(faux({"ids": [1], "complet": True}, 404))
+
+
+# ── Paquet de cadrage (dossier validé) ────────────────────────────────────────────────────────────────────
+import cadrage
+
+
+def _dossier_cadrage(valider=True, motif="acompte"):
+    rep = {qid: {"valeur": None, "confiance": "inconnu"} for qid in SCHEMA}
+    rep["p1q1"] = {"valeur": "Commandes et livraisons", "confiance": "declare"}
+    rep["p3q1"] = {"valeur": "ecommerce", "confiance": "deduit"}
+    d = stockage.enregistrer("public", "yop", "42", {
+        "statut": "analyse", "raison": "", "resume": "Une fleuriste veut gérer ses commandes.", "reponses": rep,
+        "inconnus": [k for k in rep if rep[k]["confiance"] == "inconnu"],
+        "questions": [{"id": "p2q2", "texte": "Sur quelles plateformes ?"}], "brouillon_mail": "x", "modele": "m",
+        "remplacements": 0})
+    if valider:
+        d = stockage.valider("public", d["id"], motif, "RAS")
+    return d
+
+
+def test_cadrage_refuse_un_dossier_non_valide(api):
+    d = _dossier_cadrage(valider=False)
+    assert api.get(f"/dossiers/{d['id']}/cadrage.md").status_code == 409
+    assert api.get(f"/dossiers/{d['id']}/cadrage.pdf").status_code == 409
+    assert api.get("/dossiers/inexistant/cadrage.md").status_code == 404
+
+
+def test_cadrage_markdown_contenu_et_sans_donnee_de_contact(api):
+    d = _dossier_cadrage()
+    r = api.get(f"/dossiers/{d['id']}/cadrage.md")
+    assert r.status_code == 200 and "text/markdown" in r.headers["content-type"]
+    md = r.text
+    assert "demande yop n° 42" in md and "acompte reçu" in md and "« RAS »" in md
+    assert "Déclaré par le prospect (1)" in md and "Commandes et livraisons" in md
+    assert "Déduit — à confirmer" in md and "(1)" in md.split("Déduit — à confirmer")[1].split("\n")[0]
+    assert "E-commerce" in md or "ecommerce" in md          # valeur d'option rendue avec son libellé si connu
+    assert "1. Sur quelles plateformes ?" in md and "espace admin du site" in md
+    assert "@" not in md                                    # aucune adresse de contact
+
+
+def test_cadrage_pdf_via_la_brique_export(api, monkeypatch):
+    d = _dossier_cadrage()
+    vus = []
+
+    def faux_export(req):
+        vus.append(req)
+        if req.method == "POST":
+            return httpx.Response(200, json={"url": "/fichiers/x.pdf", "fichier": "x.pdf"})
+        return httpx.Response(200, content=b"%PDF-1.7 faux")
+
+    monkeypatch.setenv("EXPORT_URL", "http://export.test")
+    monkeypatch.setenv("EXPORT_KEY", "k")
+    vrai = httpx.Client
+    monkeypatch.setattr(cadrage.httpx, "post", lambda *a, **k: vrai(transport=httpx.MockTransport(faux_export)).post(*a, **k))
+    monkeypatch.setattr(cadrage.httpx, "get", lambda *a, **k: vrai(transport=httpx.MockTransport(faux_export)).get(*a, **k))
+    r = api.get(f"/dossiers/{d['id']}/cadrage.pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF") and r.headers["content-type"] == "application/pdf"
+    assert [x.method for x in vus] == ["POST", "GET"] and vus[0].headers["x-api-key"] == "k"
+    corps = json.loads(vus[0].content)
+    assert corps["titre"].startswith("Dossier de cadrage") and "demande yop n° 42" in corps["markdown"]
+
+
+def test_cadrage_pdf_export_indisponible_ou_non_configuree(api, monkeypatch):
+    d = _dossier_cadrage()
+    monkeypatch.delenv("EXPORT_URL", raising=False)
+    r = api.get(f"/dossiers/{d['id']}/cadrage.pdf")
+    assert r.status_code == 502 and "Markdown reste disponible" in r.json()["detail"]
+    assert api.get(f"/dossiers/{d['id']}/cadrage.md").status_code == 200
+
+
+def test_cadrage_pdf_refuse_un_fichier_qui_n_est_pas_un_pdf():
+    def faux(req):
+        return httpx.Response(200, json={"url": "/f"}) if req.method == "POST" else httpx.Response(200, content=b"<html>")
+    import os
+    os.environ["EXPORT_URL"] = "http://export.test"
+    try:
+        with pytest.raises(cadrage.ExportIndisponible):
+            cadrage.rendre_pdf("t", "m", client=httpx.Client(transport=httpx.MockTransport(faux)))
+    finally:
+        os.environ.pop("EXPORT_URL", None)
