@@ -8769,6 +8769,8 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                 { id: 'ops', label: '🚀 Ops & Déploiement', icon: '🚀' }
             ];
 
+            const [prospect, setProspect] = useState(project.prospect || null);
+
             useEffect(() => {
                 // Calculer complétion
                 const completion = {
@@ -8777,8 +8779,10 @@ ${folderFiles.slice(0, 30).join('\n')}`;
                     phase3: calculateCompletionLocal(answers, 'phase3'),
                     phase4: calculateCompletionLocal(answers, 'phase4')
                 };
-                onSave({ ...project, answers, completion });
-            }, [answers]);
+                // `prospect` est tenu dans l'état local : le `project` reçu en prop n'est pas rafraîchi après une
+                // sauvegarde, il écraserait par exemple le statut « validé » d'un dossier.
+                onSave({ ...project, answers, completion, ...(prospect ? { prospect } : {}) });
+            }, [answers, prospect]);
 
             const calculateCompletionLocal = (ans, phase) => {
                 const phaseQuestions = QUESTIONS_DATA[phase].questions;
@@ -9040,7 +9044,7 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
                         <div className="workspace-split">
                             <div className="workspace-left">
                             {currentTab === 'prospect' && project.prospect && (
-                                <ProspectTab project={project} answers={answers} onGoQuestionnaire={() => setCurrentTab('questionnaire')} />
+                                <ProspectTab prospect={prospect} setProspect={setProspect} answers={answers} onGoQuestionnaire={() => setCurrentTab('questionnaire')} />
                             )}
 
                             {currentTab === 'questionnaire' && (
@@ -9189,8 +9193,44 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
 
         // Composants onglets
         // ── Relecture d'un dossier prospect : ce que le LLM a déclaré / déduit, ce qui manque, l'e-mail à envoyer ──
-        const ProspectTab = ({ project, answers, onGoQuestionnaire }) => {
-            const p = project.prospect;
+        const prospectsConfig = () => {
+            try { const c = JSON.parse(localStorage.getItem('prospectsCfg') || 'null'); if (c && c.url) return c; } catch (e) {}
+            const h = location.protocol.startsWith('http') ? location.protocol + '//' + location.hostname : 'http://localhost';
+            return { url: h + ':6310', key: '' };
+        };
+
+        const ProspectTab = ({ prospect: p, setProspect, answers, onGoQuestionnaire }) => {
+            const [motif, setMotif] = React.useState('manuel');
+            const [note, setNote] = React.useState('');
+            const [valBusy, setValBusy] = React.useState(false);
+            const [valMsg, setValMsg] = React.useState(null);
+            const valider = async () => {
+                if (!window.confirm(motif === 'acompte'
+                    ? "Confirmer que l'acompte est reçu ? Workplace pourra alors prendre le dossier en charge."
+                    : "Confirmer la validation manuelle ? Workplace pourra alors prendre le dossier en charge.")) return;
+                setValBusy(true); setValMsg(null);
+                const cfg = prospectsConfig();
+                const base = cfg.url.trim().replace(/\/+$/, '');
+                const headers = { 'Content-Type': 'application/json', ...(cfg.key.trim() ? { 'X-API-Key': cfg.key.trim() } : {}) };
+                try {
+                    let res;
+                    try { res = await fetch(`${base}/dossiers/${encodeURIComponent(p.dossierId)}/valider`, { method: 'POST', headers, body: JSON.stringify({ motif, note: note.trim().slice(0, 300) }) }); }
+                    catch (e) { throw new Error('Brique prospects injoignable (' + base + '). Réglages : onglet « 🧲 Prospects » de l\'import.'); }
+                    if (res.status === 401) throw new Error('Clé API refusée.');
+                    if (res.status === 404) throw new Error('Dossier introuvable côté Workplace (base réinitialisée ?).');
+                    if (res.status === 409) {
+                        // déjà validé ailleurs : on aligne l'état local plutôt que d'échouer
+                        const r = await fetch(`${base}/dossiers/${encodeURIComponent(p.dossierId)}`, { headers });
+                        const d = r.ok ? await r.json() : null;
+                        if (d && d.statut === 'valide') { setProspect({ ...p, statut: 'valide', motifValidation: d.motif_validation, valideA: d.valide_a }); return; }
+                        throw new Error('Dossier non validable dans son état actuel.');
+                    }
+                    if (!res.ok) throw new Error('Erreur ' + res.status);
+                    const d = await res.json();
+                    setProspect({ ...p, statut: d.statut, motifValidation: d.motif_validation, valideA: d.valide_a });
+                } catch (err) { setValMsg(err.message); }
+                finally { setValBusy(false); }
+            };
             const [copie, setCopie] = React.useState('');
             const [mail, setMail] = React.useState(p.brouillonMail || '');
             const copier = async (texte, cle) => {
@@ -9256,6 +9296,29 @@ Sois réaliste sur les estimations de jours. Identifie les vraies technologies p
                     <ol style={{ paddingLeft: '20px' }}>
                         {questions.map(q => <li key={q.id} style={{ marginBottom: '4px' }}>{q.texte}</li>)}
                     </ol>
+
+                    <h3 style={{ margin: '22px 0 8px' }}>Prise en charge par Workplace</h3>
+                    {p.statut === 'valide' ? (
+                        <div className="alert alert-success">
+                            ✅ Dossier validé ({p.motifValidation === 'acompte' ? 'acompte reçu' : 'validation manuelle'}
+                            {p.valideA ? ', le ' + new Date(p.valideA * 1000).toLocaleDateString('fr-FR') : ''}). Workplace peut le prendre en charge.
+                        </div>
+                    ) : (
+                        <div style={{ background: 'var(--light)', borderRadius: '10px', padding: '14px' }}>
+                            <div style={{ fontSize: '0.85em', color: '#666', marginBottom: '10px' }}>
+                                Tant que le dossier n'est pas validé, rien n'est construit. Valide-le uniquement après réception de l'acompte, ou sur ta décision après relecture.
+                            </div>
+                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                <select className="input-field" style={{ flex: '0 0 auto' }} value={motif} onChange={e => setMotif(e.target.value)}>
+                                    <option value="manuel">Validation manuelle</option>
+                                    <option value="acompte">Acompte reçu</option>
+                                </select>
+                                <input className="input-field" style={{ flex: 1, minWidth: '180px' }} maxLength={300} placeholder="Note (facultatif)" value={note} onChange={e => setNote(e.target.value)} />
+                                <button className="btn btn-primary" disabled={valBusy} onClick={valider}>✔️ Valider le dossier</button>
+                            </div>
+                            {valMsg && <div className="alert alert-warning" style={{ marginTop: '10px' }}>❌ {valMsg}</div>}
+                        </div>
+                    )}
 
                     {mail !== '' && (
                         <div>
