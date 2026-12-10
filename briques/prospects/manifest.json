@@ -1,0 +1,22 @@
+{
+  "nom": "prospects",
+  "famille": "metier",
+  "version": "0.1.0",
+  "description": "Du formulaire du site au dossier de cadrage : analyse la demande libre d'un prospect (LLM via la route Gateway `prospects/analyse`, SANS donnée personnelle) et produit un dossier structuré — réponses du questionnaire d'App Builder marquées déclarée / déduite / inconnue, questions de cadrage et brouillon d'e-mail — que l'humain relit. Une demande déclarée confidentielle ou réglementée ne part jamais à un LLM. Un dossier ne passe à `valide` (acompte reçu ou décision humaine) que sur appel explicite : rien n'est construit ni envoyé ici. Volontairement sans capacité d'assistant : le LLM de l'assistant ne doit pas déclencher l'analyse ni la validation à la place de l'humain.",
+  "role": "prospects",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/prospects",
+  "port": 6310,
+  "url_sante": "http://host.docker.internal:6310/sante",
+  "depends_on": ["gateway"],
+  "offre": [
+    "analyse_demande_prospect",
+    "dossier_cadrage_structure",
+    "questions_de_cadrage",
+    "porte_de_validation",
+    "sans_donnee_personnelle_vers_llm"
+  ],
+  "capacites": [],
+  "taches": []
+}

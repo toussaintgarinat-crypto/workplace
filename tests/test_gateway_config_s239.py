@@ -55,7 +55,9 @@ def test_le_coeur_na_aucun_repli_gateway(conf):
     répondu (`journal_modele` = vérité)."""
     replis = _replis(conf)
     assert "mistral/small" not in replis
-    assert set(replis) == {"forge/defaut", "gratuit/auto"}, replis
+    # `prospects/analyse` : route dédiée aux demandes du site (repli sous la même politique de
+    # données, cf. tests ci-dessous) ; elle n'est pas appelée par le Cœur.
+    assert set(replis) == {"forge/defaut", "gratuit/auto", "prospects/analyse"}, replis
 
 
 def test_gratuit_auto_routeur_kilo_sans_cle(conf):
@@ -164,3 +166,37 @@ def test_alias_gratuits_frigo_court_par_deploiement(conf):
     for nom, p in _modeles(conf).items():
         if nom.startswith("gratuit/"):
             assert p.get("cooldown_time") == 60, nom
+
+
+# ── Route « prospects » : le texte d'un prospect est une donnée tierce ──────────────────────
+ROUTE_PROSPECTS = ("prospects/analyse", "prospects/secours")
+
+
+def test_route_prospects_declaree_avec_un_repli_de_meme_politique(conf):
+    m = _modeles(conf)
+    for nom in ROUTE_PROSPECTS:
+        assert nom in m, f"{nom} a disparu du YAML"
+    assert _replis(conf).get("prospects/analyse") == ["prospects/secours"]
+    # deux modèles différents : sinon le repli rejoue la même panne
+    assert m["prospects/analyse"]["model"] != m["prospects/secours"]["model"]
+
+
+def test_route_prospects_jamais_un_modele_gratuit(conf):
+    """Un gratuit peut journaliser ou entraîner sur les requêtes : interdit pour des données
+    de prospects, y compris en repli."""
+    m = _modeles(conf)
+    for nom in ROUTE_PROSPECTS:
+        p = m[nom]
+        assert not p["model"].endswith(":free") and "/free" not in p["model"], p["model"]
+        assert p["api_key"] != "anonymous", nom
+    repli = _replis(conf)["prospects/analyse"]
+    assert all(not r.startswith(("gratuit/", "free/", "kilo/")) for r in repli), repli
+
+
+def test_route_prospects_politique_de_donnees_sur_chaque_modele(conf):
+    """`data_collection: deny` sur CHAQUE modèle de la route, repli compris : relâcher la
+    politique sur le repli enverrait quand même les données à un fournisseur qui les garde."""
+    m = _modeles(conf)
+    for nom in ROUTE_PROSPECTS:
+        prov = (m[nom].get("extra_body") or {}).get("provider") or {}
+        assert prov.get("data_collection") == "deny", nom

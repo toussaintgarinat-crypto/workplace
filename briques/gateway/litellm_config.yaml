@@ -72,6 +72,9 @@ router_settings:
   fallbacks:
     - forge/defaut: ["gratuit/auto", "gratuit/secours"]
     - gratuit/auto: ["gratuit/secours"]
+    # Route prospects : repli vers un AUTRE modèle sous la MÊME politique de données (jamais vers
+    # un gratuit). Si les deux échouent, l'appelant laisse le dossier à traiter à la main.
+    - prospects/analyse: ["prospects/secours"]
 
 model_list:
   - model_name: openai/gpt-4o
@@ -157,6 +160,43 @@ model_list:
       timeout: 60
       num_retries: 1
       cooldown_time: 60
+
+  # --- Route « prospects » (analyse des demandes reçues par le site YOP) ---------
+  # Le texte d'un prospect est une donnée tierce : cette route ne passe JAMAIS par un gratuit
+  # (`gratuit/*`, `free/*`, `kilo/*` : conservation et entraînement non maîtrisés).
+  # Alias STABLES : l'appelant demande `prospects/analyse` (réglable côté appelant par
+  # PROSPECTS_LLM_MODEL, cf. .env.example) et ne connaît pas le fournisseur. Pour changer de
+  # fournisseur (OpenCode Go, accès direct…), on ne modifie QUE la ligne `model:` ci-dessous,
+  # ou on pointe PROSPECTS_LLM_MODEL vers un autre alias de ce fichier.
+  # `extra_body.provider.data_collection: deny` demande à OpenRouter de n'utiliser que des
+  # fournisseurs qui ne conservent/entraînent pas sur les requêtes. Si aucun fournisseur du
+  # modèle ne satisfait la politique, OpenRouter répond 404 « no endpoints » : on échoue
+  # plutôt que de relâcher la politique (le repli ci-dessous porte la MÊME politique).
+  # ⚠ Non prouvé en réel à l'écriture (aucun appel passé) : au premier essai, vérifier la
+  # réponse et ajuster le modèle si OpenRouter n'a aucun fournisseur conforme.
+  # ⚠ Le Cœur n'est pas concerné : son journal de modèles reste la vérité (cf. S239).
+  - model_name: prospects/analyse
+    litellm_params:
+      model: openrouter/openai/gpt-4o-mini
+      api_key: os.environ/OPENROUTER_API_KEY
+      api_base: https://openrouter.ai/api/v1
+      extra_body:
+        provider:
+          data_collection: deny
+      timeout: 60
+      num_retries: 1
+      cooldown_time: 120
+  - model_name: prospects/secours
+    litellm_params:
+      model: openrouter/anthropic/claude-haiku-4-5
+      api_key: os.environ/OPENROUTER_API_KEY
+      api_base: https://openrouter.ai/api/v1
+      extra_body:
+        provider:
+          data_collection: deny
+      timeout: 60
+      num_retries: 1
+      cooldown_time: 120
 
   # --- OpenCode Go ------------------------------------------------------------
   # Abonnement « Go » (forfait en $-équivalent, distinct du crédit « Zen balance »).

@@ -84,6 +84,8 @@ BRIQUES=(
 "courrier-recommande|$RACINE/briques/courrier-recommande|http://localhost:6280/sante"
 "signature|$RACINE/briques/signature|http://localhost:6290/sante"
 "verification|$RACINE/briques/verification|http://localhost:6300/sante"
+"prospects|$RACINE/briques/prospects|http://localhost:6310/sante"
+"app-builder|$RACINE/briques/app-builder|http://localhost:6320/sante"
   "mail|$RACINE/briques/mail|http://localhost:6030/sante"
   "recherche|$RACINE/briques/recherche|http://localhost:6040/sante"
   "telephonie|$RACINE/briques/telephonie|http://localhost:6050/sante"

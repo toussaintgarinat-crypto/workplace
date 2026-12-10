@@ -1,0 +1,30 @@
+services:
+  prospects:
+    build: .
+    container_name: workplace_prospects
+    image: workplace/prospects:0.1.0   # tag épinglé
+    env_file:
+      - path: ../../.env
+        required: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # joindre la Gateway (4001) sous Linux
+    ports:
+      - "6310:6310"
+    environment:
+      - PORT=6310
+      - PROSPECTS_DB=/data/prospects.db
+      # PROSPECTS_API_KEYS / PROSPECTS_LLM_MODEL / GATEWAY_URL / GATEWAY_KEY / YOP_URL / YOP_TOKEN /
+      # CORS_ORIGINS : ABSENTS d'`environment` exprès (ils viennent du .env racine via env_file —
+      # piège « env shadow »). Défaut du code : route `prospects/analyse`, jamais un modèle gratuit.
+    volumes:
+      - prospects_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6310/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  prospects_data:
