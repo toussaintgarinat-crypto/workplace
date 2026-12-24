@@ -11,6 +11,7 @@ import httpx
 
 import sommeil
 import contexte_tenant
+import entreprises
 import orchestrateur
 
 
@@ -89,7 +90,11 @@ def entetes_forge_sortants() -> dict:
     premier tour suivant. On résout donc les en-têtes ICI pour que les deux chemins
     envoient rigoureusement le même jeu.
     """
-    return {**(_entetes_brique("forge") or {}), **contexte_tenant.entetes_forge()}
+    entetes = {**(_entetes_brique("forge") or {}), **contexte_tenant.entetes_forge()}
+    active = entreprises.ACTIVE.get()
+    if active:  # S287 : l'adaptateur refuse tout ce qui sort de cette structure
+        entetes["X-Entreprise"] = active["id"]
+    return entetes
 
 
 TIMEOUT_PROXY_COURT = 60.0

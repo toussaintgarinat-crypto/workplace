@@ -73,6 +73,8 @@ ROUTES_SESSION = {
     ("GET", "/approbations/en_attente"),  # S245 — liste + code destructif, session obligatoire
     # S263 — déclencheurs entrants : gestion par la personne (session + anti-CSRF)
     ("POST", "/declencheurs"), ("GET", "/declencheurs"), ("DELETE", "/declencheurs/{did}"),
+    # S287 — entreprises : liste et réglage d'agenda, par la personne seulement
+    ("GET", "/assistant/entreprises"), ("PATCH", "/assistant/entreprises/{venture_id}"),
 }
 
 # Routes d'ÉCRITURE volontairement SANS `exiger_admin_cerveau` — chaque entrée dit pourquoi.

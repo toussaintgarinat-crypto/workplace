@@ -203,12 +203,15 @@ def messages_utilisateur(utilisateur: str, limite: int = 100) -> list[dict]:
     vide (rien à fusionner, repli honnête côté appelant)."""
     if not utilisateur:
         return []
-    lignes = [l for l in _lignes() if l.get("utilisateur") == utilisateur]
+    d_entreprise = {f for f, m in _charger_meta().items() if m.get("venture_id")}
+    lignes = [l for l in _lignes() if l.get("utilisateur") == utilisateur
+              and l.get("fil") not in d_entreprise]
     lignes.sort(key=lambda l: l.get("ts") or 0)
     return lignes[-max(1, limite):]
 
 
-def fils(limite: int = 50, projet_id: str | None = None) -> list[dict]:
+def fils(limite: int = 50, projet_id: str | None = None,
+         venture_id: str | None = None) -> list[dict]:
     """Liste des conversations (plus récente d'abord) avec aperçu, titre et projet.
 
     Chaque fil est enrichi de sa méta (titre, projet_id, epingle, archive). Filtre
@@ -229,10 +232,12 @@ def fils(limite: int = 50, projet_id: str | None = None) -> list[dict]:
         m = metas.get(f, {})
         e["titre"] = m.get("titre") or ""
         e["projet_id"] = m.get("projet_id")
+        e["venture_id"] = m.get("venture_id")
         e["epingle"] = bool(m.get("epingle"))
         e["archive"] = bool(m.get("archive"))
         e["ordre"] = m.get("ordre")
-    valeurs = list(par_fil.values())
+    # S287 : une entreprise ne voit que ses conversations, « Général » que les autres.
+    valeurs = [e for e in par_fil.values() if e["venture_id"] == venture_id]
     if projet_id is not None:
         valeurs = [e for e in valeurs if e.get("projet_id") == projet_id]
     # S104 — tri stable en 3 passes : récence, puis `ordre` manuel (cliquer-déposer ;

@@ -15,6 +15,7 @@ import auth
 import briefing
 import catalogue
 import ciblage
+import entreprises
 import classer
 import config_assistant
 import config_tenant
@@ -151,6 +152,49 @@ async def _flux_entretien(venture_id: str, fil_accord: str, message: str, client
     yield {"type": "fin"}
 
 
+async def _entreprise_du_fil(fil: str, demandee: str | None) -> dict | None:
+    """L'entreprise {id, nom} de ce fil, ou None (Général). 409 si l'appel veut en changer."""
+    meta = journal_conversations.meta(fil)
+    if meta.get("venture_id"):
+        if demandee and demandee != meta["venture_id"]:
+            raise HTTPException(409, "Cette conversation appartient à une autre entreprise.")
+        return {"id": meta["venture_id"], "nom": meta.get("venture_nom")}
+    if not demandee:
+        return None
+    if journal_conversations.messages(fil, 1):
+        raise HTTPException(409, "Cette conversation est déjà en « Général » : ouvres-en une nouvelle.")
+    try:
+        connues = await entreprises.lister(registre)
+    except entreprises.Indisponible as e:
+        raise HTTPException(503, str(e))
+    trouvee = next((v for v in connues if v["id"] == demandee), None)
+    if not trouvee:
+        raise HTTPException(409, "Entreprise inconnue.")
+    journal_conversations.definir_meta(fil, venture_id=demandee, venture_nom=trouvee["nom"])
+    return {"id": demandee, "nom": trouvee["nom"]}
+
+
+@router.get("/assistant/entreprises", tags=["assistant"], dependencies=_SESSION)
+async def assistant_entreprises():
+    """Les entreprises entre lesquelles l'assistant peut travailler."""
+    try:
+        return {"entreprises": await entreprises.lister(registre)}
+    except entreprises.Indisponible as e:
+        raise HTTPException(503, str(e))
+
+
+@router.patch("/assistant/entreprises/{venture_id}", tags=["assistant"], dependencies=_SESSION)
+async def assistant_entreprise_regler(venture_id: str, corps: dict):
+    """Ce qu'une entreprise voit des autres agendas : `occupe`, `detail` ou `rien`."""
+    mode = corps.get("agenda")
+    if mode not in entreprises.AGENDA_MODES:
+        raise HTTPException(400, "'agenda' doit être occupe, detail ou rien.")
+    connues = (await assistant_entreprises())["entreprises"]
+    if not any(v["id"] == venture_id for v in connues):
+        raise HTTPException(404, "Entreprise inconnue.")
+    return {"ok": True, **entreprises.definir(venture_id, agenda=mode)}
+
+
 @router.post("/assistant/chat", tags=["assistant"])
 async def assistant_chat(corps: dict, request: Request):
     """Conversation avec l'assistant. Corps : {"messages": [{role, content}, …]}.
@@ -182,7 +226,14 @@ async def assistant_chat(corps: dict, request: Request):
 
     # Projet de la conversation (façon Claude Projects) : on prend le `projet_id` du corps
     # si fourni, sinon celui déjà rattaché au fil ; ses instructions nourrissent le prompt.
-    projet_id = corps.get("projet_id") or journal_conversations.meta(fil).get("projet_id")
+    # S287 — entreprise de la conversation : fixée au premier message, jamais changée ensuite.
+    entreprise = await _entreprise_du_fil(fil, corps.get("entreprise"))
+    entreprises.ACTIVE.set(entreprise)
+    if entreprise:  # ni projet, ni ciblage, ni capture, ni image : ils ne sont pas cloisonnés
+        corps = {**corps, "projet_id": None, "cible": None, "capture": None, "vision_image": None}
+
+    projet_id = None if entreprise else (
+        corps.get("projet_id") or journal_conversations.meta(fil).get("projet_id"))
     instructions_projet = projets_mod.contexte_de(projet_id)
 
     # Ciblage (S165) : l'utilisateur a déposé le jeton assistant sur une brique →
@@ -244,7 +295,7 @@ async def assistant_chat(corps: dict, request: Request):
     # S228 — routage structurel : tant qu'un entretien Forge est actif pour CE fil ET cette
     # personne, et que le dernier message n'est pas une pause explicite, on route directement
     # vers Forge au lieu du chat libre habituel (cf. entretien_routage).
-    venture_active = entretien_routage.REGISTRE.actif(fil_accord)
+    venture_active = None if entreprise else entretien_routage.REGISTRE.actif(fil_accord)
     if venture_active and not entretien_routage.est_pause(dernier_user or ""):
         base_forge = catalogue.base_brique(registre, "forge")
         if base_forge:
@@ -276,6 +327,7 @@ async def assistant_chat(corps: dict, request: Request):
     async def flux():
         final = ""
         droits.ADMIN_CERVEAU.set(admin_tour)  # contexte propre au flux : pas de reset à faire
+        entreprises.ACTIVE.set(entreprise)
         try:
             async for evt in assistant.converser(messages, registre,
                                                   instructions_projet=instructions_projet,
@@ -299,14 +351,15 @@ async def assistant_chat(corps: dict, request: Request):
 
 @router.get("/assistant/conversations", tags=["assistant"])
 async def assistant_conversations(fil: str | None = None, limite: int = 100,
-                                  projet: str | None = None):
+                                  projet: str | None = None,
+                                  entreprise: str | None = None):
     """Trace UNIFIÉE des conversations (S78), toutes surfaces confondues. Sans `fil` :
     la liste des fils (titre, projet, aperçu). Avec `fil` : les messages de ce fil.
     `projet` filtre la liste sur les conversations rattachées à ce projet."""
     if fil:
         return {"fil": fil, "messages": journal_conversations.messages(fil, limite),
                 "meta": journal_conversations.meta(fil)}
-    return {"fils": journal_conversations.fils(limite, projet_id=projet)}
+    return {"fils": journal_conversations.fils(limite, projet_id=projet, venture_id=entreprise)}
 
 
 @router.get("/assistant/historique_utilisateur", tags=["assistant"])
