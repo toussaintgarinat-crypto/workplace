@@ -171,6 +171,9 @@
   .asst-new:hover { background: #9298ff; }
   .asst-scroll { flex: 1; overflow-y: auto; padding: 0 8px 10px; }
   .asst-sec { margin-top: 6px; }
+  .asst-ent { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .asst-ent .btn.actif { background: #7c83ff; color: #fff; }
+  .asst-ent-reglage { font-size: 12px; opacity: .85; margin-bottom: 8px; }
   .asst-sec-tete { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 4px; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; font-weight: 700; }
   .asst-sec-tete .asst-add { background: none; border: none; color: #7c83ff; font-size: 1rem; cursor: pointer; line-height: 1; padding: 0 4px; border-radius: 6px; }
   .asst-sec-tete .asst-add:hover { background: #1f2330; }
@@ -670,9 +673,18 @@
     <div class="asst">
       <aside class="asst-side">
         <button class="asst-new" onclick="nouvelleConversation()">＋ Nouvelle conversation</button>
+        <div class="asst-ent" id="asst-entreprises"></div>
+        <div class="asst-ent-reglage" id="asst-ent-reglage" hidden>
+          Autres agendas :
+          <select id="asst-ent-agenda" onchange="reglerAgendaEntreprise(this.value)">
+            <option value="occupe">Occupé</option>
+            <option value="detail">Détail</option>
+            <option value="rien">Rien</option>
+          </select>
+        </div>
         <input type="text" class="asst-search" id="asst-search" placeholder="Rechercher une conversation…" oninput="filtrerConversations()" autocomplete="off">
         <div class="asst-scroll">
-          <div class="asst-sec">
+          <div class="asst-sec" id="asst-sec-projets">
             <div class="asst-sec-tete"><span>Projets</span><button class="asst-add" title="Nouveau projet" onclick="ouvrirProjetModal()">＋</button></div>
             <div id="asst-projets"><div class="asst-vide-side">Aucun projet pour l'instant.</div></div>
           </div>
@@ -688,6 +700,7 @@
           <div class="asst-tete-gauche">
             <span class="asst-conv-titre" id="asst-conv-titre">Nouvelle conversation</span>
             <span class="asst-projet-tag" id="asst-conv-projet" style="display:none"></span>
+            <strong id="asst-conv-entreprise" hidden></strong>
           </div>
           <div style="display:flex;gap:8px;flex-shrink:0">
             <button class="btn" id="btn-ameliorer" onclick="taperAction('Je veux améliorer la solution.')" title="Ouvrir le workflow de développement guidé — planifier, coder, valider, pousser en prod.">🛠️ Améliorer</button>
@@ -1543,6 +1556,62 @@ let FILS_CACHE = [];         // dernier chargement des fils (pour le filtre de r
 let PROJETS_CACHE = [];      // dernier chargement des projets
 let FILTRE_PROJET = null;    // si défini, la sidebar ne montre que ce projet
 let PROJET_EDIT = null;      // projet en cours d'édition dans la modale (null = création)
+let ENTREPRISES = [];        // S287 — structures Forge entre lesquelles travailler
+let CONV_ENTREPRISE = null;  // entreprise active ({id, nom, agenda}), null = Général
+
+async function chargerEntreprises() {
+  try {
+    const r = await fetch('/assistant/entreprises');
+    ENTREPRISES = r.ok ? ((await r.json()).entreprises || []) : [];
+  } catch(e) { ENTREPRISES = []; }
+  rendreEntreprises();
+}
+
+function rendreEntreprises() {
+  const box = document.getElementById('asst-entreprises');
+  box.innerHTML = '';
+  if (!ENTREPRISES.length) return;
+  [null, ...ENTREPRISES].forEach(e => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn ghost' + ((CONV_ENTREPRISE ? CONV_ENTREPRISE.id : null) === (e ? e.id : null) ? ' actif' : '');
+    b.textContent = e ? e.nom : 'Général';
+    b.addEventListener('click', () => choisirEntreprise(e));
+    box.appendChild(b);
+  });
+}
+
+// En entreprise : ce qui n'est pas cloisonné disparaît (le serveur le refuse de toute façon).
+function majModeEntreprise() {
+  const e = CONV_ENTREPRISE;
+  const tag = document.getElementById('asst-conv-entreprise');
+  tag.hidden = !e;
+  tag.textContent = e ? 'Tu travailles dans : ' + e.nom : '';
+  document.getElementById('asst-ent-reglage').hidden = !e;
+  if (e) document.getElementById('asst-ent-agenda').value = e.agenda || 'occupe';
+  ['asst-sec-projets', 'btn-fichier', 'btn-ameliorer', 'chip-cible'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.visibility = e ? 'hidden' : '';
+  });
+}
+
+function choisirEntreprise(e) {
+  if (MICRO_ACTIF) arreterMicro();
+  if (VOIX && VOIX.stop) VOIX.stop();
+  CONV_ENTREPRISE = e;
+  FILTRE_PROJET = null;
+  rendreEntreprises();
+  nouvelleConversation();
+  chargerConversations();
+}
+
+async function reglerAgendaEntreprise(mode) {
+  if (!CONV_ENTREPRISE) return;
+  const r = await fetch('/assistant/entreprises/' + encodeURIComponent(CONV_ENTREPRISE.id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agenda: mode }) });
+  if (r.ok) CONV_ENTREPRISE.agenda = mode;
+  else { ajouterBulle('assistant', '⚠ Réglage non enregistré.'); majModeEntreprise(); }
+}
 
 function badgeSurface(s) {
   s = s || 'web';
@@ -1550,23 +1619,28 @@ function badgeSurface(s) {
   return '<span class="conv-surf ' + (s === 'telegram' ? 'telegram' : 'web') + '">' + escHtml(ico) + '</span>';
 }
 async function chargerSidebarAssistant() {
-  await Promise.all([chargerProjetsSidebar(), chargerConversations()]);
+  await Promise.all([chargerEntreprises(), chargerProjetsSidebar(), chargerConversations()]);
 }
 
 // Nouvelle conversation : un fil web frais (héritera du projet filtré le cas échéant).
 function nouvelleConversation() {
   CONV_ID = 'conv-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   CONV_SURFACE = 'web';
-  CONV_PROJET = FILTRE_PROJET || null;
+  CONV_PROJET = CONV_ENTREPRISE ? null : (FILTRE_PROJET || null);
   CHAT_HIST.length = 0;
   const fil = document.getElementById('chat-fil');
   fil.innerHTML = '<div class="msg assistant"><div class="bulle">Bonjour 👋 Je pilote toute la solution. Demandez-moi « où en sont les entreprises ? », déposez un document (je le range), ou cliquez sur 🎤 pour me parler. Pour toute action, je vous demanderai confirmation.</div></div>';
+  if (CONV_ENTREPRISE) {
+    fil.querySelector('.bulle').textContent = 'Nous travaillons dans « ' + CONV_ENTREPRISE.nom
+      + ' ». Je n’accède qu’à ses données. Pour toute action, je vous demanderai confirmation.';
+  }
   majEnteteConversation('Nouvelle conversation');
   document.querySelectorAll('#asst-convs .conv').forEach(x => x.classList.remove('actif'));
   const inp = document.getElementById('chat-input'); if (inp) inp.focus();
 }
 
 function majEnteteConversation(titre) {
+  majModeEntreprise();
   document.getElementById('asst-conv-titre').textContent = titre || 'Conversation';
   const tag = document.getElementById('asst-conv-projet');
   const p = PROJETS_CACHE.find(x => x.id === CONV_PROJET);
@@ -1624,7 +1698,8 @@ function basculerFiltreProjet(pid) {
 async function chargerConversations() {
   const box = document.getElementById('asst-convs');
   try {
-    const url = '/assistant/conversations' + (FILTRE_PROJET ? '?projet=' + encodeURIComponent(FILTRE_PROJET) : '');
+    const url = '/assistant/conversations' + (CONV_ENTREPRISE ? '?entreprise=' + encodeURIComponent(CONV_ENTREPRISE.id)
+      : (FILTRE_PROJET ? '?projet=' + encodeURIComponent(FILTRE_PROJET) : ''));
     const d = await fetch(url).then(r => r.json());
     FILS_CACHE = d.fils || [];
     rendreConversations();
@@ -1718,6 +1793,7 @@ async function ouvrirConversation(f) {
   CONV_SURFACE = part[0] || 'web';
   CONV_ID = part.slice(1).join(':');
   CONV_PROJET = f.projet_id || null;
+  CONV_ENTREPRISE = ENTREPRISES.find(x => x.id === f.venture_id) || null;
   try {
     const d = await fetch('/assistant/conversations?fil=' + encodeURIComponent(f.fil) + '&limite=200').then(r => r.json());
     const msgs = d.messages || [];
@@ -3471,7 +3547,8 @@ async function envoyerMessage(e, visionImage = null) {
   try {
     const _chatBody = { messages: CHAT_HIST, surface: CONV_SURFACE,
                         interlocuteur: CONV_ID, projet_id: CONV_PROJET };
-    if (visionImage) _chatBody.vision_image = visionImage;
+    if (visionImage && !CONV_ENTREPRISE) _chatBody.vision_image = visionImage;
+    if (CONV_ENTREPRISE) _chatBody.entreprise = CONV_ENTREPRISE.id;
     if (CIBLE_BRIQUE) _chatBody.cible = CIBLE_BRIQUE;   // S165 : brique ciblée par le jeton
     if (CAPTURE_CIBLE) {                                // S165 « yeux » : la capture part UNE fois
       _chatBody.capture = CAPTURE_CIBLE;
@@ -3483,6 +3560,7 @@ async function envoyerMessage(e, visionImage = null) {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify(_chatBody), signal: TOUR_ABORT.signal
     });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || ('HTTP ' + r.status));
     const reader = r.body.getReader();
     const dec = new TextDecoder();
     let tampon = '';
@@ -3818,6 +3896,11 @@ construireVoix('webspeech', '', '');
 
 function basculerMicro() {
   if (MICRO_ACTIF) { arreterMicro(); return; }
+  // Unmute ne passe pas par /assistant/chat : il ignorerait l'entreprise active.
+  if (CONV_ENTREPRISE && VOIX_PROVIDER === 'unmute') {
+    ajouterBulle('assistant', 'La voix Unmute n’est pas disponible dans une entreprise : écris, ou repasse en Général.');
+    return;
+  }
   if (VOIX.demarrer()) { MICRO_ACTIF = true; document.getElementById('btn-micro').classList.add('ecoute'); }
 }
 function arreterMicro() {
@@ -3840,6 +3923,7 @@ function majBoutonVoix() {
 // ── Dépôt de documents : upload → classement automatique ────────────────────
 async function deposerFichier(fichier) {
   if (!fichier) return;
+  if (CONV_ENTREPRISE) { ajouterBulle('assistant', 'Le dépôt de documents n’est pas disponible dans une entreprise : repasse en Général.'); return; }
   ajouterBulle('user', '📎 ' + fichier.name);
   const fil = document.getElementById('chat-fil');
   const tip = document.createElement('div');
