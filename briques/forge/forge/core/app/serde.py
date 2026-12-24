@@ -660,6 +660,11 @@ def facture_doc(r) -> dict:
         "dateEmission": r.date_emission,
         "dateEcheance": r.date_echeance,
         "datePaiement": r.date_paiement,
+        "datePrestation": getattr(r, "date_prestation", None),
+        "natureOperation": getattr(r, "nature_operation", None),
+        "regimeTva": getattr(r, "regime_tva", None),
+        "mentionTva": getattr(r, "mention_tva", None),
+        "emetteurFige": getattr(r, "emetteur_fige", None),
         "createdAt": iso(r.created_at),
         "updatedAt": iso(r.updated_at),
     }

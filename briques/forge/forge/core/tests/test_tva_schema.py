@@ -28,3 +28,34 @@ async def test_montants_migres_sans_reecrire_une_facture_emise(base):
         await appliquer_schema(conn)
         totaux = dict((await conn.execute(text("SELECT numero, total_ttc FROM factures_docs"))).all())
     assert totaux == {"B": D("120.00"), "E": D("99.00"), "X": D("5.00")}
+
+
+async def test_reprise_des_factures_payees_une_seule_fois(base):
+    from sqlalchemy.exc import IntegrityError
+    import pytest
+    from app.db import engine
+    from scripts.init_db import appliquer_schema
+
+    async with engine.begin() as conn:
+        await appliquer_schema(conn)
+        await conn.execute(text("TRUNCATE factures_docs, ventures, poles, encaissements CASCADE"))
+        v = (await conn.execute(text(
+            "INSERT INTO ventures (nom, owner_id, profil_entreprise) VALUES ('V', 'u', "
+            "'{\"emetteur\": {\"siret\": \"133 837 922 00011\"}}') RETURNING id"))).scalar_one()
+        p = (await conn.execute(text(
+            "INSERT INTO poles (venture_id, nom, type, owner_id) VALUES (:v, 'P', 'sales', 'u') RETURNING id"),
+            {"v": str(v)})).scalar_one()
+        for n, date_p in (("P1", "2027-04-02"), ("P2", "")):
+            await conn.execute(text(
+                "INSERT INTO factures_docs (user_id, pole_id, numero, client_nom, type, statut, total_ht, "
+                "total_ttc, date_paiement) VALUES ('u', :p, :n, 'C', 'facture', 'payée', 100, 120, :d)"),
+                {"p": p, "n": n, "d": date_p})
+    async with engine.begin() as conn:
+        from app.tva.migration import reprendre_encaissements
+        await appliquer_schema(conn)
+        assert await reprendre_encaissements(conn) == ["P2"]
+        lignes = (await conn.execute(text("SELECT siren, montant_ttc, montant_ht, jour::text FROM encaissements"))).all()
+    assert [tuple(x) for x in lignes] == [("133837922", D("120.00"), D("100.00"), "2027-04-02")]
+    with pytest.raises(IntegrityError):
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM factures_docs WHERE numero = 'P1'"))

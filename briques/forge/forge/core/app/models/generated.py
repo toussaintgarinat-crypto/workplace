@@ -1005,6 +1005,13 @@ class FacturesDocs(Base):
     date_echeance: Mapped[Optional[str]] = mapped_column(Text, server_default=text("''::text"))
     date_paiement: Mapped[Optional[str]] = mapped_column(Text, server_default=text("''::text"))
 
+    # S286 — figés à la validation d'une facture
+    date_prestation: Mapped[Optional[str]] = mapped_column(Text)
+    nature_operation: Mapped[Optional[str]] = mapped_column(Text)
+    regime_tva: Mapped[Optional[str]] = mapped_column(Text)
+    mention_tva: Mapped[Optional[str]] = mapped_column(Text)
+    emetteur_fige: Mapped[Optional[dict]] = mapped_column(JSONB)
+
     pole: Mapped[Optional['Poles']] = relationship('Poles', back_populates='factures_docs')
 
 

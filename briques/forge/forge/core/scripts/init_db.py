@@ -38,7 +38,7 @@ from sqlalchemy import text
 from app.db import engine
 from app.models import Base
 from app.recherche_schema import MIGRATIONS_S241
-from app.tva.migration import migrer_montants
+from app.tva.migration import MIGRATIONS_S286, migrer_montants, reprendre_encaissements
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("forge.init_db")
@@ -60,10 +60,12 @@ async def appliquer_schema(conn) -> None:
     Appelée par `main()` (service `forge-migrate`) ET par les tests d'intégration : le
     schéma testé est celui de la production."""
     await conn.run_sync(Base.metadata.create_all)  # checkfirst=True par défaut
-    for statement in (*MIGRATIONS_S227, *MIGRATIONS_S241):
+    for statement in (*MIGRATIONS_S227, *MIGRATIONS_S241, *MIGRATIONS_S286):
         await conn.execute(text(statement))
     for ecart in await migrer_montants(conn):  # S286
         log.warning("⚠ facture %(numero)s (%(statut)s) : total %(ancien_ttc)s, lignes %(nouveau_ttc)s", ecart)
+    for numero in await reprendre_encaissements(conn):
+        log.warning("⚠ facture %s payée sans date de paiement : non comptée", numero)
 
 
 async def main() -> None:

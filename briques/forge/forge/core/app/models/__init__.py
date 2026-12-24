@@ -190,3 +190,4 @@ __all__ = [
     "Skills",
     "VentureDeleteTokens",
 ]
+from app.models.tva import Encaissements, TvaJournal, TvaReglages  # noqa: F401,E402

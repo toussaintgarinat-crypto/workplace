@@ -43,3 +43,36 @@ async def migrer_montants(conn) -> list[dict]:
                 "UPDATE factures_docs SET total_ht = :ht, total_tva = :tva, total_ttc = :ttc WHERE id = :id"),
                 {"ht": ht, "tva": tva, "ttc": ttc, "id": d["id"]})
     return ecarts
+
+
+MIGRATIONS_S286: tuple[str, ...] = tuple(
+    f"ALTER TABLE factures_docs ADD COLUMN IF NOT EXISTS {c}" for c in (
+        "date_prestation TEXT", "nature_operation TEXT", "regime_tva TEXT", "mention_tva TEXT", "emetteur_fige JSONB"))
+
+# SIREN de la structure d'une facture `f` : les 9 premiers chiffres du SIRET de son émetteur.
+_SIREN_FACTURE = """
+    SELECT left(regexp_replace(v.profil_entreprise->'emetteur'->>'siret', '\\D', '', 'g'), 9)
+    FROM poles p JOIN ventures v ON v.id::text = p.venture_id::text WHERE p.id = f.pole_id"""
+
+
+async def rattacher_siren(conn) -> None:
+    """Donne leur SIREN aux encaissements repris avant que la structure ait un SIRET."""
+    await conn.execute(text(
+        "UPDATE encaissements e SET siren = s.siren FROM ("
+        f"SELECT f.id, coalesce(({_SIREN_FACTURE}), '') AS siren FROM factures_docs f) s "
+        "WHERE e.facture_id = s.id AND e.siren = '' AND length(s.siren) = 9"))
+
+
+async def reprendre_encaissements(conn) -> list[str]:
+    """Une facture `payée` sans encaissement en reçoit un, à sa date de paiement. Renvoie les
+    numéros sans date, qui ne sont pas comptés."""
+    sans = "type = 'facture' AND statut = 'payée' AND NOT EXISTS (SELECT 1 FROM encaissements e WHERE e.facture_id = f.id)"
+    await conn.execute(text(
+        "INSERT INTO encaissements (user_id, facture_id, siren, jour, montant_ttc, montant_ht, nature) "
+        f"SELECT f.user_id, f.id, CASE WHEN length(coalesce(({_SIREN_FACTURE}), '')) = 9 THEN ({_SIREN_FACTURE}) "
+        "ELSE '' END, substr(f.date_paiement, 1, 10)::date, f.total_ttc, f.total_ht, "
+        "coalesce(f.nature_operation, 'services') FROM factures_docs f "
+        f"WHERE {sans} AND f.total_ttc > 0 AND f.date_paiement ~ '^[0-9]{{4}}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'"))
+    await rattacher_siren(conn)
+    return list((await conn.execute(text(
+        f"SELECT numero FROM factures_docs f WHERE {sans} AND f.total_ttc > 0 ORDER BY numero"))).scalars().all())
