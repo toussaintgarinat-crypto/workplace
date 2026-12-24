@@ -31,6 +31,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import httpx
 from fastapi import HTTPException, Request
+from jose import jwt
 
 from shared.workplace_auth import KeycloakSettings, verify_token
 
@@ -67,6 +68,39 @@ SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 30
 PENDING_COOKIE_MAX_AGE = 600  # 10 min pour boucler le callback OIDC
 
 KC = KeycloakSettings(url=KEYCLOAK_URL, realm=KEYCLOAK_REALM, audience=KEYCLOAK_AUDIENCE, jwks_ttl=600)
+
+
+# Accès public derrière Cloudflare Access : le propriétaire, déjà vérifié par Cloudflare
+# (code par e-mail), n'a pas à se reconnecter. Les 4 valeurs sont requises, sinon désactivé.
+CF_ACCESS = {cle: os.environ.get(f"CF_ACCESS_{cle.upper()}", "").strip()
+             for cle in ("equipe", "aud", "email", "sub")}
+_cache_jwks_access: tuple[dict, float] | None = None
+
+
+def _jwks_access() -> dict:
+    global _cache_jwks_access
+    if not _cache_jwks_access or time.time() - _cache_jwks_access[1] > 3600:
+        r = httpx.get(f"https://{CF_ACCESS['equipe']}/cdn-cgi/access/certs", timeout=10)
+        r.raise_for_status()
+        _cache_jwks_access = (r.json(), time.time())
+    return _cache_jwks_access[0]
+
+
+def sub_access(request: Request) -> str | None:
+    """Sub du propriétaire si la requête porte une preuve Cloudflare Access valide
+    (signature, application, émetteur, expiration, e-mail), sinon None. L'en-tête seul ne
+    vaut rien : il est forgeable en LAN, seule la signature compte."""
+    preuve = request.headers.get("cf-access-jwt-assertion")
+    if not preuve or not all(CF_ACCESS.values()):
+        return None
+    try:
+        contenu = jwt.decode(preuve, _jwks_access(), algorithms=["RS256"],
+                             audience=CF_ACCESS["aud"], issuer=f"https://{CF_ACCESS['equipe']}")
+    except Exception:
+        return None
+    if str(contenu.get("email", "")).lower() != CF_ACCESS["email"].lower():
+        return None
+    return CF_ACCESS["sub"]
 
 
 def jeton_aleatoire(taille: int = 32) -> str:
@@ -205,6 +239,10 @@ async def exiger_session(request: Request) -> dict:
     if not AUTH_ENABLED:
         return {"sub": "anonymous", "nom": None, "avatarEmoji": None}
 
+    proprietaire = sub_access(request)
+    if proprietaire:
+        return {"sub": proprietaire, "nom": None, "avatarEmoji": None}
+
     session = dechiffrer_cookie(request.cookies.get(COOKIE_SESSION))
     sub = session.get("sub") if session else None
     refresh_token = session.get("refresh_token") if session else None
@@ -257,6 +295,9 @@ def sub_session_optionnel(request: Request) -> str | None:
     `assistant.router`/`agenda.router`/`profil.router` (montés avec `lire_contexte_tenant`,
     qui appelle cette fonction) ne la vérifiaient jamais — un appareil évincé continuait donc
     d'écrire dans le chat et l'agenda sans aucun signal."""
+    proprietaire = sub_access(request)
+    if proprietaire:
+        return proprietaire
     session = dechiffrer_cookie(request.cookies.get(COOKIE_SESSION))
     if session is None:
         return None
