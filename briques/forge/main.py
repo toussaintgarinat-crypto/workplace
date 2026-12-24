@@ -32,7 +32,9 @@ import re
 import time
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, HTTPException
+
+import portee
 
 # URL du core Forge. En conteneur, on l'atteint par le DNS de compose (`forge`).
 FORGE_CORE_URL = os.environ.get("FORGE_CORE_URL", "http://forge:8600").rstrip("/")
@@ -95,7 +97,8 @@ CAPACITES = {
     },
 }
 
-app = FastAPI(title="Forge Workplace", version="0.2.0")
+app = FastAPI(title="Forge Workplace", version="0.2.0",
+              dependencies=[Depends(portee.verrou)])  # S287 : porte fermée par entreprise
 
 
 # ── Propagation d'identité utilisateur (dette S20) ───────────────────────────────
@@ -979,19 +982,30 @@ async def paiement_lien(corps: dict = Body(...)):
 # de relances J+7/15/30, anti-doublon). Même identité de service que facturation/crm.
 
 
+def _params_structure(venture_id: str | None) -> dict:
+    """`?ventureId=` vers le core quand les relances sont limitées à une structure (S287)."""
+    if not venture_id:
+        return {}
+    if not _RE_ID.match(str(venture_id)):
+        raise HTTPException(422, "'venture_id' invalide.")
+    return {"params": {"ventureId": venture_id}}
+
+
 @app.get("/relances/apercu", summary="Aperçu des relances dues (dry-run, lecture)")
-async def relances_apercu():
+async def relances_apercu(venture_id: str | None = None):
     """Proxy authentifié → `GET /api/relances/impayes/apercu`. N'envoie rien."""
     async with await _client(timeout=30) as client:
-        r = await _appel_protege(client, "GET", "/api/relances/impayes/apercu")
+        r = await _appel_protege(client, "GET", "/api/relances/impayes/apercu",
+                                 **_params_structure(venture_id))
     return _json_ou_erreur(r)
 
 
 @app.post("/relances/executer", summary="Lancer les relances d'impayés dues (action)")
-async def relances_executer():
+async def relances_executer(venture_id: str | None = None):
     """Proxy authentifié → `POST /api/relances/impayes/executer`. ACTION (envoie des emails)."""
     async with await _client(timeout=60) as client:
-        r = await _appel_protege(client, "POST", "/api/relances/impayes/executer")
+        r = await _appel_protege(client, "POST", "/api/relances/impayes/executer",
+                                 **_params_structure(venture_id))
     data = _json_ou_erreur(r)
     nb = data.get("nb_envoyees", 0)
     return {"ok": True, **data,
@@ -999,10 +1013,11 @@ async def relances_executer():
 
 
 @app.get("/relances/journal", summary="Historique des relances envoyées (lecture)")
-async def relances_journal():
+async def relances_journal(venture_id: str | None = None):
     """Proxy authentifié → `GET /api/relances/journal`. Lecture seule."""
     async with await _client(timeout=30) as client:
-        r = await _appel_protege(client, "GET", "/api/relances/journal")
+        r = await _appel_protege(client, "GET", "/api/relances/journal",
+                                 **_params_structure(venture_id))
     return _json_ou_erreur(r)
 
 

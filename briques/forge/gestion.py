@@ -50,6 +50,7 @@ class Spec:
     fixe: dict = field(default_factory=dict)      # champs imposés (jamais fournis par le LLM)
     injecte: dict = field(default_factory=dict)   # {champ du corps: placeholder du chemin}
     timeout: float = 20
+    entreprise: str | bool = False   # S287 : ouverte dans une entreprise (cf. portee.py)
     modif: bool = False          # exige au moins un champ (PATCH/PUT partiel)
     ids: dict = field(default_factory=dict)       # description des placeholders
 
@@ -85,6 +86,8 @@ class Spec:
         if self.sens and self.sens != "lecture":
             c["sensibilite"] = self.sens
         c["niveau"] = 1
+        if self.entreprise:
+            c["entreprise"] = self.entreprise
         return c
 
 
@@ -124,18 +127,18 @@ SPECS: list[Spec] = [
     # ── Franchise en base de TVA (S286) — la bascule reste un geste humain, à l'écran ──
     lire("forge_tva_suivi", "/tva/suivi", "/tva/suivi",
          "Franchise de TVA d'une structure : chiffre d'affaires encaissé, seuils, alertes, état (ventureId requis).",
-         query="ventureId"),
+         query="ventureId", entreprise="ventureId"),
     generer("forge_tva_simuler", "/tva/simuler", "/tva/simuler", "ventureId*:s montantHt*:f jour*:s",
-            "Simule l'effet d'un encaissement HT à une date (AAAA-MM-JJ) sur les seuils de TVA."),
+            "Simule l'effet d'un encaissement HT à une date (AAAA-MM-JJ) sur les seuils de TVA.", entreprise="ventureId"),
     creer("forge_tva_encaissement_ajouter", "/tva/encaissements", "/tva/encaissements",
           "factureId:s ventureId:s jour*:s montantTtc*:f nature:s moyen:s note:s",
           "Enregistre un paiement reçu, même partiel : sur une facture (factureId) ou hors facture (ventureId).",
-          sens="donnees", enums={"nature": ["services", "ventes"]}),
+          sens="donnees", enums={"nature": ["services", "ventes"]}, entreprise="ventureId"),
 
     # ── Ventures ──────────────────────────────────────────────────────────────────
     lire("forge_ventures_lister", "/ventures", "/ventures", "Liste les ventures (entreprises/projets) de Forge."),
     lire("forge_venture_lire", "/ventures/{id}", "/ventures/{id}", "Détail d'une venture de Forge (profil entreprise compris).",
-         ids={"id": "Id de la venture (via forge_ventures_lister)."}),
+         ids={"id": "Id de la venture (via forge_ventures_lister)."}, entreprise="id"),
     lire("forge_venture_dossier", "/ventures/{id}/dossier", "/ventures/{id}/dossier",
          "Dossier complet d'une venture : pôles, contrats, CRM, documents, état de l'audit.",
          ids={"id": "Id de la venture."}),
@@ -155,7 +158,7 @@ SPECS: list[Spec] = [
               "(après forge_venture_suppression_demander) : demande-le à l'utilisateur, ne le devine jamais.",
               champs="code*:s", ids={"id": "Id de la venture."}),
     lire("forge_venture_poles", "/ventures/{id}/poles", "/ventures/{id}/poles", "Liste les pôles d'une venture.",
-         ids={"id": "Id de la venture."}),
+         ids={"id": "Id de la venture."}, entreprise="id"),
     creer("forge_venture_pole_creer", "/ventures/{id}/poles", "/ventures/{id}/poles",
           "nom*:s description:s emoji:s couleur:s type:s", "Crée un pôle (département) dans une venture.",
           enums={"type": POLE_TYPES}, ids={"id": "Id de la venture."}),
