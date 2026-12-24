@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 import approbations as _approbations_store
 import auth
@@ -109,6 +110,12 @@ app.include_router(sauvegarde_usb.router)
 app.include_router(routeur_auth.router)
 app.include_router(usine.router, dependencies=_tenant)
 app.include_router(dashboard.router, dependencies=[Depends(exiger_session)])
+
+
+@app.get("/", include_in_schema=False)
+def racine():
+    # On tape l'adresse nue : mener au tableau de bord plutôt qu'à un « Not Found ».
+    return RedirectResponse("/dashboard")
 # Mail (S185) : session obligatoire (comme dashboard) + contexte de tenant (X-User-Id de
 # session → identité forwardée à la brique mail) pour que la vue native soit isolée par
 # personne, cf. core/routers/mail_proxy.py.
