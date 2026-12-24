@@ -1589,7 +1589,7 @@ function majModeEntreprise() {
   tag.textContent = e ? 'Tu travailles dans : ' + e.nom : '';
   document.getElementById('asst-ent-reglage').hidden = !e;
   if (e) document.getElementById('asst-ent-agenda').value = e.agenda || 'occupe';
-  ['asst-sec-projets', 'btn-fichier', 'btn-ameliorer', 'chip-cible'].forEach(id => {
+  ['asst-sec-projets', 'btn-fichier', 'btn-ameliorer', 'chip-cible', 'panel-dossiers'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.visibility = e ? 'hidden' : '';
   });

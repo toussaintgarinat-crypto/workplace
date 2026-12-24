@@ -37,3 +37,7 @@ def test_noms_sans_innerHTML():
 def test_ferme_en_entreprise_depot_et_voix_unmute():
     assert "CONV_ENTREPRISE" in _fonction("deposerFichier")
     assert "unmute" in _fonction("basculerMicro") and "CONV_ENTREPRISE" in _fonction("basculerMicro")
+
+
+def test_dossiers_generaux_masques_en_entreprise():
+    assert "'panel-dossiers'" in _fonction("majModeEntreprise")
