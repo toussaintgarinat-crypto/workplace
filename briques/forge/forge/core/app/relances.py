@@ -22,6 +22,7 @@ from sqlalchemy import select
 from app import email as email_mod
 from app.db import SessionLocal
 from app.models import FacturesDocs
+from app.tva.service import reste_du
 
 log = logging.getLogger("forge.relances")
 
@@ -119,12 +120,15 @@ async def _factures_impayees(user_id: str) -> list[FacturesDocs]:
         )).scalars().all())
 
 
-def _candidat(doc: FacturesDocs, today: datetime.date) -> dict | None:
+def _candidat(doc: FacturesDocs, today: datetime.date, reste=None) -> dict | None:
     """Décrit la relance due pour une facture, ou None si rien à faire.
 
     Renvoie aussi `raison` quand une facture est ignorée (email/échéance manquants)
     pour que l'aperçu soit honnête plutôt que silencieux.
     """
+    montant = doc.total_ttc if reste is None else reste
+    if reste is not None and reste <= 0:
+        return None  # tout est encaissé
     ech = _parse_date(doc.date_echeance)
     if not ech:
         return {"ignore": True, "numero": doc.numero, "raison": "échéance absente/illisible"}
@@ -141,10 +145,15 @@ def _candidat(doc: FacturesDocs, today: datetime.date) -> dict | None:
         "numero": doc.numero,
         "client": doc.client_nom,
         "email": doc.client_email,
-        "montant_ttc": float(doc.total_ttc or 0),
+        "montant_ttc": float(montant or 0),
         "jours_retard": retard,
         "niveau": niveau,
     }
+
+
+async def _reste(doc):
+    async with SessionLocal() as s:
+        return await reste_du(s, doc)
 
 
 async def apercu(user_id: str, today: datetime.date | None = None) -> dict:
@@ -153,7 +162,7 @@ async def apercu(user_id: str, today: datetime.date | None = None) -> dict:
     today = today or datetime.date.today()
     a_relancer, ignorees, deja = [], [], 0
     for doc in await _factures_impayees(user_id):
-        c = _candidat(doc, today)
+        c = _candidat(doc, today, await _reste(doc))
         if c is None:
             continue
         if c.get("ignore"):
@@ -179,7 +188,7 @@ async def executer(user_id: str, today: datetime.date | None = None) -> dict:
     today = today or datetime.date.today()
     envoyees, echecs = [], []
     for doc in await _factures_impayees(user_id):
-        c = _candidat(doc, today)
+        c = _candidat(doc, today, await _reste(doc))
         if c is None or c.get("ignore"):
             continue
         if _deja_envoyee(c["facture_id"], c["niveau"]):
