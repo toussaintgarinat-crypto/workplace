@@ -73,9 +73,12 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false))
   }, [])
 
-  function login() {
+  async function login() {
     // Ouvre le flow KC dans un nouvel onglet (pas en iframe : KC envoie X-Frame-Options).
-    window.open(keycloak.createLoginUrl(), '_blank')
+    // L'onglet s'ouvre pendant le clic (sinon bloqué) ; createLoginUrl est asynchrone.
+    const onglet = window.open('', '_blank')
+    const url = await keycloak.createLoginUrl()
+    if (onglet) onglet.location.href = url
   }
 
   function logout() {
