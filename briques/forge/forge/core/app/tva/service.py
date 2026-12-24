@@ -12,7 +12,7 @@ import uuid
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import delete, desc, select
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import delegation, email
@@ -186,6 +186,12 @@ async def reste_du(s, doc) -> Decimal:
 async def a_des_encaissements(s, facture_id) -> bool:
     return (await s.execute(select(Encaissements.id).where(
         Encaissements.facture_id == facture_id).limit(1))).first() is not None
+
+
+async def encaisse_par_facture(s, ids: list) -> dict:
+    lignes = (await s.execute(select(Encaissements.facture_id, func.sum(Encaissements.montant_ttc)).where(
+        Encaissements.facture_id.in_(ids)).group_by(Encaissements.facture_id))).all()
+    return {fid: total for fid, total in lignes}
 
 
 async def effacer_encaissements(s, facture_id) -> None:

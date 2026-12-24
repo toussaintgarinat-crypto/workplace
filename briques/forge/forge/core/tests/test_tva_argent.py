@@ -50,7 +50,7 @@ class _Session:
         return False
 
     async def execute(self, _s):
-        return types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=lambda: self.docs))
+        return types.SimpleNamespace(scalars=lambda: types.SimpleNamespace(all=lambda: self.docs), all=lambda: [])
 
 
 async def test_stats_additionnent_des_decimaux(monkeypatch):

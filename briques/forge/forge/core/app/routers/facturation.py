@@ -89,13 +89,14 @@ async def list_docs(type: str | None = None, user: UserContext = Depends(get_cur
         docs = (await s.execute(
             select(FacturesDocs).where(and_(*conds)).order_by(desc(FacturesDocs.created_at))
         )).scalars().all()
+        encaisse = await service.encaisse_par_facture(s, [d.id for d in docs])
     stats = {"caTotal": argent.dec(0), "caEnAttente": argent.dec(0), "nbFactures": 0, "nbDevis": 0}
     for d in docs:
         ttc = argent.dec(d.total_ttc)
-        if d.statut == "payée":
-            stats["caTotal"] += ttc
+        recu = encaisse.get(d.id, ttc if d.statut == "payée" else argent.dec(0))
+        stats["caTotal"] += recu
         if d.statut in ("envoyée", "envoyé"):
-            stats["caEnAttente"] += ttc
+            stats["caEnAttente"] += ttc - recu
         if d.type == "facture":
             stats["nbFactures"] += 1
         if d.type == "devis":

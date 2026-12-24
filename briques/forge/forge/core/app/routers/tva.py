@@ -69,12 +69,19 @@ class Reglage(BaseModel):
     optionDemandee: bool = False
 
 
+def _phrase(r) -> str:
+    """Réglage en clair pour le journal."""
+    parts = [r.forme + (f" depuis le {r.forme_depuis:%d/%m/%Y}" if r.forme_depuis else ""), r.nature,
+             r.rattachement, f"début {r.debut_activite:%d/%m/%Y}"]
+    return ", ".join(parts + (["option TVA demandée"] if r.option_demandee else []))
+
+
 @router.put("/tva/reglage")
 async def regler(body: Reglage, user: UserContext = Depends(get_current_user)):
     v, siren = await _structure(body.ventureId, user)
     existant = await service.reglage(siren, groupe(v.owner_id))
     proprietaire = existant.proprietaire if existant else v.owner_id
-    ancien = str(_vue_reglage(existant)) if existant else ""
+    ancien = _phrase(existant) if existant else ""
     async with SessionLocal() as s:
         reg = await s.get(TvaReglages, (siren, proprietaire)) \
             or TvaReglages(siren=siren, proprietaire=proprietaire, statut="franchise", numero_tva="")
@@ -85,8 +92,8 @@ async def regler(body: Reglage, user: UserContext = Depends(get_current_user)):
         await s.commit()
         await s.refresh(reg)
     vue = _vue_reglage(reg)
-    if str(vue) != ancien:
-        await service.journaliser(reg, "reglage", ancien, str(vue), 0, user.sub)
+    if _phrase(reg) != ancien:
+        await service.journaliser(reg, "reglage", ancien, _phrase(reg), 0, user.sub)
     async with engine.begin() as conn:
         await migration.rattacher_siren(conn)
     return vue

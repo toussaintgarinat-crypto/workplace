@@ -63,3 +63,15 @@
 .lignesHeader { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; color: #a8a8c0; }
 .ligne { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .totalPreview { display: flex; gap: 16px; font-size: 13px; color: #a8a8c0; background: #0f0f14; padding: 10px 14px; border-radius: 8px; }
+
+/* Suivi TVA (S286) */
+.tva { margin: 12px 24px 0; padding: 12px 14px; background: #13131a; border: 1px solid #1e1e2e; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; color: #e8e8f0; font-size: 13px; flex-shrink: 0; max-height: 50vh; overflow-y: auto; }
+.tvaTete { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.jaugeTexte { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: #a8a8c0; margin: 4px 0; }
+.jauge { height: 6px; background: #1e1e2e; border-radius: 999px; overflow: hidden; }
+.jauge > div { height: 100%; }
+.avert { color: #f59e0b; font-size: 12px; }
+.erreur { color: #ef4444; font-size: 12px; }
+.panneau { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; border-top: 1px solid #1e1e2e; padding-top: 10px; }
+.panneau label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #a8a8c0; }
+.panneau label.coche { flex-direction: row; align-items: center; width: 100%; }

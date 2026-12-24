@@ -1,17 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { token } from '../../services/api'
 import styles from './Facturation.module.css'
-
-const BASE = ''
-async function req(path, opts = {}) {
-  const t = token.get()
-  const res = await fetch(`${BASE}${path}`, {
-    ...opts,
-    headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}), ...opts.headers }
-  })
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Erreur')
-  return res.json()
-}
+import { req } from './api'
+import TvaSuivi from './TvaSuivi'
+import Encaissements from './Encaissements'
 
 const STATUS_COLORS = {
   brouillon: '#6b7280', envoyé: '#f59e0b', envoyée: '#f59e0b',
@@ -19,7 +11,7 @@ const STATUS_COLORS = {
   annulée: '#ef4444', transformé: '#6366f1',
 }
 
-function newLigne() { return { description: '', quantite: 1, prixUnitaire: 0, tva: 20 } }
+function newLigne(tva = 20) { return { description: '', quantite: 1, prixUnitaire: 0, tva } }
 function calcLignes(lignes, tvaTaux = 20) {
   const ht  = lignes.reduce((s, l) => s + (l.quantite || 0) * (l.prixUnitaire || 0), 0)
   const tva = lignes.reduce((s, l) => s + (l.quantite || 0) * (l.prixUnitaire || 0) * ((l.tva ?? tvaTaux) / 100), 0)
@@ -39,14 +31,17 @@ export default function FacturationView() {
   const [form, setForm]           = useState({
     type: 'facture', clientNom: '', clientEmail: '', clientAdresse: '',
     lignes: [newLigne()], tvaTaux: 20, notes: '', conditions: 'Paiement à 30 jours',
-    dateEmission: '', dateEcheance: '',
+    dateEmission: '', dateEcheance: '', datePrestation: '', natureOperation: '',
   })
+  const [enFranchise, setEnFranchise] = useState(false)
+  const [version, setVersion] = useState(0) // recharge le suivi TVA après une écriture
 
   const load = useCallback(async () => {
     setLoading(true)
     const { items, stats: s } = await req(`/api/facturation?type=${onglet === 'factures' ? 'facture' : 'devis'}`).catch(() => ({ items: [], stats: null }))
     setDocs(items ?? [])
     setStats(s ?? null)
+    setVersion(v => v + 1)
     setLoading(false)
   }, [onglet])
 
@@ -58,10 +53,20 @@ export default function FacturationView() {
     }).catch(() => {})
   }, [])
 
+  // En franchise, une nouvelle facture part à 0 % de TVA.
+  useEffect(() => {
+    if (!showModal || !ventureId) return
+    req(`/api/tva/suivi?ventureId=${ventureId}`).catch(() => ({ actif: false })).then(s => {
+      const franchise = !!s.actif && s.etat !== 'ASSUJETTI_TVA'
+      setEnFranchise(franchise)
+      setForm(f => ({ ...f, tvaTaux: franchise ? 0 : 20, lignes: f.lignes.map(l => ({ ...l, tva: franchise ? 0 : 20 })) }))
+    })
+  }, [showModal, ventureId])
+
   async function telechargerPdf(doc) {
     setErreur('')
     const t = token.get()
-    const res = await fetch(`${BASE}/api/facturation/${doc.id}/pdf`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+    const res = await fetch(`/api/facturation/${doc.id}/pdf`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
     if (!res.ok) return setErreur((await res.json().catch(() => ({}))).detail || 'PDF indisponible')
     const url = URL.createObjectURL(await res.blob())
     const a = Object.assign(document.createElement('a'), { href: url, download: `${doc.numero}.pdf` })
@@ -72,29 +77,40 @@ export default function FacturationView() {
   async function submit(e) {
     e.preventDefault()
     const lignesParsed = form.lignes.map(l => ({ ...l, quantite: +l.quantite, prixUnitaire: +l.prixUnitaire, tva: +l.tva }))
-    const doc = await req('/api/facturation', { method: 'POST', body: JSON.stringify({ ...form, lignes: lignesParsed, ventureId: ventureId || null, type: onglet === 'factures' ? 'facture' : 'devis' }) })
+    let doc
+    try {
+      doc = await req('/api/facturation', { method: 'POST', body: JSON.stringify({ ...form, natureOperation: form.natureOperation || null, lignes: lignesParsed, ventureId: ventureId || null, type: onglet === 'factures' ? 'facture' : 'devis' }) })
+    } catch (err) { return alert(err.message) }
     setDocs(prev => [doc, ...prev])
     setSelected(doc)
     setShowModal(false)
-    setForm({ type: 'facture', clientNom: '', clientEmail: '', clientAdresse: '', lignes: [newLigne()], tvaTaux: 20, notes: '', conditions: 'Paiement à 30 jours', dateEmission: '', dateEcheance: '' })
+    setForm({ type: 'facture', clientNom: '', clientEmail: '', clientAdresse: '', lignes: [newLigne()], tvaTaux: 20, notes: '', conditions: 'Paiement à 30 jours', dateEmission: '', dateEcheance: '', datePrestation: '', natureOperation: '' })
     load()
   }
 
   async function changerStatut(id, statut) {
-    await req(`/api/facturation/${id}`, { method: 'PATCH', body: JSON.stringify({ statut }) })
+    setErreur('')
+    try {
+      await req(`/api/facturation/${id}`, { method: 'PATCH', body: JSON.stringify({ statut }) })
+    } catch (e) { return setErreur(e.message) }
     load()
-    if (selected?.id === id) {
-      const d = await req(`/api/facturation/${id}`)
-      setSelected(d)
-    }
+    if (selected?.id === id) setSelected(await req(`/api/facturation/${id}`))
   }
 
   async function supprimer(id) {
     if (!confirm('Supprimer ce document ?')) return
-    await req(`/api/facturation/${id}`, { method: 'DELETE' })
+    setErreur('')
+    try {
+      await req(`/api/facturation/${id}`, { method: 'DELETE' })
+    } catch (e) { return setErreur(e.message) }
     setDocs(prev => prev.filter(d => d.id !== id))
     if (selected?.id === id) setSelected(null)
     load()
+  }
+
+  async function actualiser() {
+    load()
+    if (selected) setSelected(await req(`/api/facturation/${selected.id}`))
   }
 
   async function transformer(id) {
@@ -148,6 +164,8 @@ export default function FacturationView() {
           ))}
         </div>
       )}
+
+      <TvaSuivi structures={structures} ventureId={ventureId} onVenture={setVentureId} version={version} />
 
       <div className={styles.layout}>
         {/* Liste */}
@@ -209,6 +227,8 @@ export default function FacturationView() {
 
               {selected.dateEmission && <div className={styles.dates}>📅 Émis le {selected.dateEmission}{selected.dateEcheance ? ` · Échéance : ${selected.dateEcheance}` : ''}</div>}
 
+              {selected.mentionTva && <div className={styles.notes}>{selected.mentionTva}</div>}
+
               {/* Lignes */}
               <table className={styles.table}>
                 <thead>
@@ -232,6 +252,9 @@ export default function FacturationView() {
                 <div className={styles.totauxRow}><span>TVA</span><span>{(selected.totalTva ?? 0).toLocaleString('fr-FR')} €</span></div>
                 <div className={`${styles.totauxRow} ${styles.totauxTTC}`}><span>TTC</span><span>{(selected.totalTtc ?? 0).toLocaleString('fr-FR')} €</span></div>
               </div>
+
+              {selected.type === 'facture' && !['brouillon', 'annulée'].includes(selected.statut) &&
+                <Encaissements key={selected.id} doc={selected} onChange={actualiser} />}
 
               {selected.notes && <div className={styles.notes}><strong>Notes :</strong> {selected.notes}</div>}
               {selected.conditions && <div className={styles.notes}>{selected.conditions}</div>}
@@ -263,10 +286,23 @@ export default function FacturationView() {
                 <input className={styles.input} type="date" placeholder="Échéance" value={form.dateEcheance} onChange={e => setForm(f => ({ ...f, dateEcheance: e.target.value }))} />
               </div>
 
+              <div style={{ display: 'flex', gap: 8 }}>
+                <label className={styles.clientMeta} style={{ flex: 1 }}>Date de prestation / livraison
+                  <input className={styles.input} type="date" value={form.datePrestation} onChange={e => setForm(f => ({ ...f, datePrestation: e.target.value }))} />
+                </label>
+                <label className={styles.clientMeta} style={{ flex: 1 }}>Nature
+                  <select className={styles.input} value={form.natureOperation} onChange={e => setForm(f => ({ ...f, natureOperation: e.target.value }))}>
+                    <option value="">Comme la société</option>
+                    <option value="services">Service</option>
+                    <option value="ventes">Vente de biens</option>
+                  </select>
+                </label>
+              </div>
+
               {/* Lignes */}
               <div className={styles.lignesHeader}>
                 <span>Lignes</span>
-                <button type="button" className={styles.btnSecondary} onClick={() => setForm(f => ({ ...f, lignes: [...f.lignes, newLigne()] }))}>+ Ligne</button>
+                <button type="button" className={styles.btnSecondary} onClick={() => setForm(f => ({ ...f, lignes: [...f.lignes, newLigne(enFranchise ? 0 : 20)] }))}>+ Ligne</button>
               </div>
               {form.lignes.map((l, i) => (
                 <div key={i} className={styles.ligne}>

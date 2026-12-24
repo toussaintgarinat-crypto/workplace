@@ -109,3 +109,22 @@ async def test_journal_en_lecture_seule_et_cloisonnement(api):
     assert (await api.get("/api/tva/encaissements", params={"factureId": str(a.id)})).status_code == 404
     sans, _ = await structure(siret="", nom="S")
     assert (await api.get("/api/tva/suivi", params={"ventureId": str(sans.id)})).status_code == 409
+
+
+async def test_ca_encaisse_compte_les_paiements_partiels(api):
+    _, p = await structure()
+    a = await facture(p, ht="100.00")
+    await api.post("/api/tva/encaissements", json={"factureId": str(a.id), "jour": "2027-06-01", "montantTtc": 40})
+    await facture(p, ht="50.00", statut="payée", numero="ANCIENNE")  # payée sans encaissement enregistré
+    stats = (await api.get("/api/facturation")).json()["stats"]
+    assert (stats["caTotal"], stats["caEnAttente"]) == (90.0, 60.0)
+
+
+async def test_journal_lisible(api):
+    from app.models import TvaJournal
+
+    v, _ = await structure()
+    corps = {"ventureId": str(v.id), "debutActivite": "2027-03-03"}
+    await api.put("/api/tva/reglage", json=corps)
+    j = next(j for j in await lire(TvaJournal) if j.evenement == "reglage")
+    assert j.nouveau == "micro, services, BNC, début 03/03/2027" and "{" not in j.nouveau
