@@ -15,7 +15,9 @@ _PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="manifest" href="/app/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/app/icone-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#1A1612">
 <title>Agenda</title>
 <link rel="stylesheet" href="/static/leaflet.css">
@@ -61,6 +63,16 @@ _PAGE = r"""<!doctype html>
            align-items: center; justify-content: center; z-index: 50; }
   .modal .contenu { background: #fff; color: #111; border-radius: 16px; padding: 24px; max-width: 92vw; text-align: center; }
   .modal svg { width: 320px; max-width: 80vw; height: 120px; }
+  /* Téléphone */
+  @media (max-width: 640px) {
+    header { padding: 10px 12px; }
+    main { padding: 10px 6px; }
+    .onglets { overflow-x: auto; padding: 8px; }
+    .onglets button { white-space: nowrap; padding: 8px 12px; }
+    select, input { font-size: 16px; max-width: 100%; } /* 16px : évite le zoom auto d'iOS */
+    .cal-evt { font-size: 10px !important; padding: 1px 2px !important; text-overflow: clip !important; }
+    .cal-heure { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -312,7 +324,7 @@ async function chargerVue() {
     '<button class="ghost" id="mois-suiv">›</button>' +
     '<button id="btn-nouveau" style="margin-left:auto">+ Rendez-vous</button>' +
     "</div>";
-  h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px;background:#2d3148;border:1px solid #2d3148;border-radius:10px;overflow:hidden">';
+  h += '<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:#2d3148;border:1px solid #2d3148;border-radius:10px;overflow:hidden">';
   for (const j of JOURS_COURT) h += `<div style="background:#161b27;color:#7c83ff;font-size:11px;font-weight:700;text-align:center;padding:6px 0">${j}</div>`;
   const today = new Date();
   for (let i = 0; i < 42; i++) {
@@ -323,7 +335,7 @@ async function chargerVue() {
       `<div style="font-size:11px;color:${memeJour(d, today) ? "#5865F2" : "#94a3b8"}">${d.getDate()}</div>`;
     for (const e of jevts.slice(0, 3)) {
       const c = e.color || "#5865F2";
-      h += `<div data-evt="${e.id}" data-occ="${esc(e.occurrence_start || "")}" style="background:${c};color:#fff;font-size:11px;border-radius:4px;padding:1px 4px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${e.all_day ? "" : esc(fmtHeure(e.start_at))+" "}${e.recurrent ? "↻ " : ""}${esc(e.title)}</div>`;
+      h += `<div class="cal-evt" data-evt="${e.id}" data-occ="${esc(e.occurrence_start || "")}" style="background:${c};color:#fff;font-size:11px;border-radius:4px;padding:1px 4px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${e.all_day ? "" : `<span class="cal-heure">${esc(fmtHeure(e.start_at))} </span>`}${e.recurrent ? "↻ " : ""}${esc(e.title)}</div>`;
     }
     if (jevts.length > 3) h += `<div style="font-size:10px;color:#64748b">+${jevts.length-3}</div>`;
     h += "</div>";
@@ -362,10 +374,10 @@ function ouvrirModaleEvent(id, occ, dateYMD) {
   const recurrenceOptions = FREQS.map(([v, lbl]) => `<option value="${v}" ${v===recurrenceValeur?"selected":""}>${lbl}</option>`).join("");
   const html =
     '<div id="modale" style="position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:10">' +
-    '<div class="card" style="width:100%;max-width:420px">' +
+    '<div class="card" style="width:100%;max-width:420px;max-height:95vh;overflow:auto">' +
     `<h3 style="margin-top:0">${ev ? "Modifier" : "Nouveau rendez-vous"}</h3>` +
     `<div style="margin-bottom:10px"><input id="ev-titre" placeholder="Titre" style="width:100%" value="${ev ? esc(ev.title) : ""}"></div>` +
-    `<div style="display:flex;gap:8px;margin-bottom:10px"><input id="ev-debut" type="datetime-local" value="${dStart}"><input id="ev-fin" type="datetime-local" value="${dEnd}"></div>` +
+    `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px"><input id="ev-debut" type="datetime-local" value="${dStart}"><input id="ev-fin" type="datetime-local" value="${dEnd}"></div>` +
     `<div style="margin-bottom:10px"><input id="ev-lieu" placeholder="Lieu (optionnel)" style="width:100%" value="${ev && ev.location ? esc(ev.location) : ""}"></div>` +
     `<div style="margin-bottom:10px"><label class="muted">Étiquette</label><select id="ev-label" style="width:100%">${labelOptions}</select></div>` +
     `<div style="margin-bottom:10px"><label><input type="checkbox" id="ev-allday" ${ev && ev.all_day ? "checked" : ""}> Journée entière</label></div>` +
@@ -577,7 +589,7 @@ async function supprimerEvent(id, occ) {
 function ouvrirModaleInviter() {
   const html =
     '<div id="modale" style="position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:10">' +
-    '<div class="card" style="width:100%;max-width:420px">' +
+    '<div class="card" style="width:100%;max-width:420px;max-height:95vh;overflow:auto">' +
     '<h3 style="margin-top:0">Inviter quelqu\'un</h3>' +
     '<div style="margin-bottom:10px"><input id="inv-email" placeholder="Email (optionnel, pour info)" style="width:100%"></div>' +
     '<div style="margin-bottom:14px"><select id="inv-role" style="width:100%"><option value="viewer">Lecture seule</option><option value="editor">Lecture et écriture</option></select></div>' +
@@ -616,7 +628,7 @@ function ouvrirModaleCreerAgenda() {
   ).join("");
   const html =
     '<div id="modale" style="position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:10">' +
-    '<div class="card" style="width:100%;max-width:420px">' +
+    '<div class="card" style="width:100%;max-width:420px;max-height:95vh;overflow:auto">' +
     '<h3 style="margin-top:0">Nouvel agenda partagé</h3>' +
     '<div style="margin-bottom:10px"><input id="cal-nom" placeholder="Nom (ex. Famille, Chantier)" style="width:100%"></div>' +
     `<div style="display:flex;gap:8px;margin-bottom:14px">${puces}</div>` +
