@@ -9,21 +9,24 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import math
 import uuid as uuidlib
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, func, select, update
 from sqlalchemy import delete as sa_delete
 
 from app.auth import UserContext, get_current_user
 from app.db import SessionLocal
-from app.models import FacturesDocs
+from app.delegation import ids_visibles
+from app.models import FacturesDocs, Poles, Ventures
 from app.serde import facture_doc
 
 router = APIRouter()
+log = logging.getLogger("forge.facturation")
 
 
 def _uuid(v: str | None):
@@ -53,6 +56,21 @@ async def _next_numero(s, type_: str, user_id: str, prefixe: str | None = None) 
     return await prochain_numero(s, type_, user_id, prefixe)
 
 
+async def _pole_de_structure(venture_id: str, ids: list[str]) -> tuple[str, str]:
+    """(pôle commercial, à défaut le premier ; propriétaire) d'une structure accessible à l'appelant."""
+    vu = _uuid(venture_id)
+    async with SessionLocal() as s:
+        v = (await s.execute(select(Ventures).where(
+            and_(Ventures.id == vu, Ventures.owner_id.in_(ids))))).scalars().all() if vu else []
+        if not v:
+            raise HTTPException(status_code=404, detail="Structure introuvable")
+        poles = (await s.execute(select(Poles).where(Poles.venture_id == str(vu)))).scalars().all()
+    pole = next((p for p in poles if p.type == "sales"), None) or (poles[0] if poles else None)
+    if pole is None:
+        raise HTTPException(status_code=409, detail="Cette structure n'a aucun pôle")
+    return str(pole.id), v[0].owner_id
+
+
 class Ligne(BaseModel):
     description: str
     quantite: float = 1
@@ -72,11 +90,12 @@ class DocBody(BaseModel):
     dateEmission: str | None = None
     dateEcheance: str | None = None
     poleId: str | None = None
+    ventureId: str | None = None
 
 
 @router.get("/facturation", dependencies=[Depends(get_current_user)])
 async def list_docs(type: str | None = None, user: UserContext = Depends(get_current_user)):
-    conds = [FacturesDocs.user_id == user.sub]
+    conds = [FacturesDocs.user_id.in_(ids_visibles(user))]
     if type:
         conds.append(FacturesDocs.type == type)
     async with SessionLocal() as s:
@@ -102,7 +121,7 @@ async def get_doc(did: str, user: UserContext = Depends(get_current_user)):
     duid = _uuid(did)
     async with SessionLocal() as s:
         doc = (await s.execute(
-            select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id == user.sub))
+            select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user))))
         )).scalar_one_or_none() if duid else None
     if doc is None:
         raise HTTPException(status_code=404, detail="Not found")
@@ -113,13 +132,16 @@ async def get_doc(did: str, user: UserContext = Depends(get_current_user)):
 async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user)):
     lignes_arr = [l.model_dump() for l in body.lignes]
     total_ht, total_tva, total_ttc = _calc_totaux(lignes_arr, body.tvaTaux)
+    proprietaire = user.sub
+    if body.ventureId:
+        body.poleId, proprietaire = await _pole_de_structure(body.ventureId, ids_visibles(user))
     # S266 — rattaché à une structure (poleId → venture) : suite de numéros propre à la structure.
     from app.emetteur import emetteur_de_pole, prefixe_numerotation
     prefixe = prefixe_numerotation(await emetteur_de_pole(body.poleId)) if body.poleId else None
     async with SessionLocal() as s:
-        numero = await _next_numero(s, body.type, user.sub, prefixe)
+        numero = await _next_numero(s, body.type, proprietaire, prefixe)
         doc = FacturesDocs(
-            user_id=user.sub, pole_id=_uuid(body.poleId), numero=numero, type=body.type,
+            user_id=proprietaire, pole_id=_uuid(body.poleId), numero=numero, type=body.type,
             client_nom=body.clientNom, client_email=body.clientEmail or "",
             client_adresse=body.clientAdresse or "", lignes=json.dumps(lignes_arr),
             total_ht=total_ht, total_tva=total_tva, total_ttc=total_ttc, tva_taux=body.tvaTaux,
@@ -131,6 +153,30 @@ async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user
         await s.commit()
         await s.refresh(doc)
     return JSONResponse(status_code=201, content={**facture_doc(doc), "lignes": lignes_arr})
+
+
+@router.get("/facturation/{did}/pdf", dependencies=[Depends(get_current_user)])
+async def pdf_doc(did: str, user: UserContext = Depends(get_current_user)):
+    from app import facture_pdf
+    from app.emetteur import emetteur_de_pole
+    duid = _uuid(did)
+    async with SessionLocal() as s:
+        doc = (await s.execute(
+            select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user))))
+        )).scalar_one_or_none() if duid else None
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    em = await emetteur_de_pole(doc.pole_id) if doc.pole_id else None
+    absents = facture_pdf.manquants(doc, em)
+    if absents:
+        raise HTTPException(status_code=409, detail="PDF impossible, il manque : " + ", ".join(absents))
+    try:
+        data = await facture_pdf.rendre(doc.numero, facture_pdf.contenu_html(doc, em))
+    except Exception as e:  # noqa: BLE001
+        log.warning("Rendu PDF impossible (%s) : %s", doc.numero, e)
+        raise HTTPException(status_code=502, detail="Service PDF (export) indisponible.")
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{doc.numero}.pdf"'})
 
 
 # Mapping champ Drizzle (camelCase) → colonne SQL pour le PATCH "libre".
@@ -158,11 +204,11 @@ async def update_doc(did: str, body: dict = Body(default={}), user: UserContext 
         if duid:
             await s.execute(
                 update(FacturesDocs).where(and_(
-                    FacturesDocs.id == duid, FacturesDocs.user_id == user.sub)).values(**cols)
+                    FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user)))).values(**cols)
             )
             await s.commit()
             doc = (await s.execute(
-                select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id == user.sub))
+                select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user))))
             )).scalar_one_or_none()
     return facture_doc(doc) if doc else None
 
@@ -173,7 +219,7 @@ async def delete_doc(did: str, user: UserContext = Depends(get_current_user)):
     async with SessionLocal() as s:
         if duid:
             await s.execute(sa_delete(FacturesDocs).where(and_(
-                FacturesDocs.id == duid, FacturesDocs.user_id == user.sub)))
+                FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user)))))
             await s.commit()
     return {"ok": True}
 
@@ -183,13 +229,15 @@ async def transformer(did: str, user: UserContext = Depends(get_current_user)):
     duid = _uuid(did)
     async with SessionLocal() as s:
         devis = (await s.execute(
-            select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id == user.sub))
+            select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user))))
         )).scalar_one_or_none() if duid else None
         if devis is None or devis.type != "devis":
             raise HTTPException(status_code=400, detail="Not a devis")
         lignes = json.loads(devis.lignes or "[]")
         total_ht, total_tva, total_ttc = _calc_totaux(lignes, devis.tva_taux or 20)
-        numero = await _next_numero(s, "facture", user.sub)
+        from app.emetteur import emetteur_de_pole, prefixe_numerotation
+        prefixe = prefixe_numerotation(await emetteur_de_pole(devis.pole_id)) if devis.pole_id else None
+        numero = await _next_numero(s, "facture", devis.user_id, prefixe)
         facture = FacturesDocs(
             user_id=devis.user_id, pole_id=devis.pole_id, numero=numero, type="facture",
             client_nom=devis.client_nom, client_email=devis.client_email,

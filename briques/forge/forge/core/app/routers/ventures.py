@@ -22,6 +22,7 @@ from sqlalchemy import delete as sa_delete
 from app.auth import UserContext, _membre_actif, get_current_user
 from app.config import settings
 from app.db import SessionLocal
+from app.delegation import ids_visibles
 from app.email import send_venture_deletion_code
 from app.models import (
     AuditMissions, OrganizationMembers, PoleMembers, Poles, Users,
@@ -77,7 +78,7 @@ async def _resolve_org_id(s, org_id: str | None, user_id: str) -> str | None:
 async def list_ventures(request: Request, user: UserContext = Depends(get_current_user)):
     org_id = request.headers.get("X-Org-ID")
     async with SessionLocal() as s:
-        where = Ventures.owner_id == user.sub
+        where = Ventures.owner_id.in_(ids_visibles(user))
         if org_id:
             ou = _uuid(org_id)
             where = and_(where, (Ventures.org_id == ou) | (Ventures.org_id.is_(None)))

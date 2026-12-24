@@ -33,6 +33,9 @@ export default function FacturationView() {
   const [selected, setSelected]   = useState(null)
   const [showModal, setShowModal] = useState(false)
   const [loading, setLoading]     = useState(false)
+  const [structures, setStructures] = useState([])
+  const [ventureId, setVentureId] = useState('')
+  const [erreur, setErreur]       = useState('')
   const [form, setForm]           = useState({
     type: 'facture', clientNom: '', clientEmail: '', clientAdresse: '',
     lignes: [newLigne()], tvaTaux: 20, notes: '', conditions: 'Paiement à 30 jours',
@@ -48,11 +51,28 @@ export default function FacturationView() {
   }, [onglet])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => {
+    req('/api/ventures').then(v => {
+      setStructures(v)
+      if (v.length === 1) setVentureId(v[0].id)
+    }).catch(() => {})
+  }, [])
+
+  async function telechargerPdf(doc) {
+    setErreur('')
+    const t = token.get()
+    const res = await fetch(`${BASE}/api/facturation/${doc.id}/pdf`, { headers: t ? { Authorization: `Bearer ${t}` } : {} })
+    if (!res.ok) return setErreur((await res.json().catch(() => ({}))).detail || 'PDF indisponible')
+    const url = URL.createObjectURL(await res.blob())
+    const a = Object.assign(document.createElement('a'), { href: url, download: `${doc.numero}.pdf` })
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   async function submit(e) {
     e.preventDefault()
     const lignesParsed = form.lignes.map(l => ({ ...l, quantite: +l.quantite, prixUnitaire: +l.prixUnitaire, tva: +l.tva }))
-    const doc = await req('/api/facturation', { method: 'POST', body: JSON.stringify({ ...form, lignes: lignesParsed, type: onglet === 'factures' ? 'facture' : 'devis' }) })
+    const doc = await req('/api/facturation', { method: 'POST', body: JSON.stringify({ ...form, lignes: lignesParsed, ventureId: ventureId || null, type: onglet === 'factures' ? 'facture' : 'devis' }) })
     setDocs(prev => [doc, ...prev])
     setSelected(doc)
     setShowModal(false)
@@ -137,7 +157,7 @@ export default function FacturationView() {
           {docs.map(d => {
             const lignes = parseLignes(d.lignes)
             return (
-              <div key={d.id} className={`${styles.docItem} ${selected?.id === d.id ? styles.docActive : ''}`} onClick={() => setSelected(d)}>
+              <div key={d.id} className={`${styles.docItem} ${selected?.id === d.id ? styles.docActive : ''}`} onClick={() => { setSelected(d); setErreur('') }}>
                 <div className={styles.docNum}>{d.numero}</div>
                 <div className={styles.docClient}>{d.clientNom}</div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
@@ -174,9 +194,12 @@ export default function FacturationView() {
                     <button className={styles.btnSecondary} onClick={() => changerStatut(selected.id, 'accepté')}>✓ Accepté</button>}
                   {selected.statut === 'accepté' && selected.type === 'devis' &&
                     <button className={styles.btnSecondary} onClick={() => transformer(selected.id)}>→ Facture</button>}
+                  <button className={styles.btnSecondary} onClick={() => telechargerPdf(selected)}>PDF</button>
                   <button className={styles.btnDanger} onClick={() => supprimer(selected.id)}>✕</button>
                 </div>
               </div>
+
+              {erreur && <div className={styles.notes} style={{ color: '#ef4444' }}>{erreur}</div>}
 
               <div className={styles.clientBlock}>
                 <div className={styles.clientNom}>{selected.clientNom}</div>
@@ -226,6 +249,12 @@ export default function FacturationView() {
               <button className={styles.close} onClick={() => setShowModal(false)}>✕</button>
             </div>
             <form onSubmit={submit} className={styles.modalForm}>
+              {structures.length > 0 && (
+                <select className={styles.input} required value={ventureId} onChange={e => setVentureId(e.target.value)}>
+                  <option value="">Société émettrice *</option>
+                  {structures.map(v => <option key={v.id} value={v.id}>{v.nom}</option>)}
+                </select>
+              )}
               <input className={styles.input} placeholder="Client *" required value={form.clientNom} onChange={e => setForm(f => ({ ...f, clientNom: e.target.value }))} />
               <input className={styles.input} placeholder="Email client" value={form.clientEmail} onChange={e => setForm(f => ({ ...f, clientEmail: e.target.value }))} />
               <input className={styles.input} placeholder="Adresse" value={form.clientAdresse} onChange={e => setForm(f => ({ ...f, clientAdresse: e.target.value }))} />
