@@ -16,14 +16,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, func, select, update
-from sqlalchemy import delete as sa_delete
 
 from app.auth import UserContext, get_current_user
 from app.db import SessionLocal
 from app.delegation import ids_visibles
 from app.models import FacturesDocs, Poles, Ventures
 from app.serde import facture_doc
-from app.tva import argent
+from app.tva import argent, service, validation
 
 router = APIRouter()
 log = logging.getLogger("forge.facturation")
@@ -77,6 +76,8 @@ class DocBody(BaseModel):
     dateEcheance: str | None = None
     poleId: str | None = None
     ventureId: str | None = None
+    datePrestation: str | None = None
+    natureOperation: str | None = None
 
 
 @router.get("/facturation", dependencies=[Depends(get_current_user)])
@@ -135,6 +136,7 @@ async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user
             notes=body.notes or "", conditions=body.conditions or "Paiement à 30 jours",
             date_emission=body.dateEmission or "", date_echeance=body.dateEcheance or "",
             statut="brouillon",
+            date_prestation=body.datePrestation or "", nature_operation=body.natureOperation or None,
         )
         s.add(doc)
         await s.commit()
@@ -145,7 +147,7 @@ async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user
 @router.get("/facturation/{did}/pdf", dependencies=[Depends(get_current_user)])
 async def pdf_doc(did: str, user: UserContext = Depends(get_current_user)):
     from app import facture_pdf
-    from app.emetteur import emetteur_de_pole
+    from app.emetteur import emetteur_de_document
     duid = _uuid(did)
     async with SessionLocal() as s:
         doc = (await s.execute(
@@ -153,7 +155,7 @@ async def pdf_doc(did: str, user: UserContext = Depends(get_current_user)):
         )).scalar_one_or_none() if duid else None
     if doc is None:
         raise HTTPException(status_code=404, detail="Not found")
-    em = await emetteur_de_pole(doc.pole_id) if doc.pole_id else None
+    em = await emetteur_de_document(doc)
     absents = facture_pdf.manquants(doc, em)
     if absents:
         raise HTTPException(status_code=409, detail="PDF impossible, il manque : " + ", ".join(absents))
@@ -166,47 +168,79 @@ async def pdf_doc(did: str, user: UserContext = Depends(get_current_user)):
                     headers={"Content-Disposition": f'attachment; filename="{doc.numero}.pdf"'})
 
 
-# Mapping champ Drizzle (camelCase) → colonne SQL pour le PATCH "libre".
+# Mapping champ Drizzle (camelCase) → colonne SQL pour le PATCH "libre". Les totaux n'y sont
+# pas : ils sont toujours recalculés ici depuis les lignes (S286).
 _PATCH_COLMAP = {
     "type": "type", "clientNom": "client_nom", "clientEmail": "client_email",
-    "clientAdresse": "client_adresse", "lignes": "lignes", "totalHt": "total_ht",
-    "totalTva": "total_tva", "totalTtc": "total_ttc", "tvaRaux": "tva_taux", "tvaTaux": "tva_taux",  # tvaRaux = typo historique (parité Drizzle/front), tvaTaux accepté aussi
-    "statut": "statut", "notes": "notes", "conditions": "conditions",
+    "clientAdresse": "client_adresse", "tvaRaux": "tva_taux", "tvaTaux": "tva_taux",  # tvaRaux = typo historique (parité Drizzle/front), tvaTaux accepté aussi
+    "notes": "notes", "conditions": "conditions",
     "dateEmission": "date_emission", "dateEcheance": "date_echeance",
-    "datePaiement": "date_paiement",
+    "datePaiement": "date_paiement", "datePrestation": "date_prestation",
+    "natureOperation": "nature_operation",
 }
+_VERROUILLES = ("lignes", "type", "tvaTaux", "tvaRaux", "datePrestation", "natureOperation")
+
+
+async def _document(s, did: str, user: UserContext) -> FacturesDocs | None:
+    duid = _uuid(did)
+    if not duid:
+        return None
+    return (await s.execute(select(FacturesDocs).where(and_(
+        FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user)))))).scalar_one_or_none()
 
 
 @router.patch("/facturation/{did}", dependencies=[Depends(get_current_user)])
 async def update_doc(did: str, body: dict = Body(default={}), user: UserContext = Depends(get_current_user)):
-    duid = _uuid(did)
-    if body.get("lignes"):
-        total_ht, total_tva, total_ttc = argent.totaux(body["lignes"], body.get("tvaTaux", 20))
-        body["totalHt"], body["totalTva"], body["totalTtc"] = total_ht, total_tva, total_ttc
-        body["lignes"] = json.dumps(body["lignes"])
-    cols = {_PATCH_COLMAP[k]: v for k, v in body.items() if k in _PATCH_COLMAP}
-    cols["updated_at"] = datetime.datetime.utcnow()
+    lignes = body.get("lignes")
+    if lignes is not None and not (isinstance(lignes, list) and all(isinstance(l, dict) for l in lignes)):
+        raise HTTPException(status_code=422, detail="'lignes' doit être une liste.")
+    statut = body.get("statut")
     async with SessionLocal() as s:
-        doc = None
-        if duid:
-            await s.execute(
-                update(FacturesDocs).where(and_(
-                    FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user)))).values(**cols)
-            )
-            await s.commit()
-            doc = (await s.execute(
-                select(FacturesDocs).where(and_(FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user))))
-            )).scalar_one_or_none()
-    return facture_doc(doc) if doc else None
+        doc = await _document(s, did, user)
+        if doc is None:
+            return None
+        verrou = await validation.verrouillee(doc)
+        if verrou and (any(k in body for k in _VERROUILLES) or statut == "brouillon"):
+            raise HTTPException(status_code=409, detail="Facture émise : ses lignes, montants et dates de prestation sont définitifs.")
+        encaissee = doc.type == "facture" and await service.a_des_encaissements(s, doc.id)
+        defaire = encaissee and doc.statut == "payée" and statut not in (None, "payée")
+        if verrou and encaissee and (defaire or statut not in (None, "payée", "envoyée")):
+            raise HTTPException(status_code=409, detail="Facture encaissée : supprime d'abord l'encaissement.")
+        if "type" in body and body["type"] != doc.type and await service.reglage_de_document(doc):
+            raise HTTPException(status_code=409, detail="Le type d'un document ne se change pas : transforme le devis.")
+
+        for cle, colonne in _PATCH_COLMAP.items():
+            if cle in body:
+                setattr(doc, colonne, body[cle])
+        if lignes is not None or "tvaTaux" in body or "tvaRaux" in body:
+            actuelles = lignes if lignes is not None else json.loads(doc.lignes or "[]")
+            defaut = 20 if doc.tva_taux is None else doc.tva_taux
+            doc.total_ht, doc.total_tva, doc.total_ttc = argent.totaux(actuelles, defaut)
+            doc.lignes = json.dumps(actuelles)
+        if statut is not None:
+            await validation.appliquer(doc, statut)
+            doc.statut = statut
+        doc.updated_at = datetime.datetime.utcnow()
+        if defaire:  # module inactif : « dépayer » reste possible, comme avant
+            await service.effacer_encaissements(s, doc.id)
+        await s.commit()
+    if statut == "payée" and doc.type == "facture":
+        jour = service._jour(doc.date_paiement) or datetime.date.today()
+        await service.solder(doc, jour, user.sub)
+    async with SessionLocal() as s:
+        doc = await _document(s, did, user)
+    return facture_doc(doc)
 
 
 @router.delete("/facturation/{did}", dependencies=[Depends(get_current_user)])
 async def delete_doc(did: str, user: UserContext = Depends(get_current_user)):
-    duid = _uuid(did)
     async with SessionLocal() as s:
-        if duid:
-            await s.execute(sa_delete(FacturesDocs).where(and_(
-                FacturesDocs.id == duid, FacturesDocs.user_id.in_(ids_visibles(user)))))
+        doc = await _document(s, did, user)
+        if doc is not None:
+            if await validation.verrouillee(doc):
+                raise HTTPException(status_code=409, detail="Une facture émise ne se supprime pas.")
+            await service.effacer_encaissements(s, doc.id)
+            await s.delete(doc)
             await s.commit()
     return {"ok": True}
 
@@ -232,7 +266,6 @@ async def transformer(did: str, user: UserContext = Depends(get_current_user)):
             total_ht=total_ht, total_tva=total_tva, total_ttc=total_ttc, tva_taux=devis.tva_taux,
             statut="brouillon", notes=devis.notes, conditions=devis.conditions,
             date_emission=devis.date_emission, date_echeance=devis.date_echeance,
-            date_paiement=devis.date_paiement,
         )
         s.add(facture)
         await s.execute(

@@ -52,6 +52,15 @@ async def emetteur_de_pole(pole_id) -> dict | None:
     return em
 
 
+async def emetteur_de_document(doc) -> dict | None:
+    """Identité portée par un document : figée à sa validation, sinon celle de la structure. La
+    mention TVA figée remplace le texte libre de la fiche."""
+    em = doc.emetteur_fige or (await emetteur_de_pole(doc.pole_id) if doc.pole_id else None)
+    if em and doc.regime_tva:
+        em = {**em, "mention_tva": doc.mention_tva or ""}
+    return em
+
+
 def manquants(em: dict | None) -> list[str]:
     """Mentions obligatoires absentes (la raison sociale retombe sur le nom de la venture)."""
     if not em:

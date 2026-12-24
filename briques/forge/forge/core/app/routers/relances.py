@@ -65,20 +65,23 @@ async def envoyer_facture(did: str, user: UserContext = Depends(get_current_user
             raise HTTPException(status_code=422, detail="La facture n'a pas d'email client.")
         # S266 — facture d'une STRUCTURE : l'identité légale de l'émetteur doit être complète
         # (raison sociale, SIRET, adresse) avant d'écrire à un client en son nom.
-        from app.emetteur import emetteur_de_pole, manquants
-        emetteur = await emetteur_de_pole(doc.pole_id) if doc.pole_id else None
+        from app.emetteur import emetteur_de_document, manquants
+        from app.tva import validation
+        statut = "envoyée" if doc.statut in ("brouillon", None) else doc.statut
+        emetteur = await emetteur_de_document(doc)
         absent = manquants(emetteur)
         if absent:
             raise HTTPException(status_code=422, detail=(
                 f"Identité d'émetteur incomplète pour « {emetteur.get('venture_nom')} » : il manque "
                 f"{', '.join(absent)}. Renseigne-la avant d'envoyer la facture."))
         today = datetime.date.today()
+        await validation.appliquer(doc, statut)  # S286 — avant tout envoi
+        emetteur = await emetteur_de_document(doc)
         if not (doc.date_emission or "").strip():
             doc.date_emission = today.isoformat()
         if not (doc.date_echeance or "").strip():
             doc.date_echeance = (today + datetime.timedelta(days=30)).isoformat()
-        if doc.statut in ("brouillon", None):
-            doc.statut = "envoyée"
+        doc.statut = statut
         doc.updated_at = datetime.datetime.utcnow()
         client, numero, ttc, email, ech = (
             doc.client_nom, doc.numero, float(doc.total_ttc or 0), doc.client_email, doc.date_echeance)

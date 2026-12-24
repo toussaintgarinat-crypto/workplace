@@ -59,3 +59,27 @@ async def test_reprise_des_factures_payees_une_seule_fois(base):
     with pytest.raises(IntegrityError):
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM factures_docs WHERE numero = 'P1'"))
+
+
+async def test_reprise_fige_l_identite_des_factures_deja_emises(base):
+    from app.db import engine
+    from scripts.init_db import appliquer_schema
+
+    async with engine.begin() as conn:
+        await appliquer_schema(conn)
+        await conn.execute(text("TRUNCATE factures_docs, ventures, poles, encaissements CASCADE"))
+        v = (await conn.execute(text(
+            "INSERT INTO ventures (nom, owner_id, profil_entreprise) VALUES ('V', 'u', "
+            "'{\"emetteur\": {\"siret\": \"13383792200011\"}}') RETURNING id"))).scalar_one()
+        p = (await conn.execute(text(
+            "INSERT INTO poles (venture_id, nom, type, owner_id) VALUES (:v, 'P', 'sales', 'u') RETURNING id"),
+            {"v": str(v)})).scalar_one()
+        for n, s in (("E", "envoyée"), ("B", "brouillon")):
+            await conn.execute(text(
+                "INSERT INTO factures_docs (user_id, pole_id, numero, client_nom, type, statut) "
+                "VALUES ('u', :p, :n, 'C', 'facture', :s)"), {"p": p, "n": n, "s": s})
+    async with engine.begin() as conn:
+        await appliquer_schema(conn)
+        figes = dict((await conn.execute(text(
+            "SELECT numero, emetteur_fige->>'raison_sociale' FROM factures_docs"))).all())
+    assert figes == {"E": "V", "B": None}

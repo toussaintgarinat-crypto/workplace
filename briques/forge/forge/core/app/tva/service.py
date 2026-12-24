@@ -12,7 +12,7 @@ import uuid
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import delegation, email
@@ -181,6 +181,19 @@ async def reste_du(s, doc) -> Decimal:
     payes = (await s.execute(select(Encaissements.montant_ttc).where(
         Encaissements.facture_id == doc.id))).scalars().all()
     return argent.au_centime(argent.dec(doc.total_ttc)) - sum(payes, Decimal(0))
+
+
+async def a_des_encaissements(s, facture_id) -> bool:
+    return (await s.execute(select(Encaissements.id).where(
+        Encaissements.facture_id == facture_id).limit(1))).first() is not None
+
+
+async def effacer_encaissements(s, facture_id) -> None:
+    await s.execute(delete(Encaissements).where(Encaissements.facture_id == facture_id))
+
+
+async def reglage_de_document(doc) -> TvaReglages | None:
+    return await reglage(await siren_de_facture(doc), delegation.groupe(doc.user_id))
 
 
 async def encaisser(siren: str | None, proprietaire: str | None, facture_id, jour: datetime.date,

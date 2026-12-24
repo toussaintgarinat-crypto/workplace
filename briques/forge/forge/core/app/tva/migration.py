@@ -55,6 +55,16 @@ _SIREN_FACTURE = """
     FROM poles p JOIN ventures v ON v.id::text = p.venture_id::text WHERE p.id = f.pole_id"""
 
 
+async def figer_identites(conn) -> None:
+    """Les factures déjà émises gardent l'identité d'aujourd'hui, même si la fiche change demain."""
+    await conn.execute(text(
+        "UPDATE factures_docs f SET emetteur_fige = jsonb_build_object('raison_sociale', v.nom, "
+        "'venture_id', v.id::text, 'venture_nom', v.nom) || coalesce(v.profil_entreprise->'emetteur', '{}'::jsonb) "
+        "FROM poles p JOIN ventures v ON v.id::text = p.venture_id::text "
+        "WHERE p.id = f.pole_id AND f.type = 'facture' AND f.emetteur_fige IS NULL "
+        "AND f.statut NOT IN ('brouillon', 'annulée')"))
+
+
 async def rattacher_siren(conn) -> None:
     """Donne leur SIREN aux encaissements repris avant que la structure ait un SIRET."""
     await conn.execute(text(

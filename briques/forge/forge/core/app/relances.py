@@ -137,7 +137,7 @@ def _candidat(doc: FacturesDocs, today: datetime.date) -> dict | None:
     return {
         "ignore": False,
         "facture_id": str(doc.id),
-        "pole_id": str(doc.pole_id) if doc.pole_id else None,
+        "doc": doc,
         "numero": doc.numero,
         "client": doc.client_nom,
         "email": doc.client_email,
@@ -162,7 +162,7 @@ async def apercu(user_id: str, today: datetime.date | None = None) -> dict:
         if _deja_envoyee(c["facture_id"], c["niveau"]):
             deja += 1
             continue
-        a_relancer.append(c)
+        a_relancer.append({k: v for k, v in c.items() if k != "doc"})
     return {
         "a_relancer": a_relancer,
         "total": len(a_relancer),
@@ -184,11 +184,11 @@ async def executer(user_id: str, today: datetime.date | None = None) -> dict:
             continue
         if _deja_envoyee(c["facture_id"], c["niveau"]):
             continue
-        from app.emetteur import emetteur_de_pole
+        from app.emetteur import emetteur_de_document
         sujet, html = email_mod.template_relance(
             client=c["client"], numero=c["numero"],
             montant_ttc=c["montant_ttc"], niveau=c["niveau"],
-            emetteur=await emetteur_de_pole(c.get("pole_id")))
+            emetteur=await emetteur_de_document(c["doc"]))
         try:
             await email_mod.send(c["email"], sujet, html)
         except Exception as e:  # noqa: BLE001 — par-facture, on continue
