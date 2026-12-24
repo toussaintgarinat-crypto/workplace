@@ -47,3 +47,13 @@ async def test_sans_partage_la_structure_reste_invisible(api, monkeypatch):
     assert (await api.get(f"/api/ventures/{vid}")).status_code == 404
     assert (await api.get(f"/api/poles/{pid}")).status_code == 404
     assert pid not in [p["id"] for p in (await api.get("/api/poles")).json()]
+
+
+async def test_poles_d_une_structure_d_autrui_ni_listes_ni_ajoutes(api, monkeypatch):
+    _humain()
+    monkeypatch.setenv("FORGE_DELEGATIONS", "u:assistant")
+    partagee, _ = await _structure_de("assistant")
+    autre, _ = await _structure_de("un-autre")
+    assert len((await api.get(f"/api/ventures/{partagee}/poles")).json()) == 1
+    assert (await api.get(f"/api/ventures/{autre}/poles")).status_code == 404
+    assert (await api.post(f"/api/ventures/{autre}/poles", json={"nom": "Intrus"})).status_code == 404

@@ -244,9 +244,20 @@ async def delete_venture(vid: str, body: DeleteVenture, user: UserContext = Depe
     return {"ok": True}
 
 
+async def _exiger_structure(s, vid: str, user: UserContext, lecture_cliente: bool = False) -> None:
+    """404 si la structure n'est ni à moi ni partagée avec moi (le compte de service passe, S230)."""
+    u = _uuid(vid)
+    v = (await s.execute(select(Ventures).where(Ventures.id == u))).scalar_one_or_none() if u else None
+    if v is not None and (v.owner_id in ids_visibles(user) or getattr(user, "est_service", False)
+                          or (lecture_cliente and vid in getattr(user, "venture_scopes", ()))):
+        return
+    raise HTTPException(status_code=404, detail="Not found")
+
+
 @router.get("/ventures/{vid}/poles", dependencies=[Depends(get_current_user)])
 async def list_venture_poles(vid: str, user: UserContext = Depends(get_current_user)):
     async with SessionLocal() as s:
+        await _exiger_structure(s, vid, user, lecture_cliente=True)
         rows = (await s.execute(select(Poles).where(Poles.venture_id == vid))).scalars().all()
     return [pole(r) for r in rows]
 
@@ -263,6 +274,7 @@ class CreatePoleInVenture(BaseModel):
 async def create_venture_pole(vid: str, body: CreatePoleInVenture, response: Response, request: Request,
                               user: UserContext = Depends(get_current_user)):
     async with SessionLocal() as s:
+        await _exiger_structure(s, vid, user)
         org_id = await _resolve_org_id(s, request.headers.get("X-Org-ID") or user.org_id, user.sub)
         ou = _uuid(org_id) if org_id else None
         po = Poles(nom=body.nom, description=body.description, emoji=body.emoji, couleur=body.couleur,
