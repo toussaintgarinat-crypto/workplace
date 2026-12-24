@@ -19,7 +19,7 @@ from sqlalchemy import and_, desc, func, select, update
 
 from app.auth import UserContext, get_current_user
 from app.db import SessionLocal
-from app.delegation import ids_visibles
+from app.delegation import groupe, ids_visibles
 from app.models import FacturesDocs, Poles, Ventures
 from app.serde import facture_doc
 from app.tva import argent, service, validation
@@ -60,7 +60,7 @@ class Ligne(BaseModel):
     description: str
     quantite: float = 1
     prixUnitaire: float = 0
-    tva: float = 20
+    tva: float | None = None  # None = taux par défaut du document
 
 
 class DocBody(BaseModel):
@@ -69,7 +69,7 @@ class DocBody(BaseModel):
     clientEmail: str | None = None
     clientAdresse: str | None = None
     lignes: list[Ligne] = Field(default_factory=list)
-    tvaTaux: float = 20
+    tvaTaux: float | None = None  # None = 0 en franchise suivie, sinon 20
     notes: str | None = None
     conditions: str | None = None
     dateEmission: str | None = None
@@ -119,11 +119,14 @@ async def get_doc(did: str, user: UserContext = Depends(get_current_user)):
 
 @router.post("/facturation", dependencies=[Depends(get_current_user)])
 async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user)):
-    lignes_arr = [l.model_dump() for l in body.lignes]
-    total_ht, total_tva, total_ttc = argent.totaux(lignes_arr, body.tvaTaux)
     proprietaire = user.sub
     if body.ventureId:
         body.poleId, proprietaire = await _pole_de_structure(body.ventureId, ids_visibles(user))
+    if body.tvaTaux is None:
+        reg = await service.reglage(await service.siren_de_pole(body.poleId), groupe(proprietaire))
+        body.tvaTaux = 0 if reg and reg.statut != "assujetti" else 20
+    lignes_arr = [{**l.model_dump(), "tva": body.tvaTaux if l.tva is None else l.tva} for l in body.lignes]
+    total_ht, total_tva, total_ttc = argent.totaux(lignes_arr, body.tvaTaux)
     # S266 — rattaché à une structure (poleId → venture) : suite de numéros propre à la structure.
     from app.emetteur import emetteur_de_pole, prefixe_numerotation
     prefixe = prefixe_numerotation(await emetteur_de_pole(body.poleId)) if body.poleId else None

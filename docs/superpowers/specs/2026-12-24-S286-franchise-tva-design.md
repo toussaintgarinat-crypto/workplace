@@ -33,7 +33,7 @@ d'être alertée à temps, et de passer à la TVA sans facture fausse. Premier u
 - Cessions d'immobilisations exclues.
 
 Les seuils vivent dans un fichier de configuration versionné, par année d'effet
-(`app/config/seuils_tva.json`), avec leur source. Une année sans entrée reprend la dernière connue,
+(`app/tva/seuils_tva.json`), avec leur source. Une année sans entrée reprend la dernière connue,
 et l'écran le signale « seuils à vérifier ».
 
 ## Périmètre du calcul

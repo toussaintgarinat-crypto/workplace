@@ -128,3 +128,13 @@ async def test_journal_lisible(api):
     await api.put("/api/tva/reglage", json=corps)
     j = next(j for j in await lire(TvaJournal) if j.evenement == "reglage")
     assert j.nouveau == "micro, services, BNC, début 03/03/2027" and "{" not in j.nouveau
+
+
+async def test_tva_par_defaut_selon_le_statut(api):
+    v, _ = await structure()
+    corps = {"clientNom": "C", "ventureId": str(v.id), "lignes": [{"description": "A", "prixUnitaire": 100}]}
+    avant = (await api.post("/api/facturation", json=corps)).json()
+    assert (avant["totalTva"], avant["tvaRaux"]) == (20.0, 20.0)
+    await reglage()
+    apres = (await api.post("/api/facturation", json=corps)).json()
+    assert (apres["totalTva"], apres["totalTtc"], apres["tvaRaux"]) == (0.0, 100.0, 0.0)

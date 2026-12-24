@@ -121,6 +121,17 @@ POLE_TYPES = ["finance", "marketing", "sales", "ops", "legal", "custom", "dev"]
 NIV = ["local", "medium", "api"]
 
 SPECS: list[Spec] = [
+    # ── Franchise en base de TVA (S286) — la bascule reste un geste humain, à l'écran ──
+    lire("forge_tva_suivi", "/tva/suivi", "/tva/suivi",
+         "Franchise de TVA d'une structure : chiffre d'affaires encaissé, seuils, alertes, état (ventureId requis).",
+         query="ventureId"),
+    generer("forge_tva_simuler", "/tva/simuler", "/tva/simuler", "ventureId*:s montantHt*:f jour*:s",
+            "Simule l'effet d'un encaissement HT à une date (AAAA-MM-JJ) sur les seuils de TVA."),
+    creer("forge_tva_encaissement_ajouter", "/tva/encaissements", "/tva/encaissements",
+          "factureId:s ventureId:s jour*:s montantTtc*:f nature:s moyen:s note:s",
+          "Enregistre un paiement reçu, même partiel : sur une facture (factureId) ou hors facture (ventureId).",
+          sens="donnees", enums={"nature": ["services", "ventes"]}),
+
     # ── Ventures ──────────────────────────────────────────────────────────────────
     lire("forge_ventures_lister", "/ventures", "/ventures", "Liste les ventures (entreprises/projets) de Forge."),
     lire("forge_venture_lire", "/ventures/{id}", "/ventures/{id}", "Détail d'une venture de Forge (profil entreprise compris).",

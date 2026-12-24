@@ -491,14 +491,14 @@ async def facturation_creer(corps: dict = Body(...)):
             "description": desc,
             "quantite": l.get("quantite", 1),
             "prixUnitaire": l.get("prix_unitaire", l.get("prixUnitaire", 0)),
-            "tva": l.get("tva", corps.get("tva_taux", 20)),
+            "tva": l.get("tva", corps.get("tva_taux")),
         })
     charge = {
         "type": type_,
         "clientNom": client_nom,
         "clientEmail": corps.get("email") or None,
         "lignes": lignes_core,
-        "tvaTaux": corps.get("tva_taux", 20),
+        "tvaTaux": corps.get("tva_taux"),  # absent : le core choisit selon la franchise
         "notes": corps.get("notes") or None,
         "dateEcheance": corps.get("echeance") or None,
     }

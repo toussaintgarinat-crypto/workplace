@@ -531,3 +531,25 @@ def test_manifeste_s266():
     assert CAPS["forge_venture_emetteur_definir"]["sensibilite"] == "donnees"
     assert CAPS["forge_venture_emetteur_lire"]["action"] is False
     assert "SIRET" in CAPS["forge_facture_envoyer"]["description"]
+
+
+def test_tva_lecture_simulation_encaissement_mais_jamais_la_bascule():
+    assert CAPS["forge_tva_suivi"]["action"] is False
+    assert CAPS["forge_tva_simuler"]["action"] is False and "sensibilite" not in CAPS["forge_tva_simuler"]
+    assert CAPS["forge_tva_encaissement_ajouter"]["sensibilite"] == "donnees"
+    assert not any("bascule" in c["chemin"] or "retour" in c["chemin"] for c in CAPS.values()
+                   if c["chemin"].startswith("/gestion/tva"))
+
+
+def test_creation_de_facture_sans_tva_imposee_par_l_adaptateur(faux_core, http, monkeypatch):
+    appels, reponses = faux_core
+    reponses[("POST", "/api/facturation")] = _Rep(201, {"numero": "F1", "totalTtc": 100})
+
+    async def sans_structure(client, venture_id):
+        return None
+
+    monkeypatch.setattr(main, "_structure_cible", sans_structure)
+    r = http.post("/facturation", json={"client": "C", "lignes": [{"description": "A", "prix_unitaire": 100}]})
+    assert r.status_code == 200
+    charge = appels[-1][2]
+    assert charge["tvaTaux"] is None and charge["lignes"][0]["tva"] is None
