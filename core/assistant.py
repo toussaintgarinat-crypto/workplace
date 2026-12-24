@@ -25,6 +25,7 @@ import catalogue
 import config_assistant
 import config_tenant
 import contexte_tenant
+import entreprises
 import conscience
 import guardrails_outils
 import langue as langue_mod
@@ -135,6 +136,16 @@ PROMPT_SYSTEME = (
 )
 
 
+def consignes_entreprise() -> str:
+    """Le rappel placé devant la conversation quand on travaille dans une entreprise (S287)."""
+    e = entreprises.ACTIVE.get()
+    if not e:
+        return ""
+    return (f"Tu travailles dans l'entreprise « {e['nom']} » (identifiant : {e['id']}). Tu n'accèdes "
+            f"qu'à ses données. Pour une autre entreprise, réponds : « {entreprises.refus()} » "
+            f"Nomme {e['nom']} dans toute demande de confirmation.")
+
+
 async def converser(messages: list[dict], registre,
                     instructions_projet: str | None = None,
                     fil: str | None = None) -> AsyncIterator[dict]:
@@ -203,8 +214,11 @@ async def converser(messages: list[dict], registre,
     # capacités de niveau ≥ 1 restent différées derrière `competence_charger` tant que le LLM
     # ne les a pas chargées dans CETTE conversation (`competences_chargees`). OFF par défaut.
     competences_chargees: set[str] = set()
+    entreprise = entreprises.ACTIVE.get()
     outils_actifs = outils.outils_pour(registre, chargees=competences_chargees,
-                                        porte=outils.PORTE_PROGRESSIVE)
+                                        porte=outils.PORTE_PROGRESSIVE and not entreprise)
+    if entreprise:  # S287 : seuls les outils cloisonnables sont présentés
+        outils_actifs = entreprises.filtrer_specs(outils_actifs, registre)
 
     # Conscience de soi (S65) : digest COMPACT de l'anatomie du Cœur (ses organes/briques
     # + le nombre d'outils) injecté comme un repère, à la manière du digest d'identité. Il
@@ -227,7 +241,8 @@ async def converser(messages: list[dict], registre,
     # Complète l'outil memoire_rappeler (réactif) — l'assistant a toujours le contexte de base.
     # Best-effort : brique down ou lente (>1,5 s) → silencieux, conversation non bloquée.
     try:
-        _base_mem = catalogue.base_brique(registre, "memoire")
+        # S287 : la mémoire n'est pas cloisonnée par entreprise.
+        _base_mem = None if entreprise else catalogue.base_brique(registre, "memoire")
         if _base_mem:
             async with httpx.AsyncClient(timeout=1.5) as _mc:
                 _r = await _mc.get(f"{_base_mem}/rappeler", params={"q": "", "limite": 3})
@@ -242,6 +257,9 @@ async def converser(messages: list[dict], registre,
                                        "content": f"Souvenirs récents :\n{_lignes}"})
     except Exception:  # noqa: BLE001
         pass
+
+    if entreprise:
+        amorce.append({"role": "system", "content": consignes_entreprise()})
 
     # VOLATIL en dernier (S90a) : la date ferme le préfixe stable sans le casser.
     amorce.append({"role": "system", "content": contexte_date})
@@ -337,7 +355,7 @@ async def converser(messages: list[dict], registre,
                     yield {"type": "texte", "contenu": message.get("content") or ""}
                 # Proprioception (S68) : capture échantillonnée de l'échange (opt-in, jamais
                 # bloquante). `message.content` porte la réponse finale dans les deux chemins.
-                if proprioception.echantillonne(conf):
+                if not entreprise and proprioception.echantillonne(conf):
                     try:
                         proprioception.tracer(question, message.get("content") or "",
                                               etiquette="chat",

@@ -32,6 +32,7 @@ import catalogue
 import conscience
 import cycle_de_vie
 import droits
+import entreprises
 import orchestrateur
 import sommeil
 
@@ -741,28 +742,24 @@ def _resume_action(nom: str, args: dict) -> str:
     return f"{nom}({detail})"[:_RESUME_MAX]
 
 
-async def executer(nom: str, args: dict, registre) -> str:
-    """Exécute un outil et renvoie une chaîne (résultat ou message) pour le LLM.
-
-    On ouvre un client HTTP partagé, puis on interroge chaque dispatcher de domaine
-    dans l'ordre ; le premier qui reconnaît `nom` renvoie une chaîne. À défaut, on
-    tente une capacité dynamique (découverte par manifest, S64). Le filet d'erreurs
-    (try/except) reste ici, centralisé, inchangé.
-
-    Point de passage UNIQUE du chat, du co-agent et de /mcp : c'est donc ici que les outils
-    réservés à l'admin du cerveau sont refusés hors tour admin (revue S240, C-B, droits.py).
-
-    S245 : une capacité qui déclare `sensibilite` ne s'exécute que si `approbations.exiger`
-    consomme une approbation humaine de même empreinte — QUEL QUE SOIT l'appelant (chat,
-    co-agent, MCP) : c'est ce qui ferme le trou signalé dans l'ADR du gate (S222)."""
+async def _executer_garde(nom: str, args: dict, registre) -> str:
+    """Droits, entreprise, approbation, puis exécution."""
     if est_reserve_admin(nom, registre) and not droits.ADMIN_CERVEAU.get():
         resultat = droits.refus(nom)
     else:
+        active = entreprises.ACTIVE.get()
+        if active:
+            try:
+                args = entreprises.cadrer(nom, args, registre)
+            except ValueError as e:
+                return f"Impossible : {e}"
         niveau = est_sensible(nom, registre)
         id_appr = None
         if niveau:
+            resume = _resume_action(nom, args)
             id_appr, refus, nouvelle = approbations.exiger(
-                nom, args or {}, niveau, _resume_action(nom, args or {}),
+                nom, {**args, "_entreprise": active} if active else args, niveau,
+                f"[{active['nom']}] {resume}" if active else resume,
                 prerequis=est_prerequis(nom, registre))
             if refus:
                 if nouvelle:
@@ -772,7 +769,7 @@ async def executer(nom: str, args: dict, registre) -> str:
                         logging.getLogger(__name__).warning(
                             "notification d'approbation en échec (%s) : %s", nom, exc)
                 return refus
-            args = {**(args or {}), "confirme": True}   # l'approbation EST la confirmation
+            args = {**args, "confirme": True}   # l'approbation EST la confirmation
         try:
             resultat = await _executer(nom, args, registre)
         except BaseException as exc:
@@ -787,6 +784,37 @@ async def executer(nom: str, args: dict, registre) -> str:
             except Exception as exc:  # noqa: BLE001 — ne doit jamais altérer le résultat
                 logging.getLogger(__name__).warning(
                     "mise à jour finale d'approbation en échec (%s) : %s", nom, exc)
+    return resultat
+
+
+async def executer(nom: str, args: dict, registre) -> str:
+    """Exécute un outil et renvoie une chaîne (résultat ou message) pour le LLM.
+
+    On ouvre un client HTTP partagé, puis on interroge chaque dispatcher de domaine
+    dans l'ordre ; le premier qui reconnaît `nom` renvoie une chaîne. À défaut, on
+    tente une capacité dynamique (découverte par manifest, S64). Le filet d'erreurs
+    (try/except) reste ici, centralisé, inchangé.
+
+    Point de passage UNIQUE du chat, du co-agent et de /mcp : c'est donc ici que les outils
+    réservés à l'admin du cerveau sont refusés hors tour admin (revue S240, C-B, droits.py).
+
+    S287 : dans une entreprise, seul ce qui est cloisonnable passe, avec son identifiant imposé.
+    Une approbation retient l'entreprise (`_entreprise`) et la restaure à la reprise ; hors
+    reprise, un `_entreprise` venu du modèle est jeté.
+
+    S245 : une capacité qui déclare `sensibilite` ne s'exécute que si `approbations.exiger`
+    consomme une approbation humaine de même empreinte — QUEL QUE SOIT l'appelant (chat,
+    co-agent, MCP) : c'est ce qui ferme le trou signalé dans l'ADR du gate (S222)."""
+    args = dict(args or {})
+    memorisee = args.pop("_entreprise", None)
+    jeton = None
+    if memorisee and approbations.REPRISE.get():
+        jeton = entreprises.ACTIVE.set(memorisee)
+    try:
+        resultat = await _executer_garde(nom, args, registre)
+    finally:
+        if jeton:
+            entreprises.ACTIVE.reset(jeton)
     _APPELS[nom] = _APPELS.get(nom, 0) + 1
     if est_erreur(resultat):
         _ECHECS[nom] = _ECHECS.get(nom, 0) + 1

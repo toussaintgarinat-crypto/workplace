@@ -93,6 +93,8 @@ def collecter_capacites(registre) -> list[dict]:
                 "fournit_preuve": decl.get("fournit_preuve"),
                 # S90 — porte à divulgation progressive
                 "niveau": _niveau(decl.get("niveau")),
+                # S287 — ouverte dans une entreprise : True, ou le paramètre à imposer
+                "entreprise": decl.get("entreprise"),
                 # S134 — socle:true = toujours inclus dans le routage par embeddings
                 "socle": bool(decl.get("socle", False)),
                 "async": bool(decl.get("async", False)),
