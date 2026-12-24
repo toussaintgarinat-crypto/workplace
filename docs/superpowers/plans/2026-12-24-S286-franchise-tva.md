@@ -125,9 +125,9 @@ def test_prestation_anterieure_au_depassement():
 
 **Interfaces — Produces:**
 - `Encaissements(id, user_id, facture_id: UUID|None FK ON DELETE RESTRICT, siren, jour: Date, montant_ttc: Numeric(14,2), montant_ht: Numeric(14,2), nature, moyen, note, created_at)`
-- `TvaReglages(siren PK, proprietaire PK, debut_activite: Date, nature, rattachement: "BIC"|"BNC"|"mixte", statut: "franchise"|"assujetti", option_demandee: bool, date_effet: Date|None, numero_tva, email_alerte)`
+- `TvaReglages(siren PK, proprietaire PK, forme: "micro"|"ei_reel"|"societe", forme_depuis: Date|None, debut_activite: Date, nature, rattachement: "BIC"|"BNC"|"mixte", statut: "franchise"|"assujetti", option_demandee: bool, date_effet: Date|None, numero_tva, email_alerte)`
 - `TvaJournal(id, siren, proprietaire, jour: DateTime, auteur, evenement, cle, ancien, nouveau, cumul: Numeric(14,2))`, unique `(siren, proprietaire, cle)` quand `cle` non nulle
-- Colonnes `factures_docs` : `date_prestation TEXT`, `nature_operation TEXT`, `regime_tva TEXT`, `mention_tva TEXT` (exposées par `serde.facture_doc` en camelCase)
+- Colonnes `factures_docs` : `date_prestation TEXT`, `nature_operation TEXT`, `regime_tva TEXT`, `mention_tva TEXT`, `emetteur_fige JSONB` (exposées par `serde.facture_doc` en camelCase)
 - `migration.reprendre_encaissements(conn) -> list[str]` (numéros `payée` sans `date_paiement`, non repris)
 
 - [ ] Test `integration` : deux passages → une seule ligne d'encaissement par facture `payée` datée ; la facture sans date est renvoyée ; une suppression de facture encaissée échoue (FK).
@@ -174,6 +174,8 @@ Refus : `regime == "bloque"` ; `franchise` avec une ligne à TVA > 0 ; `tva` san
 - [ ] Tests unitaires de `valider` (les quatre refus, franchise → mention 293 B, mention figée) ; tests `integration` HTTP sur `PATCH statut`, `POST /facturation/{id}/envoyer`, devis transformé puis envoyé : sans numéro de TVA après dépassement → 409 sur les trois.
 - [ ] Tests du verrou (module actif, facture validée) : `PATCH lignes|totalTtc|type|tvaTaux|datePrestation` → 409 ; `DELETE` → 409 ; module inactif → comportement actuel.
 - [ ] Test PDF : facture validée en franchise, puis réglage passé `assujetti` → le HTML contient encore `article 293 B` ; une facture validée en TVA ne le contient pas, même si l'émetteur a un `mention_tva` libre.
+- [ ] Test identité figée : facture validée, puis fiche émetteur changée (raison sociale et SIRET d'une société) → PDF et relance portent l'ancienne identité ; module inactif : même résultat ; un brouillon suit la fiche courante.
+- [ ] `appliquer` copie `emetteur_de_pole` dans `emetteur_fige` à la validation de **toute** facture rattachée à une structure ; PDF, envoi et relances le préfèrent à la fiche. `siren_de_pole` ne sert qu'aux documents non figés : une facture validée reste comptée sur son SIREN d'origine.
 - [ ] Implémenter. `PATCH` recalcule toujours les totaux côté serveur et ignore ceux reçus. `statut: "payée"` appelle `appliquer` puis `service.solder`. `envoyer` valide **avant** d'envoyer l'e-mail ; le pied d'e-mail et le PDF prennent `doc.mention_tva` quand il est renseigné.
 - [ ] PASS, commit `forge : validation TVA des factures et mentions figées`.
 
@@ -186,7 +188,7 @@ Refus : `regime == "bloque"` ; `franchise` avec une ligne à TVA > 0 ; `tva` san
 | Route | Corps / effet |
 |---|---|
 | `GET /tva/suivi?ventureId=` | `{actif: false}` ou `suivi` + `actif: true` |
-| `PUT /tva/reglage` | `ventureId, debutActivite, nature, rattachement, optionDemandee` ; active le module |
+| `PUT /tva/reglage` | `ventureId, forme, formeDepuis, debutActivite, nature, rattachement, optionDemandee` ; active le module |
 | `POST /tva/simuler` | `ventureId, montantHt, jour, factureId?` → `{etat, cumul, alertes, franchise: {...}, tva: {...}}`, aucune écriture |
 | `POST /tva/bascule` | `ventureId, numeroTva, dateEffet, checklist: {demande_sie, numero_recu, date_verifiee, rectifications_relues}, confirmation: true` |
 | `POST /tva/retour-franchise` | `ventureId, confirmation: true` |
@@ -209,7 +211,7 @@ Refus : `regime == "bloque"` ; `franchise` avec une ligne à TVA > 0 ; `tva` san
 
 **Files (relatifs à `briques/forge/forge/frontend/src/views/FacturationView/`):** Create `TvaSuivi.jsx`, `Encaissements.jsx` · Modify `index.jsx`, `Facturation.module.css`
 
-- [ ] `TvaSuivi({ structures })` : bandeau de la maquette de la spec (état, année, jours, jauge, majoré), alertes, « seuils à vérifier », factures à rectifier ou à risque, activation (début d'activité, nature, rattachement), « Simuler », assistant de bascule (checklist, numéro, date, case de confirmation), journal.
+- [ ] `TvaSuivi({ structures })` : bandeau de la maquette de la spec (état, année, jours, jauge, majoré), alertes, « seuils à vérifier », factures à rectifier ou à risque, activation (début d'activité, forme, nature, rattachement), « Simuler », assistant de bascule (checklist, numéro, date, case de confirmation), journal.
 - [ ] `Encaissements({ doc, onChange })` : reste dû, liste, ajout partiel, suppression.
 - [ ] `index.jsx` : `req` lit `detail` en plus de `error` ; erreurs de `changerStatut`/`supprimer` affichées ; champs « date de prestation / livraison » et « nature » ; en franchise, TVA des nouvelles lignes à 0.
 - [ ] Vérifier : `npm run build` dans `frontend/` réussit, puis parcours navigateur (skill `playwright-skill`) : activer → facture → paiement partiel → simulation → bascule. Commit `forge : écran de suivi TVA`.

@@ -41,6 +41,17 @@ Les seuils sont ceux de l'**entreprise**, pas de la structure Forge : on additio
 structures visibles de l'utilisateur qui portent le même SIREN (9 premiers chiffres du SIRET).
 Réglages (début d'activité, nature, rattachement, statut) : un par SIREN.
 
+## Évolution de l'entreprise
+La franchise de TVA n'est pas propre à la micro : le module sert aussi en EI au réel et en société.
+- Le réglage porte une **forme** : `micro`, `ei_reel`, `societe` (informative, aucun calcul n'en dépend).
+- Micro → EI au réel : même SIREN ; on change la forme, avec sa date, journalisée.
+- Passage en société : nouveau SIREN, donc nouvelle structure Forge et nouveau réglage (son propre
+  début d'activité). L'ancienne structure et son historique restent consultables, rien n'est déplacé.
+- **L'identité de l'émetteur est figée sur chaque facture validée** (toute structure, module actif
+  ou non) : modifier la fiche ne réécrit jamais une facture déjà émise.
+Hors périmètre : démarches de transformation, reprise des seuils ou des contrats entre deux SIREN
+(à vérifier avec un comptable le moment venu), comptabilité au réel.
+
 ## États
 | État | Sens | Effet |
 |---|---|---|
