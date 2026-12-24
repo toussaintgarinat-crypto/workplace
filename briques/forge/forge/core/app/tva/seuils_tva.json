@@ -1,0 +1,6 @@
+{
+  "2025": {"base_services": "37500", "base_ventes": "85000", "majore_services": "41250", "majore_ventes": "93500",
+           "source": "CGI art. 293 B ; BOFiP BOI-TVA-DECLA-40-10-10"},
+  "2026": {"base_services": "37500", "base_ventes": "85000", "majore_services": "41250", "majore_ventes": "93500",
+           "source": "https://bofip.impots.gouv.fr/bofip/849-PGP.html/identifiant=BOI-TVA-DECLA-40-10-10-20260701"}
+}
