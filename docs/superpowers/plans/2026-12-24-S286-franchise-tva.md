@@ -20,7 +20,7 @@
 - Migrations idempotentes dans `scripts/init_db.py` (pas d'Alembic).
 - Une structure dont le SIREN n'a pas activé le module garde le comportement actuel.
 - `tva_journal` : aucune route de modification ni de suppression.
-- Tests unitaires : `.venv_s227/bin/pytest <fichier> -q`. Tests sur base réelle : marqueur `integration` de `tests/s241_outils.py`, lancés par `scripts/en_docker.sh`.
+- Tests unitaires : `.venv_s227/bin/pytest <fichier> -q`. Tests sur base réelle : marqueur `integration` de `tests/s241_outils.py`, lancés par `scripts/en_docker.sh python -m pytest -p no:cacheprovider -q` (dans les tâches, « `scripts/en_docker.sh` PASS » désigne cette commande).
 - Commits sur la branche `s286-franchise-tva`, un par tâche, terminés par `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`.
 
 ## Review Focus
