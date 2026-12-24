@@ -25,6 +25,9 @@ services:
       timeout: 10s
       retries: 20
       start_period: 90s
+    environment:
+      # Derrière le tunnel HTTPS (forge.yourownpro.com) : l'issuer suit X-Forwarded-Proto/Host.
+      KC_PROXY_HEADERS: xforwarded
 
 networks:
   default:
