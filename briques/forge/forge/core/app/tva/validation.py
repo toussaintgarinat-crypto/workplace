@@ -62,8 +62,16 @@ async def appliquer(doc, nouveau_statut: str) -> None:
         doc.emetteur_fige = emetteur
 
 
+async def signaler_livraison(doc, auteur: str) -> None:
+    """Une vente compte dès sa livraison : contrôler les seuils sans attendre le paiement."""
+    jour = service._jour(doc.date_prestation)
+    if doc.type == "facture" and doc.nature_operation == "ventes" and jour:
+        await service.verifier(await service.siren_de_facture(doc), doc.user_id, jour.year, auteur)
+
+
 async def verrouillee(doc) -> bool:
     """Facture émise sous un SIREN où le module est actif : lignes et montants sont définitifs."""
-    if doc.type != "facture" or (doc.statut in service.NON_VALIDES and not doc.regime_tva):
+    emise = doc.emetteur_fige or doc.regime_tva or doc.statut not in service.NON_VALIDES
+    if doc.type != "facture" or not emise:
         return False
     return await service.reglage_de_document(doc) is not None

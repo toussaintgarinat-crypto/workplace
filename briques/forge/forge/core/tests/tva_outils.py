@@ -13,8 +13,13 @@ DEBUT = datetime.date(2027, 3, 3)
 
 
 @pytest_asyncio.fixture
-async def tva(base):  # noqa: F811
-    from app import db
+async def tva(base, monkeypatch):  # noqa: F811
+    from app import db, email
+
+    async def muet(*a):  # aucun test ne doit joindre un vrai serveur SMTP
+        return None
+
+    monkeypatch.setattr(email, "send", muet)
 
     async with db.engine.begin() as conn:
         await conn.execute(text(

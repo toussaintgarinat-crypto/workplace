@@ -240,7 +240,7 @@ class Encaissement(BaseModel):
     ventureId: uuidlib.UUID | None = None
     jour: datetime.date
     montantTtc: Decimal
-    nature: Literal["services", "ventes"] = "services"
+    nature: Literal["services", "ventes"] | None = None  # None = activité de la société
     moyen: str = ""
     note: str = ""
 
@@ -254,7 +254,7 @@ async def ajouter(body: Encaissement, user: UserContext = Depends(get_current_us
         v, siren = await _structure(body.ventureId, user)
         proprietaire = v.owner_id
     e = await service.encaisser(siren, proprietaire, body.factureId, body.jour, body.montantTtc,
-                                body.nature, body.moyen, body.note, user.sub)
+                                body.nature or "", body.moyen, body.note, user.sub)
     return _vue_encaissement(e)
 
 

@@ -199,6 +199,9 @@ async def update_doc(did: str, body: dict = Body(default={}), user: UserContext 
     if lignes is not None and not (isinstance(lignes, list) and all(isinstance(l, dict) for l in lignes)):
         raise HTTPException(status_code=422, detail="'lignes' doit être une liste.")
     statut = body.get("statut")
+    for cle in ("datePaiement", "datePrestation", "dateEmission"):
+        if body.get(cle) and service._jour(str(body[cle])) is None:
+            raise HTTPException(status_code=422, detail=f"'{cle}' : date invalide (AAAA-MM-JJ attendu).")
     async with SessionLocal() as s:
         doc = await _document(s, did, user)
         if doc is None:
@@ -231,6 +234,8 @@ async def update_doc(did: str, body: dict = Body(default={}), user: UserContext 
     if statut == "payée" and doc.type == "facture":
         jour = service._jour(doc.date_paiement) or datetime.date.today()
         await service.solder(doc, jour, user.sub)
+    if statut is not None:
+        await validation.signaler_livraison(doc, user.sub)
     async with SessionLocal() as s:
         doc = await _document(s, did, user)
     return facture_doc(doc)
@@ -269,6 +274,7 @@ async def transformer(did: str, user: UserContext = Depends(get_current_user)):
             client_adresse=devis.client_adresse, lignes=devis.lignes,
             total_ht=total_ht, total_tva=total_tva, total_ttc=total_ttc, tva_taux=devis.tva_taux,
             statut="brouillon", notes=devis.notes, conditions=devis.conditions,
+            date_prestation=devis.date_prestation, nature_operation=devis.nature_operation,
             date_emission=devis.date_emission, date_echeance=devis.date_echeance,
         )
         s.add(facture)

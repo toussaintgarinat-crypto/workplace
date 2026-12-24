@@ -88,6 +88,7 @@ async def envoyer_facture(did: str, user: UserContext = Depends(get_current_user
         await s.commit()
         await s.refresh(doc)
         resultat = facture_doc(doc)
+        await validation.signaler_livraison(doc, user.sub)
 
     sujet, html = email_mod.template_facture_emise(
         client=client, numero=numero, montant_ttc=ttc, echeance=ech, emetteur=emetteur)

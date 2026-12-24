@@ -37,7 +37,7 @@ async def siren_de_pole(pole_id) -> str | None:
 
 async def siren_de_facture(doc) -> str | None:
     """SIREN d'origine : celui figé à la validation, sinon celui de la structure."""
-    return siren_de(doc.emetteur_fige) if doc.emetteur_fige else await siren_de_pole(doc.pole_id)
+    return siren_de(doc.emetteur_fige) or await siren_de_pole(doc.pole_id)
 
 
 async def reglage(siren: str | None, proprietaires) -> TvaReglages | None:
@@ -60,7 +60,7 @@ async def factures(reg) -> list[FacturesDocs]:
         docs = (await s.execute(select(FacturesDocs).where(
             FacturesDocs.user_id.in_(comptes), FacturesDocs.type == "facture"))).scalars().all()
     return [d for d in docs
-            if (siren_de(d.emetteur_fige) == reg.siren if d.emetteur_fige else d.pole_id in poles)]
+            if (siren_de(d.emetteur_fige) == reg.siren if siren_de(d.emetteur_fige) else d.pole_id in poles)]
 
 
 def _jour(texte: str | None) -> datetime.date | None:
@@ -79,10 +79,13 @@ async def recettes(reg, docs: list[FacturesDocs] | None = None) -> list[calcul.R
             Encaissements.user_id.in_(list(delegation.groupe(reg.proprietaire)))))).scalars().all()
     livrees = {d.id: (d, _jour(d.date_prestation)) for d in docs
                if d.nature_operation == "ventes" and d.statut not in NON_VALIDES and _jour(d.date_prestation)}
+    par_id = {d.id: d for d in docs}
     out, acomptes = [], {}
     for e in encs:
         if e.facture_id not in livrees:
-            out.append(calcul.Recette(e.jour, e.montant_ht, e.nature))
+            d = par_id.get(e.facture_id)
+            nature = (d.nature_operation if d else e.nature) or _nature_defaut(reg)
+            out.append(calcul.Recette(e.jour, e.montant_ht, nature))
         elif e.jour < livrees[e.facture_id][1]:
             out.append(calcul.Recette(e.jour, e.montant_ht, "ventes"))
             acomptes[e.facture_id] = acomptes.get(e.facture_id, Decimal(0)) + e.montant_ht
@@ -117,15 +120,42 @@ _LIBELLES = {"base_80": "80 % du seuil de base", "base_90": "90 % du seuil de ba
              "base_100": "seuil de base atteint", "majore": "seuil majoré dépassé : la TVA est due"}
 
 
-async def _prevenir(reg, annee: int, alerte: str, total: Decimal) -> None:
-    if not reg.email_alerte:
+async def _prevenir(reg, annee: int, alerte: str, total: Decimal, auteur: str) -> None:
+    cle = f"{annee}:mail:{alerte}"
+    if not reg.email_alerte or await _journalisee(reg, cle):
         return
     try:
         await email.send(reg.email_alerte, f"TVA {annee} : {_LIBELLES[alerte]}",
                          f"<p>Entreprise {reg.siren} : {_LIBELLES[alerte]}. Cumul {annee} : "
                          f"{total} € HT. Détail dans Forge, écran Facturation.</p>")
+        await journaliser(reg, "alerte_envoyee", "", alerte, total, auteur, cle=cle)
     except Exception as e:  # noqa: BLE001 — le bandeau et le journal restent
         log.warning("Alerte TVA non envoyée : %s", e)
+
+
+async def _journalisee(reg, cle: str) -> bool:
+    async with SessionLocal() as s:
+        return (await s.execute(select(TvaJournal.id).where(
+            TvaJournal.siren == reg.siren, TvaJournal.proprietaire == reg.proprietaire,
+            TvaJournal.cle == cle))).first() is not None
+
+
+async def signaler(reg, annee: int, recettes_: list, auteur: str) -> None:
+    """Journalise chaque alerte une fois par année et prévient par courriel."""
+    total = calcul.cumul(recettes_, annee)[0]
+    for a in calcul.alertes(recettes_, annee, reg.debut_activite):
+        await journaliser(reg, "alerte", "", a, total, auteur, cle=f"{annee}:{a}")
+        await _prevenir(reg, annee, a, total, auteur)
+
+
+async def verifier(siren: str | None, proprietaire: str, annee: int, auteur: str) -> None:
+    """Après un paiement ou une livraison : ne doit jamais faire échouer l'écriture."""
+    try:
+        reg = await reglage(siren, delegation.groupe(proprietaire))
+        if reg:
+            await signaler(reg, annee, await recettes(reg), auteur)
+    except Exception as e:  # noqa: BLE001
+        log.warning("Vérification des seuils TVA impossible : %s", e)
 
 
 def _resume(d) -> dict:
@@ -150,9 +180,7 @@ async def suivi(reg, jour: datetime.date, auteur: str) -> dict:
     ancien = await _dernier(reg, "etat")
     if etat != ancien:
         await journaliser(reg, "etat", ancien, etat, total, auteur)
-    for a in alertes:
-        if await journaliser(reg, "alerte", "", a, total, auteur, cle=f"{annee}:{a}"):
-            await _prevenir(reg, annee, a, total)
+    await signaler(reg, annee, rs, auteur)
 
     a_risque = []
     for d in docs:
@@ -162,8 +190,9 @@ async def suivi(reg, jour: datetime.date, auteur: str) -> dict:
         if set(calcul.alertes([*rs, ajout], annee, debut)) - set(alertes):
             a_risque.append(_resume(d))
     a_rectifier = [_resume(d) for d in docs
-                   if due and d.statut not in NON_VALIDES and d.regime_tva == "franchise"
-                   and (d.date_prestation or "") >= due.isoformat()]
+                   if due and d.statut not in NON_VALIDES
+                   and (d.regime_tva == "franchise" or (not d.regime_tva and not d.total_tva))
+                   and (d.date_prestation or d.date_emission or "") >= due.isoformat()]
     return {
         "etat": etat, "annee": annee, "cumul": float(total), "cumul_services": float(services),
         "seuils": {k: float(v) for k, v in vars(seuils).items()}, "seuils_verifies": verifies,
@@ -238,6 +267,7 @@ async def encaisser(siren: str | None, proprietaire: str | None, facture_id, jou
         s.add(enc)
         await s.commit()
         await s.refresh(enc)
+    await verifier(siren, proprietaire, jour.year, auteur)
     return enc
 
 

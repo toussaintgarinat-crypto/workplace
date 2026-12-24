@@ -94,19 +94,20 @@ async def test_alerte_journalisee_et_mail_une_seule_fois(tva, monkeypatch):
 
     async def envoyer(*a):
         envois.append(a)
-        raise OSError("SMTP en panne")
+        if len(envois) == 1:
+            raise OSError("SMTP en panne")
 
     monkeypatch.setattr(email, "send", envoyer)
     _, p = await structure()
     reg = await reglage()
-    await service.solder(await facture(p, ht="26000.00"), J, "u")
+    await service.solder(await facture(p, ht="26000.00"), J, "u")  # 1er envoi, en échec
     await facture(p, ht="9000.00", numero="F2", statut="brouillon")
     s = await service.suivi(reg, J, "u")
     await service.suivi(reg, J, "u")
     assert s["etat"] == "ALERTE_SEUIL" and s["alertes"] == ["base_80"] and s["seuils"]["base_services"] == 31232.88
     assert [f["numero"] for f in s["factures_a_risque"]] == ["F2"]
     assert len([j for j in await lire(TvaJournal) if j.cle == "2027:base_80"]) == 1
-    assert len(envois) == 1 and envois[0][0] == "moi@exemple.fr"
+    assert len(envois) == 2 and envois[1][0] == "moi@exemple.fr"  # renvoyée, puis plus jamais
 
 
 async def test_depassement_liste_les_factures_a_rectifier(tva):

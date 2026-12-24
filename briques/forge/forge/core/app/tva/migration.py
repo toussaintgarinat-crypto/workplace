@@ -1,6 +1,7 @@
 """Reprises de données S286, rejouées à chaque démarrage par `scripts/init_db.py`."""
 from __future__ import annotations
 
+import datetime
 import json
 
 from sqlalchemy import text
@@ -77,12 +78,20 @@ async def reprendre_encaissements(conn) -> list[str]:
     """Une facture `payée` sans encaissement en reçoit un, à sa date de paiement. Renvoie les
     numéros sans date, qui ne sont pas comptés."""
     sans = "type = 'facture' AND statut = 'payée' AND NOT EXISTS (SELECT 1 FROM encaissements e WHERE e.facture_id = f.id)"
-    await conn.execute(text(
-        "INSERT INTO encaissements (user_id, facture_id, siren, jour, montant_ttc, montant_ht, nature) "
-        f"SELECT f.user_id, f.id, CASE WHEN length(coalesce(({_SIREN_FACTURE}), '')) = 9 THEN ({_SIREN_FACTURE}) "
-        "ELSE '' END, substr(f.date_paiement, 1, 10)::date, f.total_ttc, f.total_ht, "
-        "coalesce(f.nature_operation, 'services') FROM factures_docs f "
-        f"WHERE {sans} AND f.total_ttc > 0 AND f.date_paiement ~ '^[0-9]{{4}}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'"))
+    candidates = (await conn.execute(text(
+        "SELECT f.id, f.user_id, f.total_ttc, f.total_ht, f.date_paiement, "
+        "coalesce(f.nature_operation, 'services') AS nature "
+        f"FROM factures_docs f WHERE {sans} AND f.total_ttc > 0"))).mappings().all()
+    for f in candidates:
+        try:  # `date_paiement` est un texte libre : un 30 février ne doit pas arrêter le démarrage
+            jour = datetime.date.fromisoformat((f["date_paiement"] or "")[:10])
+        except ValueError:
+            continue
+        await conn.execute(text(
+            "INSERT INTO encaissements (user_id, facture_id, jour, montant_ttc, montant_ht, nature) "
+            "VALUES (:u, :f, :j, :ttc, :ht, :n)"),
+            {"u": f["user_id"], "f": f["id"], "j": jour, "ttc": f["total_ttc"], "ht": f["total_ht"] or 0,
+             "n": f["nature"]})
     await rattacher_siren(conn)
     return list((await conn.execute(text(
         f"SELECT numero FROM factures_docs f WHERE {sans} AND f.total_ttc > 0 ORDER BY numero"))).scalars().all())

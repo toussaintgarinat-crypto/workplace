@@ -55,10 +55,38 @@ async def emetteur_de_pole(pole_id) -> dict | None:
 async def emetteur_de_document(doc) -> dict | None:
     """Identité portée par un document : figée à sa validation, sinon celle de la structure. La
     mention TVA figée remplace le texte libre de la fiche."""
-    em = doc.emetteur_fige or (await emetteur_de_pole(doc.pole_id) if doc.pole_id else None)
+    courante = await emetteur_de_pole(doc.pole_id) if doc.pole_id else None
+    if doc.emetteur_fige:
+        em = _completer(doc.emetteur_fige, courante)
+    else:
+        em = courante
     if em and doc.regime_tva:
-        em = {**em, "mention_tva": doc.mention_tva or ""}
+        return {**em, "mention_tva": doc.mention_tva or ""}
+    if em and not doc.emetteur_fige:
+        return await _mention_courante(doc, em)
     return em
+
+
+def _completer(figee: dict, courante: dict | None) -> dict:
+    """Une mention obligatoire absente à l'émission se complète depuis la fiche, tant que celle-ci
+    désigne la même entreprise. Ce qui était renseigné n'est jamais remplacé."""
+    a, b = (re.sub(r"\D", "", str((e or {}).get("siret") or ""))[:9] for e in (figee, courante))
+    if not courante or (a and b and a != b):
+        return figee
+    ajouts = {k: courante[k] for k in (*OBLIGATOIRES, "code_postal", "ville")
+              if not str(figee.get(k) or "").strip() and courante.get(k)}
+    return {**figee, **ajouts}
+
+
+async def _mention_courante(doc, em: dict) -> dict:
+    """Devis et brouillons, module actif : la mention suit le statut du moment."""
+    from app import delegation
+    from app.tva import service, validation
+
+    reg = await service.reglage(service.siren_de(em), delegation.groupe(doc.user_id))
+    if reg is None:
+        return em
+    return {**em, "mention_tva": "" if reg.statut == "assujetti" else validation.MENTION}
 
 
 def manquants(em: dict | None) -> list[str]:

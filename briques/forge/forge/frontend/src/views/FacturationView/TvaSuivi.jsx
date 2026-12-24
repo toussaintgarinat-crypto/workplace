@@ -41,6 +41,8 @@ export default function TvaSuivi({ structures, ventureId, onVenture, version }) 
   const [resultat, setResultat] = useState(null)
   const [bascule, setBascule] = useState({ numeroTva: '', dateEffet: '', checklist: {}, confirmation: false })
   const [journal, setJournal] = useState([])
+  const [recettes, setRecettes] = useState([])
+  const [recette, setRecette] = useState({ jour: aujourdhui(), montantTtc: '', nature: '', note: '' })
 
   const charger = useCallback(async () => {
     setSuivi(null)
@@ -91,6 +93,22 @@ export default function TvaSuivi({ structures, ventureId, onVenture, version }) 
     setPanneau('journal')
   })
 
+  const lireRecettes = async () => setRecettes((await req(`/api/tva/encaissements?ventureId=${ventureId}`)).items)
+  const voirRecettes = () => agir(async () => { await lireRecettes(); setPanneau('recettes') })
+  const ajouterRecette = e => {
+    e.preventDefault()
+    agir(async () => {
+      await post('/api/tva/encaissements', { ...recette, ventureId, montantTtc: +recette.montantTtc, nature: recette.nature || null })
+      setRecette({ ...recette, montantTtc: '', note: '' })
+      await lireRecettes()
+      await charger()
+    })
+  }
+  const oterRecette = id => {
+    if (!confirm('Supprimer cette recette ?')) return
+    agir(async () => { await req(`/api/tva/encaissements/${id}`, { method: 'DELETE' }); await lireRecettes(); await charger() })
+  }
+
   if (!structures.length) return null
   const [libelleEtat, couleur] = ETATS[suivi?.etat] ?? ['', '#6b7280']
   const jours = r && r.debutActivite?.startsWith(`${suivi.annee}-`)
@@ -113,6 +131,7 @@ export default function TvaSuivi({ structures, ventureId, onVenture, version }) 
             {suivi.etat !== 'ASSUJETTI_TVA'
               ? <button className={styles.btnSecondary} onClick={() => setPanneau('bascule')}>Passer à la TVA</button>
               : <button className={styles.btnGhost} onClick={retour}>Revenir à la franchise</button>}
+            <button className={styles.btnGhost} onClick={voirRecettes}>Recettes</button>
             <button className={styles.btnGhost} onClick={ouvrirReglage}>Réglages</button>
             <button className={styles.btnGhost} onClick={voirJournal}>Journal</button>
           </>}
@@ -173,6 +192,26 @@ export default function TvaSuivi({ structures, ventureId, onVenture, version }) 
           <label className={styles.coche}><input type="checkbox" required checked={bascule.confirmation} onChange={e => setBascule({ ...bascule, confirmation: e.target.checked })} />Je confirme : mes factures porteront la TVA à partir de cette date. Forge ne prévient aucune administration.</label>
           <button className={styles.btnPrimary} type="submit">Passer à la TVA</button>
         </form>
+      )}
+
+      {panneau === 'recettes' && (
+        <div>
+          <form onSubmit={ajouterRecette} className={styles.panneau}>
+            <label>Reçu le<input className={styles.input} type="date" required value={recette.jour} onChange={e => setRecette({ ...recette, jour: e.target.value })} /></label>
+            <label>Montant HT<input className={styles.input} type="number" step="0.01" min="0.01" required value={recette.montantTtc} onChange={e => setRecette({ ...recette, montantTtc: e.target.value })} /></label>
+            <label>Nature<select className={styles.input} value={recette.nature} onChange={e => setRecette({ ...recette, nature: e.target.value })}>
+              <option value="">Comme la société</option><option value="services">Service</option><option value="ventes">Vente de biens</option>
+            </select></label>
+            <label>Libellé<input className={styles.input} value={recette.note} onChange={e => setRecette({ ...recette, note: e.target.value })} /></label>
+            <button className={styles.btnSecondary} type="submit">Ajouter hors facture</button>
+          </form>
+          {recettes.map(e => (
+            <div key={e.id} className={styles.jaugeTexte}>
+              <span>{jourFr(e.jour)} · {eur(e.montantTtc)} · {e.factureId ? 'sur facture' : e.note || 'hors facture'}</span>
+              {!e.factureId && <button className={styles.btnDanger} onClick={() => oterRecette(e.id)}>✕</button>}
+            </div>
+          ))}
+        </div>
       )}
 
       {panneau === 'journal' && (
