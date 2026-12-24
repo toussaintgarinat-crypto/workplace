@@ -37,6 +37,16 @@ BRIQUES_UI = {
 }
 
 
+# Accès internet (Cloudflare) : les ports n'y passent pas, chaque brique publiée a son
+# sous-domaine. N'ajouter une entrée qu'APRÈS l'avoir mise dans le filtre Access.
+SOUS_DOMAINES_PUBLICS = {
+    "FORGE": "forge", "AGENDA": "agenda", "PERSONNAGES": "personnages",
+    "TRANSCRIPTION": "transcription", "RESTAURANT": "restaurant", "MAIL": "courrier",
+    "VOIX": "voix", "MEMOIRE": "memoire", "GENERATEUR": "bundles", "GEO": "geo",
+    "JEU_FACTIONS": "jeu",
+}
+
+
 def _nom_env(nom: str) -> str:
     """Nom de la variable d'env de SURCHARGE d'une brique. Historiquement
     `<NOM>_UI_URL`, sauf l'IDE dev, resté `DEV_IDE_URL`."""
@@ -70,6 +80,9 @@ def url_brique(nom: str, scheme: str, host: str) -> str:
         return surcharge
     port, chemin = BRIQUES_UI[nom]
     hote = _hote_sans_port(host)
+    public = os.environ.get("PUBLIC_HOST", "").strip()
+    if public and hote == public and nom in SOUS_DOMAINES_PUBLICS:
+        return f"https://{SOUS_DOMAINES_PUBLICS[nom]}.{public.split('.', 1)[1]}{chemin}"
     mesh_host = os.environ.get("MESH_HOST", "").strip()
     if mesh_host and hote == mesh_host:
         offset = int(os.environ.get("MESH_PORT_OFFSET", "10000"))
