@@ -141,7 +141,7 @@ async def get_venture(vid: str, user: UserContext = Depends(get_current_user)):
             v = (await s.execute(select(Ventures).where(Ventures.id == u))).scalar_one_or_none()
         else:
             v = (await s.execute(
-                select(Ventures).where(and_(Ventures.id == u, Ventures.owner_id == user.sub))
+                select(Ventures).where(and_(Ventures.id == u, Ventures.owner_id.in_(ids_visibles(user))))
             )).scalar_one_or_none()
         if v is None:
             raise HTTPException(status_code=404, detail="Not found")

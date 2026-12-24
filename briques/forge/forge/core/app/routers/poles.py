@@ -14,6 +14,7 @@ from sqlalchemy import and_, or_, select, update
 from sqlalchemy import delete as sa_delete
 
 from app.auth import UserContext, get_current_user
+from app.delegation import ids_visibles
 from app.db import SessionLocal
 from app.models import LlmPresets, PoleMembers, Poles
 from app.llm import preset_pole_defaut
@@ -35,7 +36,7 @@ async def list_poles(user: UserContext = Depends(get_current_user)):
         if user.org_id:
             where = Poles.org_id == _uuid(user.org_id)
         else:
-            where = Poles.owner_id == user.sub
+            where = Poles.owner_id.in_(ids_visibles(user))
         rows = (await s.execute(select(Poles).where(where))).scalars().all()
         if not rows:
             return []
@@ -53,9 +54,9 @@ async def get_pole(pid: str, user: UserContext = Depends(get_current_user)):
     u = _uuid(pid)
     async with SessionLocal() as s:
         if user.org_id:
-            cond = or_(Poles.org_id == _uuid(user.org_id), Poles.owner_id == user.sub)
+            cond = or_(Poles.org_id == _uuid(user.org_id), Poles.owner_id.in_(ids_visibles(user)))
         else:
-            cond = Poles.owner_id == user.sub
+            cond = Poles.owner_id.in_(ids_visibles(user))
         p = (await s.execute(
             select(Poles).where(and_(Poles.id == u, cond))
         )).scalar_one_or_none() if u else None
