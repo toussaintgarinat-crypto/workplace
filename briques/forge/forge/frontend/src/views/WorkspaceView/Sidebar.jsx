@@ -117,6 +117,7 @@ export default function Sidebar({ sessions, activeId, onNew, onNewInContext, onS
           <button title="Command Bridge" onClick={() => navigate('/command-bridge')}>🎯</button>
           <button title="Analytics"     onClick={() => navigate('/analytics')}>📈</button>
           <button title="Ventures"      onClick={() => navigate('/ventures')}>🚀</button>
+          <button title="Facturation"   onClick={() => navigate('/facturation')}>🧾</button>
           <button title="Agents"        onClick={() => navigate('/agents')}>🤖</button>
         </div>
       </aside>
@@ -166,6 +167,9 @@ export default function Sidebar({ sessions, activeId, onNew, onNewInContext, onS
         </button>
         <button className={`${styles.navItem} ${location.pathname === '/analytics' ? styles.navActive : ''}`} onClick={() => navigate('/analytics')}>
           📈 Analytics
+        </button>
+        <button className={`${styles.navItem} ${location.pathname === '/facturation' ? styles.navActive : ''}`} onClick={() => navigate('/facturation')}>
+          🧾 Facturation
         </button>
         <button className={`${styles.navItem} ${location.pathname === '/morning-brief' ? styles.navActive : ''}`} onClick={() => navigate('/morning-brief')}>
           ☀️ Morning Brief
