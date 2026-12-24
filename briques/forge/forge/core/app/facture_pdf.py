@@ -12,6 +12,8 @@ import os
 
 import httpx
 
+from app.tva import argent
+
 _CASE = "padding:5px 8px;border-bottom:1px solid #ddd"
 _LIBELLES = {"raison_sociale": "raison sociale", "siret": "SIRET", "adresse": "adresse"}
 
@@ -25,7 +27,7 @@ def _eur(x) -> str:
 
 
 def _nombre(x) -> str:
-    return f"{x:g}".replace(".", ",")
+    return f"{float(x):g}".replace(".", ",")
 
 
 def manquants(doc, em: dict | None) -> list[str]:
@@ -52,11 +54,11 @@ def contenu_html(doc, em: dict) -> str:
     facture = doc.type == "facture"
     emission = _emission(doc)
     lignes = json.loads(doc.lignes or "[]")
-    par_taux: dict[float, float] = {}
+    taux_doc = doc.tva_taux or 0
+    par_taux = argent.bases_par_taux(lignes, taux_doc)
     rangs = []
     for l in lignes:
-        q, pu, taux = l.get("quantite", 1), l.get("prixUnitaire", 0), l.get("tva", doc.tva_taux or 0)
-        par_taux[taux] = par_taux.get(taux, 0) + q * pu
+        q, pu, taux = argent.dec(l.get("quantite", 1)), argent.dec(l.get("prixUnitaire", 0)), argent.dec(l.get("tva", taux_doc))
         chiffres = (_nombre(q), _eur(pu), f"{_nombre(taux)} %", _eur(q * pu))
         rangs.append(f"<tr><td style='{_CASE}'>{_e(l.get('description'))}</td>"
                      + "".join(f"<td style='{_CASE};text-align:right;white-space:nowrap'>{c}</td>" for c in chiffres)
@@ -68,7 +70,7 @@ def contenu_html(doc, em: dict) -> str:
                f"TVA {_e(em['tva_intracom'])}" if em.get("tva_intracom") else "",
                _e(em.get("email")), _e(em.get("telephone"))]
     totaux = [f"Total HT : {_eur(doc.total_ht)}"]
-    totaux += [f"TVA {_nombre(t)} % : {_eur(base * t / 100)}" for t, base in sorted(par_taux.items(), reverse=True)]
+    totaux += [f"TVA {_nombre(t)} % : {_eur(argent.au_centime(base * t / 100))}" for t, base in sorted(par_taux.items(), reverse=True)]
     totaux.append(f"<strong>Total TTC : {_eur(doc.total_ttc)}</strong>")
 
     blocs = [f"<h1>{'Facture' if facture else 'Devis'} {_e(doc.numero)}</h1>",

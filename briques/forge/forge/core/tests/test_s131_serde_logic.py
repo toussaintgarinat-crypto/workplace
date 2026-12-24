@@ -6,7 +6,7 @@ import types
 import pytest
 
 from app import serde
-from app.routers.facturation import _calc_totaux, _round2
+from app.tva.argent import au_centime, dec, totaux as _calc_totaux
 from app.routers.okr import _progression
 
 
@@ -67,9 +67,9 @@ def test_abonnement_and_stripe_payment_keys():
 
 
 # ── Logique facturation ────────────────────────────────────────────────
-def test_round2_half_up():
-    assert _round2(1.005 * 100) == 100.5  # arrondi half-up, pas banker's
-    assert _round2(2.675) == 2.68 or _round2(2.675) == 2.67  # tolère le flottant
+def test_au_centime_demi_superieur():
+    assert au_centime(dec("100.5")) == dec("100.50")
+    assert str(au_centime(dec("2.675"))) == "2.68"
 
 
 def test_calc_totaux_uses_per_line_tva():

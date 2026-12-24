@@ -38,6 +38,7 @@ from sqlalchemy import text
 from app.db import engine
 from app.models import Base
 from app.recherche_schema import MIGRATIONS_S241
+from app.tva.migration import migrer_montants
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("forge.init_db")
@@ -61,6 +62,8 @@ async def appliquer_schema(conn) -> None:
     await conn.run_sync(Base.metadata.create_all)  # checkfirst=True par défaut
     for statement in (*MIGRATIONS_S227, *MIGRATIONS_S241):
         await conn.execute(text(statement))
+    for ecart in await migrer_montants(conn):  # S286
+        log.warning("⚠ facture %(numero)s (%(statut)s) : total %(ancien_ttc)s, lignes %(nouveau_ttc)s", ecart)
 
 
 async def main() -> None:

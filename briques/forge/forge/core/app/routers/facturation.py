@@ -10,7 +10,6 @@ from __future__ import annotations
 import datetime
 import json
 import logging
-import math
 import uuid as uuidlib
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
@@ -24,6 +23,7 @@ from app.db import SessionLocal
 from app.delegation import ids_visibles
 from app.models import FacturesDocs, Poles, Ventures
 from app.serde import facture_doc
+from app.tva import argent
 
 router = APIRouter()
 log = logging.getLogger("forge.facturation")
@@ -34,20 +34,6 @@ def _uuid(v: str | None):
         return uuidlib.UUID(v)
     except (ValueError, TypeError):
         return None
-
-
-def _round2(x: float) -> float:
-    """Math.round(x*100)/100 — arrondi half-up à 2 décimales (parité JS)."""
-    return math.floor(x * 100 + 0.5) / 100
-
-
-def _calc_totaux(lignes: list[dict], tva_taux: float) -> tuple[float, float, float]:
-    total_ht = sum(l.get("quantite", 1) * l.get("prixUnitaire", 0) for l in lignes)
-    total_tva = sum(
-        l.get("quantite", 1) * l.get("prixUnitaire", 0) * ((l.get("tva", tva_taux)) / 100)
-        for l in lignes
-    )
-    return _round2(total_ht), _round2(total_tva), _round2(total_ht + total_tva)
 
 
 async def _next_numero(s, type_: str, user_id: str, prefixe: str | None = None) -> str:
@@ -102,9 +88,9 @@ async def list_docs(type: str | None = None, user: UserContext = Depends(get_cur
         docs = (await s.execute(
             select(FacturesDocs).where(and_(*conds)).order_by(desc(FacturesDocs.created_at))
         )).scalars().all()
-    stats = {"caTotal": 0.0, "caEnAttente": 0.0, "nbFactures": 0, "nbDevis": 0}
+    stats = {"caTotal": argent.dec(0), "caEnAttente": argent.dec(0), "nbFactures": 0, "nbDevis": 0}
     for d in docs:
-        ttc = d.total_ttc or 0
+        ttc = argent.dec(d.total_ttc)
         if d.statut == "payée":
             stats["caTotal"] += ttc
         if d.statut in ("envoyée", "envoyé"):
@@ -113,6 +99,7 @@ async def list_docs(type: str | None = None, user: UserContext = Depends(get_cur
             stats["nbFactures"] += 1
         if d.type == "devis":
             stats["nbDevis"] += 1
+    stats["caTotal"], stats["caEnAttente"] = float(stats["caTotal"]), float(stats["caEnAttente"])
     return {"items": [facture_doc(d) for d in docs], "stats": stats}
 
 
@@ -131,7 +118,7 @@ async def get_doc(did: str, user: UserContext = Depends(get_current_user)):
 @router.post("/facturation", dependencies=[Depends(get_current_user)])
 async def create_doc(body: DocBody, user: UserContext = Depends(get_current_user)):
     lignes_arr = [l.model_dump() for l in body.lignes]
-    total_ht, total_tva, total_ttc = _calc_totaux(lignes_arr, body.tvaTaux)
+    total_ht, total_tva, total_ttc = argent.totaux(lignes_arr, body.tvaTaux)
     proprietaire = user.sub
     if body.ventureId:
         body.poleId, proprietaire = await _pole_de_structure(body.ventureId, ids_visibles(user))
@@ -194,7 +181,7 @@ _PATCH_COLMAP = {
 async def update_doc(did: str, body: dict = Body(default={}), user: UserContext = Depends(get_current_user)):
     duid = _uuid(did)
     if body.get("lignes"):
-        total_ht, total_tva, total_ttc = _calc_totaux(body["lignes"], body.get("tvaTaux", 20))
+        total_ht, total_tva, total_ttc = argent.totaux(body["lignes"], body.get("tvaTaux", 20))
         body["totalHt"], body["totalTva"], body["totalTtc"] = total_ht, total_tva, total_ttc
         body["lignes"] = json.dumps(body["lignes"])
     cols = {_PATCH_COLMAP[k]: v for k, v in body.items() if k in _PATCH_COLMAP}
@@ -234,7 +221,7 @@ async def transformer(did: str, user: UserContext = Depends(get_current_user)):
         if devis is None or devis.type != "devis":
             raise HTTPException(status_code=400, detail="Not a devis")
         lignes = json.loads(devis.lignes or "[]")
-        total_ht, total_tva, total_ttc = _calc_totaux(lignes, devis.tva_taux or 20)
+        total_ht, total_tva, total_ttc = argent.totaux(lignes, 20 if devis.tva_taux is None else devis.tva_taux)
         from app.emetteur import emetteur_de_pole, prefixe_numerotation
         prefixe = prefixe_numerotation(await emetteur_de_pole(devis.pole_id)) if devis.pole_id else None
         numero = await _next_numero(s, "facture", devis.user_id, prefixe)

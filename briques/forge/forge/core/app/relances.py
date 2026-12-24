@@ -141,7 +141,7 @@ def _candidat(doc: FacturesDocs, today: datetime.date) -> dict | None:
         "numero": doc.numero,
         "client": doc.client_nom,
         "email": doc.client_email,
-        "montant_ttc": doc.total_ttc or 0.0,
+        "montant_ttc": float(doc.total_ttc or 0),
         "jours_retard": retard,
         "niveau": niveau,
     }

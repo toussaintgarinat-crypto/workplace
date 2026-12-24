@@ -17,9 +17,10 @@
 # ──────────────────────────────────────────────────────────────────────────
 from typing import Optional
 import datetime
+import decimal
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKeyConstraint, Index, Integer, PrimaryKeyConstraint, REAL, Text, UniqueConstraint, Uuid, text
+from sqlalchemy import Numeric, Boolean, CheckConstraint, DateTime, ForeignKeyConstraint, Index, Integer, PrimaryKeyConstraint, REAL, Text, UniqueConstraint, Uuid, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -993,10 +994,10 @@ class FacturesDocs(Base):
     client_email: Mapped[Optional[str]] = mapped_column(Text, server_default=text("''::text"))
     client_adresse: Mapped[Optional[str]] = mapped_column(Text, server_default=text("''::text"))
     lignes: Mapped[Optional[str]] = mapped_column(Text, server_default=text("'[]'::text"))
-    total_ht: Mapped[Optional[float]] = mapped_column(REAL, server_default=text('0'))
-    total_tva: Mapped[Optional[float]] = mapped_column(REAL, server_default=text('0'))
-    total_ttc: Mapped[Optional[float]] = mapped_column(REAL, server_default=text('0'))
-    tva_taux: Mapped[Optional[float]] = mapped_column(REAL, server_default=text('20'))
+    total_ht: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(14, 2), server_default=text('0'))
+    total_tva: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(14, 2), server_default=text('0'))
+    total_ttc: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(14, 2), server_default=text('0'))
+    tva_taux: Mapped[Optional[decimal.Decimal]] = mapped_column(Numeric(5, 2), server_default=text('20'))
     statut: Mapped[Optional[str]] = mapped_column(Text, server_default=text("'brouillon'::text"))
     notes: Mapped[Optional[str]] = mapped_column(Text, server_default=text("''::text"))
     conditions: Mapped[Optional[str]] = mapped_column(Text, server_default=text("'Paiement à 30 jours'::text"))

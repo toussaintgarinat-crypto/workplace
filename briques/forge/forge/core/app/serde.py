@@ -634,6 +634,11 @@ def contrat(r) -> dict:
     }
 
 
+def _montant(x) -> float | None:
+    """Colonne NUMERIC (S286) → nombre JSON, sans la troncature à 7 chiffres de `real`."""
+    return None if x is None else float(x)
+
+
 def facture_doc(r) -> dict:
     return {
         "id": _sid(r.id),
@@ -645,10 +650,10 @@ def facture_doc(r) -> dict:
         "clientEmail": r.client_email,
         "clientAdresse": r.client_adresse,
         "lignes": r.lignes,  # colonne TEXT (JSON stocké) → renvoyée brute
-        "totalHt": real(r.total_ht),
-        "totalTva": real(r.total_tva),
-        "totalTtc": real(r.total_ttc),
-        "tvaRaux": real(r.tva_taux),  # nom de champ Drizzle (typo conservée pour parité)
+        "totalHt": _montant(r.total_ht),
+        "totalTva": _montant(r.total_tva),
+        "totalTtc": _montant(r.total_ttc),
+        "tvaRaux": _montant(r.tva_taux),  # nom de champ Drizzle (typo conservée pour parité)
         "statut": r.statut,
         "notes": r.notes,
         "conditions": r.conditions,

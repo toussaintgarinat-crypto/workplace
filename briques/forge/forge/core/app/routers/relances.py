@@ -81,7 +81,7 @@ async def envoyer_facture(did: str, user: UserContext = Depends(get_current_user
             doc.statut = "envoyée"
         doc.updated_at = datetime.datetime.utcnow()
         client, numero, ttc, email, ech = (
-            doc.client_nom, doc.numero, doc.total_ttc or 0.0, doc.client_email, doc.date_echeance)
+            doc.client_nom, doc.numero, float(doc.total_ttc or 0), doc.client_email, doc.date_echeance)
         await s.commit()
         await s.refresh(doc)
         resultat = facture_doc(doc)
