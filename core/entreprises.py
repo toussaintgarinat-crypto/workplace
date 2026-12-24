@@ -7,6 +7,7 @@ Forge et les outils sont restreints. Sans entreprise (« Général »), rien ne 
 import json
 import logging
 import os
+import re
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -83,6 +84,74 @@ def outils_autorises(registre) -> set:
 def filtrer_specs(specs: list, registre) -> list:
     permis = outils_autorises(registre)
     return [s for s in specs if s["function"]["name"] in permis]
+
+
+_ID_EVENEMENT = re.compile(r"^[\w-]{1,64}$")
+
+
+async def _brique_agenda(methode: str, chemin: str, registre, **kw):
+    """Appel à la brique agenda, avec la même identité que ses capacités. None = 404."""
+    import catalogue
+    import outils_communs
+
+    base = catalogue.base_brique(registre, "agenda")
+    if not base:
+        raise Indisponible("l'agenda n'est pas disponible.")
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.request(methode, f"{base}{chemin}",
+                                headers=outils_communs._entetes_brique("agenda") or None, **kw)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise Indisponible(f"agenda injoignable : {type(e).__name__}") from e
+
+
+async def calendrier(registre) -> str:
+    """Le calendrier de l'entreprise active, créé à la première utilisation."""
+    active = ACTIVE.get()
+    connu = reglage(active["id"])["calendrier_id"]
+    if connu:
+        return connu
+    existants = await _brique_agenda("GET", "/service/calendars", registre) or []
+    if not any(c.get("proprietaire") for c in existants):
+        # Le premier calendrier créé sert de défaut à « Général » : ce ne doit pas être celui-ci.
+        await _brique_agenda("POST", "/service/calendars", registre, json={"nom": "Perso"})
+    cree = await _brique_agenda("POST", "/service/calendars", registre, json={"nom": active["nom"]})
+    definir(active["id"], calendrier_id=cree["id"])
+    return cree["id"]
+
+
+async def agenda_consulter(registre, debut: str | None = None, fin: str | None = None) -> str:
+    """Les rendez-vous vus depuis l'entreprise : les siens, et les autres selon le réglage."""
+    sien = await calendrier(registre)
+    mode = reglage(ACTIVE.get()["id"])["agenda"]
+    params = {k: v for k, v in (("debut", debut), ("fin", fin)) if v}
+    vus = []
+    for e in await _brique_agenda("GET", "/service/events", registre, params=params) or []:
+        if e.get("calendar_id") == sien:
+            vus.append(e)
+        elif mode == "occupe":
+            vus.append({"titre": "Occupé", "start_at": e.get("start_at"),
+                        "end_at": e.get("end_at"), "all_day": e.get("all_day")})
+        elif mode == "detail":
+            vus.append({**{k: v for k, v in e.items() if k != "id"}, "lecture_seule": True})
+    return json.dumps(vus, ensure_ascii=False)
+
+
+async def cadrer_agenda(nom: str, args: dict, registre) -> dict:
+    """Une écriture ne touche que le calendrier de l'entreprise. ValueError = refus."""
+    sien = await calendrier(registre)
+    if nom == "agenda_creer_evenement":
+        return {**args, "calendrier_id": sien}
+    ident = str(args.get("event_id") or "")
+    evenement = (await _brique_agenda("GET", f"/events/{ident}", registre)
+                 if _ID_EVENEMENT.match(ident) else None)
+    if not evenement or evenement.get("calendar_id") != sien:
+        raise ValueError(refus())
+    return args
 
 
 def cadrer(nom: str, args: dict, registre) -> dict:

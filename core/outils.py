@@ -751,7 +751,11 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
         if active:
             try:
                 args = entreprises.cadrer(nom, args, registre)
-            except ValueError as e:
+                if nom == "agenda_consulter":  # filtré ici : la brique ne connaît pas l'entreprise
+                    return await entreprises.agenda_consulter(registre, args.get("debut"), args.get("fin"))
+                if nom in entreprises.AGENDA:
+                    args = await entreprises.cadrer_agenda(nom, args, registre)
+            except (ValueError, entreprises.Indisponible) as e:
                 return f"Impossible : {e}"
         niveau = est_sensible(nom, registre)
         id_appr = None
