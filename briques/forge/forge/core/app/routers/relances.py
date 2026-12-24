@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime
+import uuid as uuidlib
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_, select
@@ -33,17 +34,19 @@ def _uuid(v: str):
 
 
 @router.get("/relances/impayes/apercu", dependencies=[Depends(get_current_user)])
-async def apercu(user: UserContext = Depends(get_current_user)):
-    return await relances_mod.apercu(user.sub)
+async def apercu(ventureId: uuidlib.UUID | None = None, user: UserContext = Depends(get_current_user)):
+    return await relances_mod.apercu(user.sub, venture_id=ventureId and str(ventureId))
 
 
 @router.post("/relances/impayes/executer", dependencies=[Depends(get_current_user)])
-async def executer(user: UserContext = Depends(get_current_user)):
-    return await relances_mod.executer(user.sub)
+async def executer(ventureId: uuidlib.UUID | None = None, user: UserContext = Depends(get_current_user)):
+    return await relances_mod.executer(user.sub, venture_id=ventureId and str(ventureId))
 
 
 @router.get("/relances/journal", dependencies=[Depends(get_current_user)])
-async def journal():
+async def journal(ventureId: uuidlib.UUID | None = None):
+    if ventureId:
+        return {"relances": await relances_mod.journal_de(str(ventureId))}
     return {"relances": relances_mod.journal_lister()}
 
 

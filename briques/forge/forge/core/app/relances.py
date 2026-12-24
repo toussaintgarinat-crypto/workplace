@@ -21,7 +21,7 @@ from sqlalchemy import select
 
 from app import email as email_mod
 from app.db import SessionLocal
-from app.models import FacturesDocs
+from app.models import FacturesDocs, Poles
 from app.tva.service import reste_du
 
 log = logging.getLogger("forge.relances")
@@ -109,15 +109,34 @@ def journal_lister(limite: int = 50) -> list[dict]:
 
 # ── Scan / aperçu / exécution ──────────────────────────────────────────────────
 
-async def _factures_impayees(user_id: str) -> list[FacturesDocs]:
+async def _poles_de(venture_id: str) -> set[str]:
     async with SessionLocal() as s:
-        return list((await s.execute(
+        return {str(p) for p in (await s.execute(
+            select(Poles.id).where(Poles.venture_id == str(venture_id)))).scalars().all()}
+
+
+async def _factures_impayees(user_id: str, venture_id: str | None = None) -> list[FacturesDocs]:
+    async with SessionLocal() as s:
+        docs = list((await s.execute(
             select(FacturesDocs).where(
                 FacturesDocs.user_id == user_id,
                 FacturesDocs.type == "facture",
                 FacturesDocs.statut.in_(_STATUTS_IMPAYES),
             )
         )).scalars().all())
+    if venture_id:  # S287 : une seule structure
+        poles = await _poles_de(venture_id)
+        docs = [d for d in docs if str(d.pole_id) in poles]
+    return docs
+
+
+async def journal_de(venture_id: str, limite: int = 50) -> list[dict]:
+    """Le journal limité aux factures d'une structure."""
+    poles = await _poles_de(venture_id)
+    async with SessionLocal() as s:
+        siennes = {str(i) for i in (await s.execute(select(FacturesDocs.id).where(
+            FacturesDocs.pole_id.in_(poles)))).scalars().all()}
+    return [l for l in journal_lister(limite=-1) if l["facture_id"] in siennes][:limite]
 
 
 def _candidat(doc: FacturesDocs, today: datetime.date, reste=None) -> dict | None:
@@ -156,12 +175,13 @@ async def _reste(doc):
         return await reste_du(s, doc)
 
 
-async def apercu(user_id: str, today: datetime.date | None = None) -> dict:
+async def apercu(user_id: str, today: datetime.date | None = None,
+                 venture_id: str | None = None) -> dict:
     """Dry-run : qui serait relancé (et à quel niveau), sans rien envoyer."""
     init_db()
     today = today or datetime.date.today()
     a_relancer, ignorees, deja = [], [], 0
-    for doc in await _factures_impayees(user_id):
+    for doc in await _factures_impayees(user_id, venture_id):
         c = _candidat(doc, today, await _reste(doc))
         if c is None:
             continue
@@ -181,13 +201,14 @@ async def apercu(user_id: str, today: datetime.date | None = None) -> dict:
     }
 
 
-async def executer(user_id: str, today: datetime.date | None = None) -> dict:
+async def executer(user_id: str, today: datetime.date | None = None,
+                   venture_id: str | None = None) -> dict:
     """Envoie les relances dues et les journalise. Tolérant : un échec d'envoi
     n'interrompt pas les autres (il est rapporté)."""
     init_db()
     today = today or datetime.date.today()
     envoyees, echecs = [], []
-    for doc in await _factures_impayees(user_id):
+    for doc in await _factures_impayees(user_id, venture_id):
         c = _candidat(doc, today, await _reste(doc))
         if c is None or c.get("ignore"):
             continue
