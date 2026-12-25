@@ -48,6 +48,11 @@
       "container": "forge-forge-db-1",
       "image": "postgres:16.14",
       "restore_image": "postgres:16.14"
+    },
+    {
+      "container": "workplace_documenso_db",
+      "image": "postgres:15.10",
+      "restore_image": "postgres:15.10"
     }
   ],
   "qdrant": {
@@ -613,6 +618,90 @@
         }
       ],
       "exclude": []
+    },
+    {
+      "id": "verification_verification_data",
+      "kind": "volume",
+      "source": "verification_verification_data",
+      "owners": [
+        {
+          "container": "workplace_verification",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "courrier-recommande_courrier_data",
+      "kind": "volume",
+      "source": "courrier-recommande_courrier_data",
+      "owners": [
+        {
+          "container": "workplace_courrier_recommande",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "signature_signature_data",
+      "kind": "volume",
+      "source": "signature_signature_data",
+      "owners": [
+        {
+          "container": "workplace_signature",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "jumeaux_jumeaux_data",
+      "kind": "volume",
+      "source": "jumeaux_jumeaux_data",
+      "owners": [
+        {
+          "container": "workplace_jumeaux",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "support_support_data",
+      "kind": "volume",
+      "source": "support_support_data",
+      "owners": [
+        {
+          "container": "workplace_support",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "livraison_livraison_data",
+      "kind": "volume",
+      "source": "livraison_livraison_data",
+      "owners": [
+        {
+          "container": "workplace_livraison",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
+      "id": "documenso_certificat",
+      "kind": "bind",
+      "source": "/opt/documenso",
+      "owners": [
+        {
+          "container": "workplace_documenso",
+          "destination": "/opt/documenso/cert.p12"
+        }
+      ],
+      "exclude": []
     }
   ],
   "classified_mounts": [
@@ -1159,6 +1248,16 @@
         }
       ],
       "reason": "Métriques S236 publiques ; couvertes par repository."
+    },
+    {
+      "source": "/home/debian/workplace/briques/restaurant/deploy/data",
+      "owners": [
+        {
+          "container": "nami-dragon-restaurant-1",
+          "destination": "/data"
+        }
+      ],
+      "reason": "Couvert par repository (données de l'instance Nami Dragon)."
     }
   ],
   "expected_mounts": [
@@ -1396,7 +1495,7 @@
     },
     {
       "container": "workplace_agenda_litestream",
-      "running": false,
+      "running": true,
       "image": "litestream/litestream:0.5.15",
       "mounts": [
         {
@@ -1442,7 +1541,7 @@
     {
       "container": "workplace_studio",
       "running": true,
-      "image": "workplace/studio:0.6.0",
+      "image": "workplace/studio:0.6.2",
       "mounts": [
         {
           "type": "volume",
@@ -1643,7 +1742,7 @@
     },
     {
       "container": "workplace_connecteurs",
-      "running": true,
+      "running": null,
       "image": "workplace/connecteurs:0.1.0",
       "mounts": [
         {
@@ -1758,7 +1857,7 @@
     },
     {
       "container": "workplace-synopsis",
-      "running": true,
+      "running": null,
       "image": "workplace/synopsis:1.2.3",
       "mounts": [
         {
@@ -2328,6 +2427,123 @@
           "name": "clients_clients_data"
         }
       ]
+    },
+    {
+      "container": "workplace_verification",
+      "running": true,
+      "image": "workplace/verification:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/verification_verification_data/_data",
+          "destination": "/data",
+          "name": "verification_verification_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_courrier_recommande",
+      "running": true,
+      "image": "workplace/courrier-recommande:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/courrier-recommande_courrier_data/_data",
+          "destination": "/data",
+          "name": "courrier-recommande_courrier_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_signature",
+      "running": true,
+      "image": "workplace/signature:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/signature_signature_data/_data",
+          "destination": "/data",
+          "name": "signature_signature_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_jumeaux",
+      "running": true,
+      "image": "workplace/jumeaux:0.5.1",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/jumeaux_jumeaux_data/_data",
+          "destination": "/data",
+          "name": "jumeaux_jumeaux_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_support",
+      "running": true,
+      "image": "workplace/support:0.3.1",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/support_support_data/_data",
+          "destination": "/data",
+          "name": "support_support_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_livraison",
+      "running": true,
+      "image": "workplace/livraison:0.3.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/livraison_livraison_data/_data",
+          "destination": "/data",
+          "name": "livraison_livraison_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_documenso_db",
+      "running": true,
+      "image": "postgres:15.10",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/signature_documenso_db/_data",
+          "destination": "/var/lib/postgresql/data",
+          "name": "signature_documenso_db"
+        }
+      ]
+    },
+    {
+      "container": "workplace_documenso",
+      "running": true,
+      "image": "documenso/documenso:v2.22.0",
+      "mounts": [
+        {
+          "type": "bind",
+          "source": "/opt/documenso/cert.p12",
+          "destination": "/opt/documenso/cert.p12",
+          "name": null
+        }
+      ]
+    },
+    {
+      "container": "nami-dragon-restaurant-1",
+      "running": true,
+      "image": "workplace/restaurant-instance:local",
+      "mounts": [
+        {
+          "type": "bind",
+          "source": "/home/debian/workplace/briques/restaurant/deploy/data",
+          "destination": "/data",
+          "name": null
+        }
+      ]
     }
   ],
   "keep_running": [
@@ -2340,7 +2556,8 @@
     "oria-etcd-1",
     "peertube-db",
     "workplace_node_exporter",
-    "workplace_prometheus"
+    "workplace_prometheus",
+    "workplace_documenso_db"
   ],
   "never_stop": [
     "workplace_prometheus",

@@ -14,6 +14,11 @@ class SafetyTests(unittest.TestCase):
         inv={'expected_mounts':[{'container':'app','running':True,'mounts':[]}]}
         with self.assertRaises(backup.BackupError):
             backup.check_containers(inv,[{'Name':'/app','Id':'1','State':{'Running':True},'Config':{},'Mounts':[{'Type':'volume','Name':'new','Source':'/x','Destination':'/x'}]}])
+    def test_on_demand_container_may_run_or_not(self):
+        inv={'expected_mounts':[{'container':'app','running':None,'mounts':[]}]}
+        for running in (True,False):
+            backup.check_containers(inv,[{'Name':'/app','Id':'1','State':{'Running':running},'Config':{},'Mounts':[]}])
+        with self.assertRaises(backup.BackupError): backup.check_containers(inv,[])
     def test_recovery_id_guard(self):
         class Fake:
             def inspect(self): return [{'Name':'/app','Id':'replacement','State':{'Running':False}}]

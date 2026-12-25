@@ -4,7 +4,7 @@ RPO choisi : 24 h. RTO choisi : 8 h. Le pilote HP utilise un timer actif toutes 
 
 ## Organisation
 
-`inventory-hp.json` est l’inventaire obligatoire du HP du 3 octobre 2026. Il couvre les six serveurs PostgreSQL (toutes leurs bases non templates et rôles), Qdrant et ses alias, etcd, les volumes de fichiers utilisateur, les SQLite dans ces volumes et le dépôt avec ses `.env`, configurations locales et overrides. Les volumes anonymes utiles sont inclus. La découverte Docker compare la réalité à cet inventaire : source manquante, image changée ou montage inconnu font échouer le préflight.
+`inventory-hp.json` est l’inventaire obligatoire du HP du 3 octobre 2026. Il couvre les six serveurs PostgreSQL (toutes leurs bases non templates et rôles), Qdrant et ses alias, etcd, les volumes de fichiers utilisateur, les SQLite dans ces volumes et le dépôt avec ses `.env`, configurations locales et overrides. Les volumes anonymes utiles sont inclus. La découverte Docker compare la réalité à cet inventaire : source manquante, image changée ou montage inconnu font échouer le préflight. Un service allumé ou éteint selon les besoins se déclare `"running": null` : ses données sont sauvegardées dans les deux cas.
 
 Les caches SearxNG, signatures ClamAV et dépendances node_modules sont explicitement classés reproductibles. L’historique Prometheus est exclu de cette reprise applicative. L’environnement généré `.venv-source-faker` de Connecteurs est exclu ; son code source reste sauvegardé. PostgreSQL/Qdrant/etcd ne sont jamais copiés à chaud comme de simples répertoires.
 

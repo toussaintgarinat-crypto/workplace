@@ -101,8 +101,8 @@ def check_containers(inv,containers):
     required.update(inv[k]['container'] for k in ('qdrant','etcd') if inv.get(k))
     for name,e in expected.items():
         if name not in actual:
-            if e['running'] or name in required: raise BackupError('Missing producer: '+name)
-        elif bool(actual[name]['State']['Running'])!=e['running']: raise BackupError('Running state drift: '+name)
+            if e['running'] is not False or name in required: raise BackupError('Missing producer: '+name)
+        elif e['running'] is not None and bool(actual[name]['State']['Running'])!=e['running']: raise BackupError('Running state drift: '+name)
     return actual
 
 
