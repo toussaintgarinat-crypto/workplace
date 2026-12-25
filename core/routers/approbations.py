@@ -52,6 +52,11 @@ def _verifier_cle(fournie: str | None) -> None:
         raise HTTPException(401, "Clé d'approbation invalide.")
 
 
+def exiger_cle_depot(x_api_key: str | None = Header(None)) -> None:
+    """S289 — dépôt de fichiers par le pont : la même clé partagée."""
+    _verifier_cle(x_api_key)
+
+
 def exiger_cle(x_approbations_cle: str | None = Header(None)) -> None:
     _verifier_cle(x_approbations_cle)
 

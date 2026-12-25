@@ -91,6 +91,7 @@ _APPROB = ("clé partagée APPROBATIONS_CLE avec la brique connexion (temps cons
 _SESSION = "session obligatoire (exiger_session) : proxy de brique isolé par personne"
 LISTE_BLANCHE = {
     ("POST", "/assistant/chat"): _CHAT,
+    ("POST", "/entreprises/{venture_id}/documents"): _APPROB,
     ("POST", "/mcp"): "clé MCP_KEY propre ; refus si vide avec AUTH_ENABLED=true (mcp.cle_ok)",
     ("POST", "/briefing/executer"): "tâche d'horloge (manifest noyau), appel interne sans session",
     **{("POST", c): _APPROB for c in (

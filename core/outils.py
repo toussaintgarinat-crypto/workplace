@@ -49,6 +49,18 @@ OUTILS: list[dict] = [
         "name": "entreprise_envoyer_pdf",
         "description": "Envoie dans la conversation le PDF d'un devis ou d'une facture de l'entreprise. Id via forge_factures_lister.",
         "parameters": _p({"document_id": {"type": "string"}}, ["document_id"])}},
+    {"type": "function", "function": {
+        "name": "entreprise_documents_lister",
+        "description": "Liste les fichiers et photos rangés dans l'entreprise (reçus par le bot), les plus récents d'abord.",
+        "parameters": _p({}, [])}},
+    {"type": "function", "function": {
+        "name": "entreprise_document_lire",
+        "description": "Lit le texte d'un fichier ou d'une photo de l'entreprise. Id via entreprise_documents_lister.",
+        "parameters": _p({"document_id": {"type": "string"}}, ["document_id"])}},
+    {"type": "function", "function": {
+        "name": "entreprise_document_envoyer",
+        "description": "Renvoie dans la conversation le fichier ou la photo d'origine. Id via entreprise_documents_lister.",
+        "parameters": _p({"document_id": {"type": "string"}}, ["document_id"])}},
     # — LECTURE —
     {"type": "function", "function": {
         "name": "lister_entreprises",
@@ -762,6 +774,8 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
                     return await entreprises.agenda_consulter(registre, args.get("debut"), args.get("fin"))
                 if nom == "entreprise_envoyer_pdf":
                     return await entreprises.envoyer_pdf(registre, str(args.get("document_id") or ""))
+                if nom in entreprises.FICHIERS:
+                    return await entreprises.outil_document(registre, nom, str(args.get("document_id") or ""))
                 if nom in entreprises.AGENDA:
                     args = await entreprises.cadrer_agenda(nom, args, registre)
             except (ValueError, entreprises.Indisponible) as e:
