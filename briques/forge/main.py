@@ -1297,6 +1297,7 @@ async def facturation_modifier(did: str, corps: dict = Body(...)):
     sur le fond (client, lignes, taux) — on l'annule et on en recrée une. Restent permis
     sur tout document : notes, conditions, email, échéance. Un devis reste libre."""
     mapping = {"client": "clientNom", "email": "clientEmail", "notes": "notes",
+               "adresse_client": "clientAdresse",
                "conditions": "conditions", "echeance": "dateEcheance"}
     charge = {mapping[k]: corps[k] for k in mapping if corps.get(k) is not None}
     taux = corps.get("tva_taux")
@@ -1308,8 +1309,8 @@ async def facturation_modifier(did: str, corps: dict = Body(...)):
         if not 0 <= taux <= 100:
             raise HTTPException(422, "'tva_taux' doit être compris entre 0 et 100.")
     if not charge and not corps.get("lignes") and taux is None:
-        raise HTTPException(422, "Au moins un champ à modifier : client, email, lignes, notes, "
-                                 "conditions, echeance, tva_taux.")
+        raise HTTPException(422, "Au moins un champ à modifier : client, adresse_client, email, lignes, "
+                                 "notes, conditions, echeance, tva_taux.")
     async with await _client(timeout=30) as client:
         r0 = await _appel_protege(client, "GET", f"/api/facturation/{did}")
         if r0.status_code == 404:
@@ -1348,11 +1349,11 @@ async def facturation_modifier(did: str, corps: dict = Body(...)):
             # `tvaRaux` (typo historique du core) est accepté par TOUTES les versions du core ;
             # `tvaTaux` l'est depuis le correctif S265 (inoffensif avant : champ ignoré).
             charge["tvaRaux"] = charge["tvaTaux"] = taux_defaut
-        fond = {"clientNom", "lignes", "tvaRaux"} & set(charge)
+        fond = {"clientNom", "clientAdresse", "lignes", "tvaRaux"} & set(charge)
         if actuel.get("type") == "facture" and actuel.get("statut") != "brouillon" and fond:
             raise HTTPException(
                 409, f"La facture {actuel.get('numero')} est déjà émise ({actuel.get('statut')}) : "
-                     "son fond (client, lignes, TVA) ne se modifie plus. Annule-la (statut « annulée ») "
+                     "son fond (client, adresse, lignes, TVA) ne se modifie plus. Annule-la (statut « annulée ») "
                      "puis recrée-en une.")
         r = await _appel_protege(client, "PATCH", f"/api/facturation/{did}", json=charge)
     doc = _json_ou_erreur(r)

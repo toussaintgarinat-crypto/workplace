@@ -27,13 +27,15 @@
     },
     {
       "nom": "clients_projet_creer",
-      "description": "Prépare un projet client à partir d'un devis Forge (le devis doit avoir l'e-mail et l'adresse du client), avec l'échéancier 40 % à l'accord, 60 % à la livraison. Rien n'est envoyé au client. ACTION.",
+      "description": "Prépare un projet client à partir d'un devis Forge (le devis doit avoir l'e-mail et l'adresse du client), avec son échéancier (par défaut 40 % à l'accord, 60 % à la livraison). Rien n'est envoyé au client. ACTION.",
       "methode": "POST",
       "chemin": "/projets",
       "params": {
         "venture_id": {"type": "string", "description": "Id de l'entreprise.", "requis": true},
         "devis_id": {"type": "string", "description": "Id du devis, via forge_factures_lister.", "requis": true},
-        "titre": {"type": "string", "description": "Titre du projet, vu par le client.", "requis": true}
+        "titre": {"type": "string", "description": "Titre du projet, vu par le client.", "requis": true},
+        "modele": {"type": "string", "enum": ["site", "lots", "etale"], "description": "Défaut : site (40 % à l'accord, 60 % à la livraison). lots ou etale : donner aussi etapes."},
+        "etapes": {"type": "array", "description": "Étapes de paiement : libelle, ht_cents (montant HT en centimes), condition (accord, validation ou date), date_due (AAAA-MM-JJ si condition = date). Leur total doit égaler le HT du devis."}
       },
       "action": true,
       "entreprise": "venture_id"
@@ -64,6 +66,14 @@
       "action": true,
       "sensibilite": "donnees",
       "entreprise": "venture_id"
-    }
+    },
+    {"nom": "clients_livrable_ajouter", "description": "Ajoute le lien d'un livrable à une étape : le client le voit sur sa page et peut le valider. ACTION.", "methode": "POST", "chemin": "/projets/{id}/etapes/{rang}/livrable", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true}, "url": {"type": "string", "description": "Adresse web (https://…) du travail à montrer au client.", "requis": true}, "note": {"type": "string", "description": "Mot d'accompagnement vu par le client."}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "reversible", "entreprise": "venture_id"},
+    {"nom": "clients_paiement_recu", "description": "Enregistre que le paiement d'une étape est arrivé (virement) : la facture passe « payée » dans Forge. ACTION.", "methode": "POST", "chemin": "/projets/{id}/etapes/{rang}/paye", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "donnees", "entreprise": "venture_id"},
+    {"nom": "clients_renvoyer_facture", "description": "Renvoie au client, par e-mail, la facture en attente d'une étape. ACTION.", "methode": "POST", "chemin": "/projets/{id}/etapes/{rang}/renvoyer", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "donnees", "entreprise": "venture_id"},
+    {"nom": "clients_prelever", "description": "Prélève le montant d'une étape facturée sur le compte du client (mandat SEPA déjà signé). ACTION.", "methode": "POST", "chemin": "/projets/{id}/etapes/{rang}/prelever", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "donnees", "entreprise": "venture_id"},
+    {"nom": "clients_alerte_classer", "description": "Classe l'alerte d'une étape (paiement en trop, prélèvement refusé…) une fois traitée. ACTION.", "methode": "DELETE", "chemin": "/projets/{id}/etapes/{rang}/alerte", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "reversible", "entreprise": "venture_id"},
+    {"nom": "clients_livraison_finale", "description": "Remet au client le lien de la livraison finale. ACTION.", "methode": "POST", "chemin": "/projets/{id}/livraison", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "url": {"type": "string", "description": "Adresse web (https://…) du travail à montrer au client.", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "reversible", "entreprise": "venture_id"},
+    {"nom": "clients_lien_revoquer", "description": "Coupe le lien secret d'un projet : le client n'y a plus accès. ACTION.", "methode": "DELETE", "chemin": "/projets/{id}/lien", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "reversible", "entreprise": "venture_id"},
+    {"nom": "clients_projet_supprimer", "description": "Supprime un projet client que le client n'a pas accepté. ACTION destructive.", "methode": "DELETE", "chemin": "/projets/{id}", "params": {"id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true}, "venture_id": {"type": "string", "description": "Id de l'entreprise."}}, "action": true, "sensibilite": "destructif", "entreprise": "venture_id"}
   ]
 }
