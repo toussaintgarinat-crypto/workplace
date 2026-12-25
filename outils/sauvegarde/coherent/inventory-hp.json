@@ -597,6 +597,22 @@
         }
       ],
       "exclude": []
+    },
+    {
+      "id": "clients_clients_data",
+      "kind": "volume",
+      "source": "clients_clients_data",
+      "owners": [
+        {
+          "container": "workplace_clients",
+          "destination": "/data"
+        },
+        {
+          "container": "workplace_clients_public",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
     }
   ],
   "classified_mounts": [
@@ -2284,6 +2300,32 @@
           "source": "/var/lib/docker/volumes/forge_forge_qdrant/_data",
           "destination": "/qdrant/storage",
           "name": "forge_forge_qdrant"
+        }
+      ]
+    },
+    {
+      "container": "workplace_clients",
+      "running": true,
+      "image": "workplace/clients:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/clients_clients_data/_data",
+          "destination": "/data",
+          "name": "clients_clients_data"
+        }
+      ]
+    },
+    {
+      "container": "workplace_clients_public",
+      "running": true,
+      "image": "workplace/clients:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/clients_clients_data/_data",
+          "destination": "/data",
+          "name": "clients_clients_data"
         }
       ]
     }

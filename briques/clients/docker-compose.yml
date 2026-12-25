@@ -1,0 +1,47 @@
+# Deux services, une image, une base : la gestion (6330) reste privée, seule la page des
+# clients (6340) se publie sur internet.
+x-clients: &clients
+  build: .
+  image: workplace/clients:0.1.0   # tag épinglé
+  env_file:
+    # CLIENTS_KEY, CLIENTS_PUBLIC_URL, STRIPE_SECRET_KEY, CLIENTS_STRIPE_WEBHOOK_SECRET :
+    # viennent du .env racine, ne pas les redéclarer dans `environment` (env shadow).
+    - path: ../../.env
+      required: false
+  environment:
+    - CLIENTS_DB=/data/clients.db
+  extra_hosts:
+    - "host.docker.internal:host-gateway"   # adaptateur Forge (5700) sous Linux
+  volumes:
+    - clients_data:/data
+  restart: unless-stopped
+
+services:
+  clients:
+    <<: *clients
+    container_name: workplace_clients
+    ports:
+      - "6330:6330"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6330/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  clients-public:
+    <<: *clients
+    container_name: workplace_clients_public
+    # --no-access-log : le jeton d'un client est dans l'adresse, il ne doit pas être journalisé.
+    command: ["uvicorn", "public:app", "--host", "0.0.0.0", "--port", "6340", "--no-access-log"]
+    ports:
+      - "6340:6340"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6340/sante')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  clients_data:
