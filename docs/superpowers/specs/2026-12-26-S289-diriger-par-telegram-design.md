@@ -1,6 +1,6 @@
 # S289 — Diriger une entreprise depuis Telegram
 
-Statut : proposé le 2026-12-26, à valider.
+Statut : périmètre validé le 2026-12-26 (photos et PDF inclus).
 
 ## Intention
 
@@ -62,22 +62,25 @@ ferait payer plus cher et choisir moins bien.
 refusé, livrable validé, paiement reçu (carte, prélèvement), paiement refusé ou contesté. Un envoi
 raté n'empêche jamais l'action du client ; il est réessayé.
 
-**Lot 2 — Les PDF dans la conversation.** « Envoie-moi la facture 0003 » : le fichier arrive dans
-Telegram. Seulement les documents de l'entreprise active.
+**Lot 2 — Photos et fichiers, dans les deux sens** (ajouté à la demande du 2026-12-26).
+Une photo ou un fichier envoyé au bot de l'entreprise est gardé tel quel, son texte est lu, et il est
+rangé dans cette entreprise : l'assistant peut le retrouver, le lire et le renvoyer. « Envoie-moi la
+facture 0003 » : le PDF arrive dans Telegram. Jamais un document d'une autre entreprise. 20 Mo au plus
+à la réception. Le bot principal ne range pas de fichiers : il renvoie vers le bot de l'entreprise.
 
 **Lot 3 — Approuver au même endroit.** Les boutons d'approbation arrivent sur le bot de l'entreprise,
 avec les mêmes vérifications d'identité que sur le bot principal (approbateur explicite, chat privé).
+Les actions destructives, qui demandent un code, restent sur le bot principal.
 
 **Lot 4 — Argent et dossier.** Dépenses, recettes, prévisions, dossier de l'entreprise, pôles :
-`PORTEE` + `entreprise` au manifeste, un test de refus par route (objet d'une autre entreprise → 403).
+`PORTEE` + `entreprise` au manifeste (sans `venture_modifier`, qui peut écraser l'identité légale), un test de refus par route (objet d'une autre entreprise → 403).
 
 **Critère de réussite** : depuis le bot YOP, sans écran : note une dépense, reçois le PDF d'une
-facture, approuve un envoi ; et un message arrive quand le client de test accepte son devis.
+facture, envoie la photo d'un ticket et retrouve-la, approuve un envoi ; et un message arrive quand le client de test accepte son devis.
 
 **Hors sprint, dans l'ordre proposé**
-- S290 : envoyer photos et fichiers au bot, documents et justificatifs rangés par entreprise.
-- S291 : échéances URSSAF, TVA, CFE (il faudra ta périodicité de déclaration).
-- S292 : signature et courrier recommandé par entreprise.
+- S290 : échéances URSSAF, TVA, CFE (il faudra ta périodicité de déclaration).
+- S291 : signature et courrier recommandé par entreprise.
 
 ## Mes choix, à corriger au besoin
 - Messages d'alerte sur le bot de l'entreprise, pas par e-mail.
