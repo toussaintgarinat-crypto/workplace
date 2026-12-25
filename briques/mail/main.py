@@ -19,6 +19,7 @@ import hashlib
 import html
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -26,7 +27,7 @@ from typing import Optional
 import httpx
 from fastapi import Depends, FastAPI, Form, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 import domaine
@@ -47,6 +48,44 @@ API_KEYS = {k.strip() for k in os.getenv("API_KEYS", "").split(",") if k.strip()
 
 
 # ── Multi-tenant : la clé API identifie le PROPRIÉTAIRE (le tenant) ───────────
+def adresses_pro() -> set[str]:
+    """Adresses d'entreprise dont on sait envoyer (`MAIL_ADRESSES_PRO`, séparées par des virgules)."""
+    return {a.strip().lower() for a in os.getenv("MAIL_ADRESSES_PRO", "").split(",") if a.strip()}
+
+
+# S287 — vue cadrée (`X-Adresse`) : tout ce qui n'est pas listé ici est refusé.
+_OUVERT_CADRE = [(m, re.compile(c)) for m, c in (
+    ("GET", r"/(sante|config|comptes|mail|brouillons|filtres|static/purify\.min\.js)?"),
+    ("GET", r"/mail/[^/]+"), ("DELETE", r"/mail/[^/]+"),
+    ("POST", r"/mail/(sync|trier|resumer|brouillon|composer|supprimer-lot)"),
+    ("POST", r"/mail/[^/]+/(lu|deplacer)"), ("POST", r"/brouillons/[^/]+/envoyer"),
+)]
+
+
+@app.middleware("http")
+async def garder_le_cadre(request: Request, suite):
+    adresse = request.headers.get("x-adresse")
+    if adresse is not None:
+        if adresse.lower() not in adresses_pro():
+            return JSONResponse({"detail": "Adresse d'entreprise non configurée."}, 403)
+        if not any(m == request.method and c.fullmatch(request.url.path) for m, c in _OUVERT_CADRE):
+            return JSONResponse({"detail": "Fermé dans l'espace d'une entreprise."}, 403)
+    return await suite(request)
+
+
+def cadre(x_adresse: Optional[str] = Header(None)) -> str:
+    """L'adresse de la vue cadrée, ou "" (vue générale)."""
+    return x_adresse.lower() if isinstance(x_adresse, str) else ""
+
+
+def _message(tenant: str, message_id: str, adresse: str) -> dict | None:
+    """Le message, s'il est visible depuis ce cadre."""
+    msg = stockage.lire_message(tenant, message_id)
+    if msg and adresse and adresse not in msg["destinataires"].split():
+        return None
+    return msg
+
+
 def tenant_actuel(x_api_key: Optional[str] = Header(None),
                   authorization: Optional[str] = Header(None),
                   x_user_id: Optional[str] = Header(None)) -> str:
@@ -123,6 +162,7 @@ class ComposerEntree(BaseModel):
     sujet: str = ""        # objet souhaité (optionnel : l'assistant en propose un sinon)
     compte: str = ""       # adresse d'envoi (optionnel : auto si une seule boîte réelle)
     lang: str = "fr"
+    tel_quel: bool = False  # texte tapé à la main : ni correction ni mise en forme
 
 
 class MarquerEntree(BaseModel):
@@ -141,7 +181,8 @@ class SupprimerLotEntree(BaseModel):
 def _sync_compte(tenant: str, compte: dict, connus: set[str]) -> int:
     """Synchronise UNE boîte IMAP : récupère, tague (compte_id + adresse), enrichit, remplace sa
     part de cache. Lève si la connexion échoue (identifiants/serveur)."""
-    bruts = fournisseurs.Imap(compte).recuperer()
+    pro = sorted(adresses_pro())
+    bruts = fournisseurs.Imap(compte).recuperer(**({"adresses": pro} if pro else {}))
     for m in bruts:
         m["compte_id"] = compte["id"]
         m["compte"] = compte["utilisateur"]
@@ -197,8 +238,10 @@ def config(tenant: str = Depends(tenant_actuel)):
 
 # ── Comptes : connecter / lister / déconnecter ───────────────────────────────
 @app.get("/comptes")
-def lister_comptes(tenant: str = Depends(tenant_actuel)):
+def lister_comptes(tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """Liste les boîtes connectées (sans aucun secret)."""
+    if adresse:
+        return {"comptes": [{"id": "pro", "adresse": adresse, "hote": "redirection"}]}
     return {"comptes": [{"id": c["id"], "adresse": c["utilisateur"], "hote": c["host"],
                          "port": c["port"], "cree_le": c["cree_le"]}
                         for c in stockage.lister_comptes(tenant)]}
@@ -249,7 +292,8 @@ def sync(tenant: str = Depends(tenant_actuel)):
 # ── Lecture de la boîte unifiée ──────────────────────────────────────────────
 @app.get("/mail")
 def lister(non_lus: bool = False, categorie: str = "", compte: str = "", filtre: str = "",
-           limite: int = 50, tenant: str = Depends(tenant_actuel)):
+           limite: int = 50, tenant: str = Depends(tenant_actuel),
+           adresse: str = Depends(cadre)):
     """Liste la boîte UNIFIÉE (toutes adresses), triée par importance. Sync paresseuse au 1er appel.
 
     Filtres optionnels : `categorie` (facture, rendez_vous, personnel, notification, newsletter,
@@ -257,6 +301,11 @@ def lister(non_lus: bool = False, categorie: str = "", compte: str = "", filtre:
     PERSONNALISÉ, ex. un filtre par entreprise) qui applique ses mots-clés/expéditeur."""
     _assurer_cache(tenant)
     cat = domaine.normaliser_categorie(categorie) if categorie else ""
+    if adresse:  # « compte » et « filtre » sont sans objet : la vue est déjà une adresse
+        msgs = stockage.lister_messages(tenant, non_lus=non_lus, categorie=cat, limite=limite,
+                                        adresse=adresse)
+        return {"messages": msgs, "total": len(msgs), "categorie": cat or None, "compte": adresse,
+                "non_lus": sum(1 for m in msgs if not m.get("lu"))}
     if filtre:
         f = stockage.resoudre_filtre(tenant, filtre)   # par id OU par nom (ex. « Acme »)
         if not f:
@@ -275,7 +324,9 @@ def lister(non_lus: bool = False, categorie: str = "", compte: str = "", filtre:
 
 # ── Filtres personnalisés (ex. un filtre par entreprise) ─────────────────────
 @app.get("/filtres")
-def lister_filtres(tenant: str = Depends(tenant_actuel)):
+def lister_filtres(tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
+    if adresse:  # les filtres perso peuvent nommer des correspondants personnels
+        return {"filtres": []}
     return {"filtres": stockage.lister_filtres(tenant)}
 
 
@@ -299,10 +350,10 @@ def supprimer_filtre(filtre_id: str, tenant: str = Depends(tenant_actuel)):
 
 
 @app.get("/mail/{message_id}")
-def lire(message_id: str, tenant: str = Depends(tenant_actuel)):
+def lire(message_id: str, tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """Lit un message complet (avec corps). 404 si absent ou appartenant à un autre tenant."""
     _assurer_cache(tenant)
-    msg = stockage.lire_message(tenant, message_id)
+    msg = _message(tenant, message_id, adresse)
     if not msg:
         raise HTTPException(404, "Message introuvable.")
     return msg
@@ -335,11 +386,11 @@ def _agir_serveur(compte: dict | None, action) -> None:
 
 @app.post("/mail/{message_id}/lu")
 def marquer_lu(message_id: str, corps: MarquerEntree = MarquerEntree(),
-               tenant: str = Depends(tenant_actuel)):
+               tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """Marque un message comme LU (ou non lu si lu=false) — sur le serveur si la boîte est réelle,
     puis dans la boîte unifiée. ACTION : confirme=true requis (géré par le Cœur)."""
     _assurer_cache(tenant)
-    msg = stockage.lire_message(tenant, message_id)
+    msg = _message(tenant, message_id, adresse)
     if not msg:
         raise HTTPException(404, "Message introuvable.")
     compte = _compte_reel_du_message(tenant, msg)
@@ -349,14 +400,15 @@ def marquer_lu(message_id: str, corps: MarquerEntree = MarquerEntree(),
 
 
 @app.post("/mail/{message_id}/deplacer")
-def deplacer(message_id: str, corps: DeplacerEntree, tenant: str = Depends(tenant_actuel)):
+def deplacer(message_id: str, corps: DeplacerEntree, tenant: str = Depends(tenant_actuel),
+             adresse: str = Depends(cadre)):
     """DÉPLACE un message vers un dossier (ex. « Archive », « Travail ») — sur le serveur si la
     boîte est réelle, puis dans la boîte unifiée. ACTION : confirme=true requis (géré par le Cœur)."""
     dest = corps.dossier.strip()
     if not dest:
         raise HTTPException(400, "Donne le dossier de destination.")
     _assurer_cache(tenant)
-    msg = stockage.lire_message(tenant, message_id)
+    msg = _message(tenant, message_id, adresse)
     if not msg:
         raise HTTPException(404, "Message introuvable.")
     compte = _compte_reel_du_message(tenant, msg)
@@ -366,11 +418,11 @@ def deplacer(message_id: str, corps: DeplacerEntree, tenant: str = Depends(tenan
 
 
 @app.delete("/mail/{message_id}")
-def supprimer(message_id: str, tenant: str = Depends(tenant_actuel)):
+def supprimer(message_id: str, tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """SUPPRIME un message : mis à la CORBEILLE côté serveur (réversible) si la boîte est réelle,
     et retiré de la boîte unifiée. ACTION : confirme=true requis (géré par le Cœur)."""
     _assurer_cache(tenant)
-    msg = stockage.lire_message(tenant, message_id)
+    msg = _message(tenant, message_id, adresse)
     if not msg:
         raise HTTPException(404, "Message introuvable.")
     compte = _compte_reel_du_message(tenant, msg)
@@ -381,7 +433,8 @@ def supprimer(message_id: str, tenant: str = Depends(tenant_actuel)):
 
 
 @app.post("/mail/supprimer-lot")
-def supprimer_lot(corps: SupprimerLotEntree, tenant: str = Depends(tenant_actuel)):
+def supprimer_lot(corps: SupprimerLotEntree, tenant: str = Depends(tenant_actuel),
+                  adresse: str = Depends(cadre)):
     """Supprime PLUSIEURS messages en une fois (action groupée de l'UI — pas de bouton de
     suppression individuelle, décision produit S199). Réutilise la même logique que
     `supprimer` message par message ; un échec sur l'un n'empêche jamais les autres, chaque
@@ -389,7 +442,7 @@ def supprimer_lot(corps: SupprimerLotEntree, tenant: str = Depends(tenant_actuel
     _assurer_cache(tenant)
     resultats = []
     for mid in corps.message_ids:
-        msg = stockage.lire_message(tenant, mid)
+        msg = _message(tenant, mid, adresse)
         if not msg:
             resultats.append({"message_id": mid, "ok": False, "erreur": "Message introuvable."})
             continue
@@ -405,10 +458,10 @@ def supprimer_lot(corps: SupprimerLotEntree, tenant: str = Depends(tenant_actuel
 
 
 @app.post("/mail/trier")
-def trier(tenant: str = Depends(tenant_actuel)):
+def trier(tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """Renvoie la boîte unifiée regroupée par catégorie (factures, rdv, perso, notifs, newsletters)."""
     _assurer_cache(tenant)
-    msgs = stockage.lister_messages(tenant, limite=200)
+    msgs = stockage.lister_messages(tenant, limite=200, adresse=adresse)
     groupes = domaine.grouper_par_categorie(msgs)
     return {"groupes": {c: {"etiquette": resume._ETIQUETTES.get(c, c), "messages": v}
                         for c, v in groupes.items()},
@@ -416,20 +469,22 @@ def trier(tenant: str = Depends(tenant_actuel)):
 
 
 @app.post("/mail/resumer")
-async def resumer(corps: ResumerEntree = ResumerEntree(), tenant: str = Depends(tenant_actuel)):
+async def resumer(corps: ResumerEntree = ResumerEntree(), tenant: str = Depends(tenant_actuel),
+                  adresse: str = Depends(cadre)):
     """Digest de la boîte unifiée (LLM si dispo, repli factuel honnête sinon). Lecture seule."""
     _assurer_cache(tenant)
-    msgs = stockage.lister_messages(tenant, limite=200)
+    msgs = stockage.lister_messages(tenant, limite=200, adresse=adresse)
     return await resume.resumer(msgs, lang=corps.lang)
 
 
 # ── Brouillon de réponse (action, mais JAMAIS envoyé en v0.1.x) ──────────────
 @app.post("/mail/brouillon", status_code=201)
-async def brouillon(corps: BrouillonEntree, tenant: str = Depends(tenant_actuel)):
+async def brouillon(corps: BrouillonEntree, tenant: str = Depends(tenant_actuel),
+                    adresse: str = Depends(cadre)):
     """Prépare un brouillon de réponse à un message reçu. NE L'ENVOIE PAS (rangé dans les
     brouillons). L'envoi réel viendra en v0.2.0."""
     _assurer_cache(tenant)
-    msg = stockage.lire_message(tenant, corps.message_id)
+    msg = _message(tenant, corps.message_id, adresse)
     if not msg:
         raise HTTPException(404, "Message introuvable.")
     redige = await resume.rediger_brouillon(msg, corps.instruction, corps.lang)
@@ -439,14 +494,18 @@ async def brouillon(corps: BrouillonEntree, tenant: str = Depends(tenant_actuel)
     # On retient la boîte d'où la réponse partira (celle qui a reçu le message d'origine).
     enr = stockage.enregistrer_brouillon(
         tenant, en_reponse_a=corps.message_id, a=msg.get("de", ""), sujet=sujet,
-        corps=redige["corps"], compte=msg.get("compte", ""))
+        corps=redige["corps"], compte=msg.get("compte", ""),
+        # Un mail reçu sur une adresse pro : la réponse en repart, même depuis la vue générale.
+        identite=adresse or next((a for a in msg["destinataires"].split() if a in adresses_pro()), ""),
+        ref=msg["message_id"])
     return {"ok": True, "envoye": False, "brouillon": enr,
             "genere_par": redige["genere_par"], "note": redige.get("note", ""),
             "message": "Brouillon préparé (NON envoyé). Relis/ajuste-le, puis demande l'envoi."}
 
 
 @app.post("/mail/composer", status_code=201)
-async def composer(corps: ComposerEntree, tenant: str = Depends(tenant_actuel)):
+async def composer(corps: ComposerEntree, tenant: str = Depends(tenant_actuel),
+                   adresse: str = Depends(cadre)):
     """Compose un email NEUF (pas une réponse) : corrige la dictée, la met en forme en email
     classique et propose un objet, puis le RANGE en brouillon — NE L'ENVOIE PAS. L'utilisateur le
     relit/ajuste, puis demande l'envoi via mail_brouillon_envoyer.
@@ -455,31 +514,33 @@ async def composer(corps: ComposerEntree, tenant: str = Depends(tenant_actuel)):
     → l'envoi sera SIMULÉ honnête (rien ne part)."""
     if not corps.a.strip():
         raise HTTPException(422, "Précise le destinataire (a).")
-    redige = await resume.rediger_nouveau(corps.a, corps.dictee, corps.sujet, corps.lang)
+    redige = ({"sujet": corps.sujet, "corps": corps.dictee, "genere_par": "utilisateur"} if corps.tel_quel
+              else await resume.rediger_nouveau(corps.a, corps.dictee, corps.sujet, corps.lang))
 
     # Choix de la boîte d'envoi : explicite, sinon auto si une seule boîte réelle.
-    comptes = stockage.lister_comptes(tenant)
-    compte_addr = corps.compte.strip()
+    comptes = [] if adresse else stockage.lister_comptes(tenant)
+    compte_addr = "" if adresse else corps.compte.strip()
     if not compte_addr and len(comptes) == 1:
         compte_addr = comptes[0]["utilisateur"]
     note_envoi = ""
     if compte_addr and not any(c["utilisateur"] == compte_addr for c in comptes):
         raise HTTPException(404, f"Boîte « {compte_addr} » non connectée.")
-    if not compte_addr:
+    if not compte_addr and not adresse:
         note_envoi = ("Aucune boîte réelle ciblée : l'envoi sera SIMULÉ (rien ne partira). "
                       "Connecte une boîte ou précise « compte » pour un envoi réel.")
 
     enr = stockage.enregistrer_brouillon(
         tenant, en_reponse_a="", a=corps.a.strip(), sujet=redige["sujet"],
-        corps=redige["corps"], compte=compte_addr)
+        corps=redige["corps"], compte=compte_addr, identite=adresse)
     return {"ok": True, "envoye": False, "brouillon": enr,
             "genere_par": redige["genere_par"], "note": " ".join(filter(None, [redige.get("note", ""), note_envoi])),
             "message": "Brouillon préparé (NON envoyé). Relis/ajuste-le, puis demande l'envoi."}
 
 
 @app.get("/brouillons")
-def lister_brouillons(tenant: str = Depends(tenant_actuel)):
-    return {"brouillons": stockage.lister_brouillons(tenant)}
+def lister_brouillons(tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
+    return {"brouillons": [b for b in stockage.lister_brouillons(tenant)
+                           if not adresse or b["identite"] == adresse]}
 
 
 def _compte_du_brouillon(tenant: str, br: dict) -> dict | None:
@@ -494,17 +555,26 @@ def _compte_du_brouillon(tenant: str, br: dict) -> dict | None:
 
 @app.post("/brouillons/{brouillon_id}/envoyer")
 def envoyer_brouillon(brouillon_id: str, corps: EnvoiEntree = EnvoiEntree(),
-                      tenant: str = Depends(tenant_actuel)):
+                      tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
     """ENVOIE un brouillon validé (SMTP réel si la boîte est réelle, sinon envoi SIMULÉ honnête).
     On peut passer un `sujet`/`corps` « validé » qui remplace le brouillon avant l'envoi. ACTION à
     effet de bord réel : confirme=true requis (géré par le Cœur)."""
     br = stockage.lire_brouillon(tenant, brouillon_id)
-    if not br:
+    if not br or (adresse and br["identite"] != adresse):
         raise HTTPException(404, "Brouillon introuvable.")
     if br["statut"] == "envoye":
         raise HTTPException(409, "Ce brouillon a déjà été envoyé.")
     if corps.sujet is not None or corps.corps is not None:
         br = stockage.maj_brouillon(tenant, brouillon_id, sujet=corps.sujet, corps=corps.corps)
+    if br["identite"]:  # adresse d'entreprise : le relais, jamais la boîte perso
+        try:
+            envoi.envoyer_identite(de=br["identite"], a=br["a"], sujet=br["sujet"],
+                                   corps=br["corps"], ref=br["ref"])
+        except RuntimeError as e:
+            raise HTTPException(502, str(e)) from e
+        stockage.marquer_brouillon_envoye(tenant, brouillon_id)
+        return {"ok": True, "envoye": True, "mode": "reel", "de": br["identite"], "a": br["a"],
+                "message": f"Message envoyé à {br['a']} depuis {br['identite']}."}
     compte = _compte_du_brouillon(tenant, br)
     try:
         res = envoi.envoyer(compte, a=br["a"], sujet=br["sujet"], corps=br["corps"],
@@ -941,7 +1011,8 @@ _PAGE = r"""<!doctype html><html lang=fr><head><meta charset=utf-8>
   <input id=q class=search placeholder="Rechercher…" oninput=recharger()>
   <button class=btn onclick=synchroniser() title="Synchroniser">🔄</button>
   <button class=btn onclick=resumer()>✨ Résumé</button>
-  <button class="btn pri" onclick=ouvrirComptes()>⚙ Comptes</button>
+  <button class="btn pri" onclick=ouvrirNouveau()>✏️ Nouveau mail</button>
+  <button class=btn id=btnComptes onclick=ouvrirComptes()>⚙ Comptes</button>
 </div>
 <div class=filtres id=filtres></div>
 <div class=body>
@@ -997,6 +1068,17 @@ _PAGE = r"""<!doctype html><html lang=fr><head><meta charset=utf-8>
     </div>
     <label>Clé API <span class=muted>(vide en local)</span></label><input id=key class=fld placeholder="(vide)">
     <div class=row><button class="btn pri" onclick=connecter()>Connecter & synchroniser</button><span id=accres class=res></span></div>
+  </div>
+</div>
+
+<div class=modal id=mNouveau>
+  <div class=card>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3>Nouveau mail</h3><button class="btn sm" onclick=fermerNouveau()>✕</button></div>
+    <label>À</label><input id=nA class=fld type=email placeholder="nom@exemple.fr">
+    <label>Objet</label><input id=nSujet class=fld>
+    <label>Message</label><textarea id=nCorps></textarea>
+    <div class=row><button class="btn pri" id=nEnvoyer onclick=envoyerNouveau()>Envoyer</button><span id=nres class=res></span></div>
   </div>
 </div>
 
@@ -1272,6 +1354,28 @@ function preremplir(){
   document.getElementById('port').value=993;
   document.getElementById('smtpport').value=587;
   aide.style.display='block'; aide.innerHTML=p.aide+' <span class=muted>Les serveurs ont été remplis pour toi.</span>';
+}
+
+// ── Nouveau mail ────────────────────────────────────────────────────────────
+function ouvrirNouveau(){document.getElementById('mNouveau').classList.add('on');document.getElementById('nA').focus();}
+function fermerNouveau(){document.getElementById('mNouveau').classList.remove('on');}
+async function envoyerNouveau(){
+  const g=id=>document.getElementById(id), res=g('nres'), bouton=g('nEnvoyer');
+  const a=g('nA').value.trim(), sujet=g('nSujet').value.trim(), texte=g('nCorps').value;
+  if(!a||!sujet||!texte.trim()){res.textContent='Remplis le destinataire, l’objet et le message.';return;}
+  if(!confirm('Envoyer ce mail à '+a+' ?'))return;
+  bouton.disabled=true;res.textContent='Envoi…';
+  try{
+    const c=await fetch(API+'/mail/composer',{method:'POST',headers:entetes(),
+      body:JSON.stringify({a,sujet,dictee:texte,tel_quel:true})});
+    const br=await c.json();
+    if(!c.ok){res.textContent='❌ '+(br.detail||'Échec.');return;}
+    const r=await fetch(API+'/brouillons/'+br.brouillon.id+'/envoyer',{method:'POST',headers:entetes(),body:'{}'});
+    const j=await r.json();
+    if(!r.ok){res.textContent='❌ '+(j.detail||'Échec.');return;}
+    res.textContent='✅ '+j.message;   // « simulé » est dit tel quel par la brique
+    ['nA','nSujet','nCorps'].forEach(i=>g(i).value='');
+  }finally{bouton.disabled=false;}
 }
 
 // ── Filtres personnalisés (ex. un par entreprise) ───────────────────────────

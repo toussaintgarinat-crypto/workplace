@@ -23,6 +23,11 @@ LIBRES = frozenset({"recherche_web"})
 AGENDA = frozenset({"agenda_consulter", "agenda_creer_evenement", "agenda_deplacer_evenement",
                     "agenda_definir_rappels", "agenda_supprimer_evenement"})
 
+# Ouverts seulement si l'entreprise a son adresse mail ; la brique mail cadre sur elle (`X-Adresse`).
+MAIL = frozenset({"mail_lister", "mail_lire", "mail_resumer", "mail_trier", "mail_brouillon_repondre",
+                  "mail_composer", "mail_brouillon_envoyer", "mail_marquer_lu", "mail_deplacer",
+                  "mail_supprimer"})
+
 
 class Indisponible(RuntimeError):
     """Forge ne répond pas : on ne devine pas les entreprises."""
@@ -37,7 +42,7 @@ def _charger() -> dict:
 
 
 def reglage(venture_id: str) -> dict:
-    return {"agenda": "occupe", "calendrier_id": None, **_charger().get(venture_id, {})}
+    return {"agenda": "occupe", "calendrier_id": None, "mail": None, **_charger().get(venture_id, {})}
 
 
 def definir(venture_id: str, **champs) -> dict:
@@ -65,8 +70,8 @@ async def lister(registre) -> list[dict]:
     except (httpx.HTTPError, ValueError) as e:
         raise Indisponible(f"Forge injoignable : {type(e).__name__}") from e
     lignes = data.get("resultats", []) if isinstance(data, dict) else data
-    return [{"id": v["id"], "nom": v.get("nom") or "?", "agenda": reglage(v["id"])["agenda"]}
-            for v in lignes]
+    return [{"id": v["id"], "nom": v.get("nom") or "?", "agenda": reglage(v["id"])["agenda"],
+             "mail": reglage(v["id"])["mail"]} for v in lignes]
 
 
 def refus() -> str:
@@ -78,7 +83,9 @@ def outils_autorises(registre) -> set:
 
     forge = {n for n, c in outils._capacites_dynamiques(registre).items()
              if c.get("brique") == "forge" and c.get("entreprise")}
-    return forge | LIBRES | AGENDA
+    active = ACTIVE.get()
+    mail = MAIL if active and reglage(active["id"])["mail"] else frozenset()
+    return forge | LIBRES | AGENDA | mail
 
 
 def filtrer_specs(specs: list, registre) -> list:

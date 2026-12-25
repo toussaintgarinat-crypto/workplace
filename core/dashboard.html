@@ -681,6 +681,10 @@
             <option value="detail">Détail</option>
             <option value="rien">Rien</option>
           </select>
+          <div style="margin-top:6px">Adresse mail :
+            <input type="email" id="asst-ent-mail" placeholder="contact@…" autocomplete="off"
+              onchange="reglerMailEntreprise(this.value)"></div>
+          <button type="button" class="btn ghost" id="asst-ent-mails" hidden onclick="switchVue('mail')">✉ Ses mails</button>
         </div>
         <input type="text" class="asst-search" id="asst-search" placeholder="Rechercher une conversation…" oninput="filtrerConversations()" autocomplete="off">
         <div class="asst-scroll">
@@ -925,8 +929,8 @@
   <!-- VUE MAIL -->
   <div class="view" id="vue-mail">
     <div class="topbar">
-      <h2>Mail<span class="aide" tabindex="0">i<span class="aide-txt">Ta boîte de réception. L'assistant peut t'aider à lire, trier tes mails et préparer des réponses — qu'il n'envoie qu'après ton accord.</span></span></h2>
-      <a class="btn ghost" href="/mail-app/" target="_blank" rel="noopener">Ouvrir dans un onglet ↗</a>
+      <h2><span id="mail-titre">Mail</span><span class="aide" tabindex="0">i<span class="aide-txt">Ta boîte de réception. L'assistant peut t'aider à lire, trier tes mails et préparer des réponses — qu'il n'envoie qu'après ton accord.</span></span></h2>
+      <a class="btn ghost" id="mail-onglet" href="/mail-app/" target="_blank" rel="noopener">Ouvrir dans un onglet ↗</a>
     </div>
     <div class="panel" style="padding:0;overflow:hidden">
       <iframe id="mail-iframe" title="Mail"
@@ -1589,6 +1593,8 @@ function majModeEntreprise() {
   tag.textContent = e ? 'Tu travailles dans : ' + e.nom : '';
   document.getElementById('asst-ent-reglage').hidden = !e;
   if (e) document.getElementById('asst-ent-agenda').value = e.agenda || 'occupe';
+  if (e) document.getElementById('asst-ent-mail').value = e.mail || '';
+  document.getElementById('asst-ent-mails').hidden = !(e && e.mail);
   ['asst-sec-projets', 'btn-fichier', 'btn-ameliorer', 'chip-cible', 'panel-dossiers'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.visibility = e ? 'hidden' : '';
@@ -1609,6 +1615,16 @@ async function reglerAgendaEntreprise(mode) {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agenda: mode }) });
   if (r.ok) CONV_ENTREPRISE.agenda = mode;
   else { ajouterBulle('assistant', '⚠ Réglage non enregistré.'); majModeEntreprise(); }
+}
+
+async function reglerMailEntreprise(valeur) {
+  const e = CONV_ENTREPRISE;
+  if (!e) return;
+  const r = await fetch('/assistant/entreprises/' + encodeURIComponent(e.id), {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mail: valeur }) });
+  if (r.ok) e.mail = (await r.json()).mail;
+  else ajouterBulle('assistant', '⚠ Adresse non enregistrée.');
+  majModeEntreprise();
 }
 
 function badgeSurface(s) {
@@ -2012,11 +2028,16 @@ function chargerForge() {
 // rendue via le proxy /mail-app/* du Cœur (même origine, session déjà posée), donc PAR
 // PERSONNE — PAS l'URL brute de la brique (qui retomberait sur le tenant « public » partagé
 // par tout le foyer). L'URL brute reste utilisée pour le lien « Ouvrir dans un onglet ».
-let mailCharge = false;
+// S287 : dans une entreprise qui a son adresse, l'onglet ne montre que ses mails.
+let mailSource = '';
 function chargerMail() {
-  if (mailCharge) return;
+  const e = CONV_ENTREPRISE;
+  const src = e && e.mail ? '/mail-app/e/' + encodeURIComponent(e.id) + '/' : '/mail-app/';
+  if (src === mailSource) return;
   const f = document.getElementById('mail-iframe');
-  if (f) { f.src = '/mail-app/'; mailCharge = true; }
+  if (f) { f.src = urlSure(src); mailSource = src; }
+  document.getElementById('mail-titre').textContent = e && e.mail ? 'Mail · ' + e.nom : 'Mail';
+  document.getElementById('mail-onglet').href = urlSure(src);
 }
 
 // ── Agenda ──────────────────────────────────────────────────────────────────

@@ -4,6 +4,7 @@ Assistant : chat, conversations, projets, config, briefing, pouls, rappels.
 """
 import os
 import json
+import re
 import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -185,14 +186,24 @@ async def assistant_entreprises():
 
 @router.patch("/assistant/entreprises/{venture_id}", tags=["assistant"], dependencies=_SESSION)
 async def assistant_entreprise_regler(venture_id: str, corps: dict):
-    """Ce qu'une entreprise voit des autres agendas : `occupe`, `detail` ou `rien`."""
-    mode = corps.get("agenda")
-    if mode not in entreprises.AGENDA_MODES:
-        raise HTTPException(400, "'agenda' doit être occupe, detail ou rien.")
+    """Réglages d'une entreprise : `agenda` (occupe, detail ou rien : ce qu'elle voit des autres)
+    et `mail` (son adresse, vide pour la retirer)."""
+    champs = {}
+    if "agenda" in corps:
+        if corps["agenda"] not in entreprises.AGENDA_MODES:
+            raise HTTPException(400, "'agenda' doit être occupe, detail ou rien.")
+        champs["agenda"] = corps["agenda"]
+    if "mail" in corps:
+        adresse = str(corps["mail"] or "").strip().lower()
+        if adresse and not re.fullmatch(r"[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+", adresse):
+            raise HTTPException(400, "Adresse mail invalide.")
+        champs["mail"] = adresse or None
+    if not champs:
+        raise HTTPException(400, "Rien à régler.")
     connues = (await assistant_entreprises())["entreprises"]
     if not any(v["id"] == venture_id for v in connues):
         raise HTTPException(404, "Entreprise inconnue.")
-    return {"ok": True, **entreprises.definir(venture_id, agenda=mode)}
+    return {"ok": True, **entreprises.definir(venture_id, **champs)}
 
 
 @router.post("/assistant/chat", tags=["assistant"])

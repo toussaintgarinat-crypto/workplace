@@ -16,9 +16,10 @@ puisse pas usurper un autre utilisateur en trafiquant sa requête.
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
+import entreprises
 import orchestrateur
 import outils_communs
 from etat import registre
@@ -41,6 +42,37 @@ def _entetes(request: Request) -> dict:
     return entetes
 
 
+# ── Espace d'une entreprise (S287) : la même page, cadrée sur son adresse ──
+# Déclaré AVANT le proxy générique, qui attraperait « e/… ».
+_SANS_REGLAGES = "<style>#btnComptes,#filtres .add,#fCompte{display:none!important}</style>"
+
+
+def _adresse(venture_id: str) -> str:
+    adresse = entreprises.reglage(venture_id)["mail"]
+    if not adresse:
+        raise HTTPException(404, "Cette entreprise n'a pas d'adresse mail.")
+    return adresse
+
+
+@router.get(_PREFIXE + "/e/{venture_id}/", response_class=HTMLResponse)
+async def mail_entreprise_racine(venture_id: str, request: Request):
+    adresse = _adresse(venture_id)
+    prefixe = f"{_PREFIXE}/e/{venture_id}"
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        r = await client.get(f"{_base()}/", headers={**_entetes(request), "X-Adresse": adresse})
+    page = (r.text
+            .replace('src="/static/purify.min.js"', f'src="{prefixe}/static/purify.min.js"', 1)
+            .replace("</head>", f"<script>window.MAIL_API_BASE='{prefixe}';</script>"
+                                f"{_SANS_REGLAGES}</head>", 1))
+    return HTMLResponse(page, status_code=r.status_code)
+
+
+@router.api_route(_PREFIXE + "/e/{venture_id}/{chemin:path}",
+                  methods=["GET", "POST", "DELETE", "PATCH", "PUT"])
+async def mail_entreprise_proxy(venture_id: str, chemin: str, request: Request):
+    return await _relayer(chemin, request, {"X-Adresse": _adresse(venture_id)})
+
+
 @router.get(_PREFIXE + "/", response_class=HTMLResponse)
 async def mail_app_racine(request: Request):
     """Page mail, avec `MAIL_API_BASE` posé pour que TOUS ses appels passent par ce proxy."""
@@ -55,11 +87,15 @@ async def mail_app_racine(request: Request):
 @router.api_route(_PREFIXE + "/{chemin:path}", methods=["GET", "POST", "DELETE", "PATCH", "PUT"])
 async def mail_app_proxy(chemin: str, request: Request):
     """Proxy générique du reste des routes mail (API + `/static/purify.min.js`)."""
+    return await _relayer(chemin, request, {})
+
+
+async def _relayer(chemin: str, request: Request, cadre: dict) -> Response:
     corps = await request.body()
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         r = await client.request(
             request.method, f"{_base()}/{chemin}",
-            params=request.query_params, headers=_entetes(request),
+            params=request.query_params, headers={**_entetes(request), **cadre},
             content=corps or None,
         )
     return Response(content=r.content, status_code=r.status_code,

@@ -92,7 +92,7 @@ class Mock:
 
     nom = "mock"
 
-    def recuperer(self, dossier: str = "INBOX", limite: int = 50) -> list[dict]:
+    def recuperer(self, dossier: str = "INBOX", limite: int = 50, adresses=()) -> list[dict]:
         msgs = [dict(m, source="simule") for m in _SEED if m["dossier"] == dossier]
         return msgs[:limite]
 
@@ -126,6 +126,12 @@ def _decoder_partie(part: email.message.Message) -> str:
             part.get_content_charset() or "utf-8", "replace")
     except Exception:  # noqa: BLE001 — une partie tordue ne doit pas casser le message
         return ""
+
+
+def _destinataires(msg: email.message.Message) -> str:
+    """Adresses de To et Cc, en minuscules, séparées par des espaces."""
+    bruts = [str(v) for champ in ("To", "Cc") for v in msg.get_all(champ, [])]
+    return " ".join(a.lower() for _, a in email.utils.getaddresses(bruts) if a)
 
 
 def _strip_tags(html: str) -> str:
@@ -184,7 +190,7 @@ class Imap:
         m.login(self.utilisateur, self._mdp)
         return m
 
-    def recuperer(self, dossier: str = "INBOX", limite: int = 50) -> list[dict]:
+    def recuperer(self, dossier: str = "INBOX", limite: int = 50, adresses=()) -> list[dict]:
         m = self._connecter()
         try:
             m.select(dossier, readonly=True)  # READ-ONLY : lire ne modifie jamais la boîte
@@ -195,6 +201,13 @@ class Imap:
             if typ != "OK":
                 return []
             uids = data[0].split()[-limite:]  # les plus récents
+            # S287 : le courrier d'une entreprise ne doit pas disparaître sous le courrier perso.
+            for adresse in adresses:
+                for champ in ("TO", "CC"):
+                    typ, trouves = m.uid("search", None, champ, f'"{adresse}"')
+                    if typ == "OK" and trouves[0]:
+                        uids += [u for u in trouves[0].split()[-limite:] if u not in uids]
+            uids.sort(key=int)
             out: list[dict] = []
             for uid in reversed(uids):
                 typ, fetched = m.uid("fetch", uid, "(BODY.PEEK[] FLAGS)")  # PEEK = ne pose pas \Seen
@@ -213,6 +226,8 @@ class Imap:
                     "de": adresse,
                     "de_nom": nom or adresse,
                     "sujet": _decoder(msg.get("Subject")),
+                    "destinataires": _destinataires(msg),
+                    "message_id": (msg.get("Message-ID") or "").strip(),
                     "date": _date_iso(msg.get("Date")),
                     "extrait": extrait,
                     "corps": corps,

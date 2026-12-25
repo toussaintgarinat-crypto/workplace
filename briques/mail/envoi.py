@@ -13,6 +13,7 @@ jamais loggé ni renvoyé.
 """
 from __future__ import annotations
 
+import os
 import smtplib
 from email.message import EmailMessage
 
@@ -75,3 +76,18 @@ def envoyer(compte: dict | None, *, a: str, sujet: str, corps: str,
                            "(vérifie le serveur SMTP et le mot de passe d'application).") from e
     return {"envoye": True, "mode": "reel", "de": de,
             "message": f"Réponse envoyée à {a} depuis {de}."}
+
+
+def envoyer_identite(*, de: str, a: str, sujet: str, corps: str, ref: str = "") -> None:
+    """Envoie depuis une adresse d'entreprise (S287) par le relais Resend. Aucun repli : ni
+    envoi simulé, ni départ depuis une autre boîte. Lève `RuntimeError`."""
+    cle = os.getenv("RESEND_API_KEY", "").strip()
+    if not cle:
+        raise RuntimeError(f"Envoi depuis {de} impossible : RESEND_API_KEY n'est pas configurée.")
+    msg = _construire(de, a, sujet, corps, ref)
+    try:
+        with smtplib.SMTP_SSL("smtp.resend.com", 465, timeout=30) as s:
+            s.login("resend", cle)
+            s.send_message(msg)
+    except Exception as e:  # noqa: BLE001 — jamais la clé ni la trace brute
+        raise RuntimeError(f"Envoi depuis {de} refusé par le relais ({type(e).__name__}).") from e

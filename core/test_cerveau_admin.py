@@ -128,7 +128,8 @@ LISTE_BLANCHE = {
         ("POST", "/agenda/calendriers/{calendar_id}/etiquettes"),
         ("PATCH", "/agenda/etiquettes/{label_id}"), ("DELETE", "/agenda/etiquettes/{label_id}")]},
     **{(m, f"/{p}/{{chemin:path}}"): _SESSION
-       for p in ("mail-app", "studio-app", "atelier-images-video-app", "atelier-veille-app")
+       for p in ("mail-app", "mail-app/e/{venture_id}", "studio-app", "atelier-images-video-app",
+                 "atelier-veille-app")
        for m in ("POST", "PUT", "PATCH", "DELETE")},
 }
 

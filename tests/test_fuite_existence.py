@@ -117,6 +117,14 @@ JUSTIFIES: dict[tuple[str, str], str] = {
      'raise HTTPException(status_code=403, detail="Forbidden")'):
         "filtre de LISTE par pôle/venture : un pôle inexistant et un pôle d'autrui "
         "échouent tous deux sur le test d'appartenance, même code",
+    # — Vue cadrée d'une entreprise (S287) : décidé sur l'en-tête et le motif de route, avant
+    #   toute lecture ; un identifiant connu ou inconnu reçoit la même réponse —
+    ("briques/mail/main.py",
+     'return JSONResponse({"detail": "Adresse d\'entreprise non configurée."}, 403)'):
+        "porte sur l'adresse demandée par le Cœur, pas sur une ressource",
+    ("briques/mail/main.py",
+     'return JSONResponse({"detail": "Fermé dans l\'espace d\'une entreprise."}, 403)'):
+        "route entière fermée dans la vue cadrée, identifiant non consulté",
 }
 
 

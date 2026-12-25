@@ -75,6 +75,9 @@ def _entetes_brique(brique: str) -> dict:
     entetes.update(orchestrateur.entetes_brique(brique))
     if brique.lower() in BRIQUES_PAR_PERSONNE:
         entetes.update(contexte_tenant.entetes_par_personne())
+    active = entreprises.ACTIVE.get()
+    if brique.lower() == "mail" and active:  # S287 : sans adresse réglée, la brique refuse
+        entetes["X-Adresse"] = entreprises.reglage(active["id"])["mail"] or "aucune"
     return entetes
 
 

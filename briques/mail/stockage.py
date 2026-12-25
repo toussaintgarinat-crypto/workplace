@@ -125,7 +125,7 @@ def init() -> None:
 
         # Messages : ajoute les colonnes de tag par compte si elles manquent (DB v0.1.0).
         cols_msg = _colonnes(c, "messages")
-        for col in ("compte_id", "compte", "corps_html"):
+        for col in ("compte_id", "compte", "corps_html", "destinataires", "message_id"):
             if col not in cols_msg:
                 c.execute(f"ALTER TABLE messages ADD COLUMN {col} TEXT")
 
@@ -136,7 +136,11 @@ def init() -> None:
                 c.execute(f"ALTER TABLE comptes ADD COLUMN {col} {typ}")
 
         # Brouillons : provenance (compte) + cycle de vie d'envoi (v0.2.0) si elles manquent.
+        # S287 : adresse d'entreprise d'où partir, et Message-ID d'origine (fil de discussion).
         cols_br = _colonnes(c, "brouillons")
+        for col in ("identite", "ref"):
+            if col not in cols_br:
+                c.execute(f"ALTER TABLE brouillons ADD COLUMN {col} TEXT")
         for col, typ in (("compte_id", "TEXT"), ("compte", "TEXT"),
                          ("statut", "TEXT"), ("envoye_le", "TEXT")):
             if col not in cols_br:
@@ -224,13 +228,13 @@ def _inserer(c: sqlite3.Connection, tenant: str, messages: list[dict], now: str)
     for m in messages:
         c.execute(
             "INSERT INTO messages (id, tenant, compte_id, compte, uid, de, de_nom, sujet, date, "
-            "extrait, corps, corps_html, lu, dossier, categorie, score, source, recu_le) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "extrait, corps, corps_html, lu, dossier, categorie, score, source, recu_le, "
+            "destinataires, message_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (_id(), tenant, m.get("compte_id"), m.get("compte", ""), str(m.get("id", "")),
              m.get("de", ""), m.get("de_nom", ""), m.get("sujet", ""), m.get("date", ""),
              m.get("extrait", ""), m.get("corps", ""), m.get("corps_html", ""), 1 if m.get("lu") else 0,
              m.get("dossier", "INBOX"), m.get("categorie", ""), int(m.get("score", 0)),
-             m.get("source", ""), now))
+             m.get("source", ""), now, m.get("destinataires", ""), m.get("message_id", "")))
 
 
 def remplacer_messages(tenant: str, messages: list[dict]) -> int:
@@ -259,7 +263,8 @@ def _msg_dict(r: sqlite3.Row, *, avec_corps: bool = False) -> dict:
     d = {"id": r["id"], "compte": r["compte"] or "", "uid": r["uid"], "de": r["de"],
          "de_nom": r["de_nom"], "sujet": r["sujet"], "date": r["date"], "extrait": r["extrait"],
          "lu": bool(r["lu"]), "dossier": r["dossier"], "categorie": r["categorie"],
-         "score": r["score"], "source": r["source"]}
+         "score": r["score"], "source": r["source"],
+         "destinataires": r["destinataires"] or "", "message_id": r["message_id"] or ""}
     if avec_corps:
         d["corps"] = r["corps"]
         d["corps_html"] = (r["corps_html"] if "corps_html" in r.keys() else "") or ""
@@ -267,7 +272,7 @@ def _msg_dict(r: sqlite3.Row, *, avec_corps: bool = False) -> dict:
 
 
 def lister_messages(tenant: str, *, non_lus: bool = False, categorie: str = "", compte: str = "",
-                    limite: int = 50) -> list[dict]:
+                    limite: int = 50, adresse: str = "") -> list[dict]:
     """Boîte unifiée du tenant, triée par score (importance) puis date décroissante.
 
     Filtres optionnels cumulables : `non_lus`, `categorie` (facture, rendez_vous, personnel,
@@ -282,6 +287,9 @@ def lister_messages(tenant: str, *, non_lus: bool = False, categorie: str = "", 
     if compte:
         sql += " AND compte=?"
         args.append(compte)
+    if adresse:  # S287 : l'adresse EXACTE parmi les destinataires, jamais une sous-chaîne
+        sql += " AND instr(' ' || COALESCE(destinataires, '') || ' ', ?) > 0"
+        args.append(f" {adresse} ")
     sql += " ORDER BY score DESC, date DESC LIMIT ?"
     args.append(limite)
     with _conn() as c:
@@ -340,14 +348,16 @@ def deplacer_message(tenant: str, message_id: str, dossier: str) -> dict | None:
 
 # ── Brouillons (préparés ; envoyés sur validation en v0.2.0) ─────────────────
 def enregistrer_brouillon(tenant: str, *, en_reponse_a: str, a: str, sujet: str, corps: str,
-                          compte_id: str | None = None, compte: str = "") -> dict:
+                          compte_id: str | None = None, compte: str = "",
+                          identite: str = "", ref: str = "") -> dict:
     """Range un brouillon (statut « brouillon »). `compte`/`compte_id` = la boîte d'où il PARTIRA
     (celle qui a reçu le message d'origine), pour envoyer depuis la bonne adresse."""
     bid = _id()
     with _conn() as c:
         c.execute("INSERT INTO brouillons (id, tenant, en_reponse_a, compte_id, compte, a, sujet, "
-                  "corps, statut, cree_le) VALUES (?,?,?,?,?,?,?,?,'brouillon',?)",
-                  (bid, tenant, en_reponse_a, compte_id, compte, a, sujet, corps, _maintenant()))
+                  "corps, statut, cree_le, identite, ref) VALUES (?,?,?,?,?,?,?,?,'brouillon',?,?,?)",
+                  (bid, tenant, en_reponse_a, compte_id, compte, a, sujet, corps, _maintenant(),
+                   identite, ref))
         r = c.execute("SELECT * FROM brouillons WHERE id=?", (bid,)).fetchone()
     return _brouillon_dict(r)
 
@@ -355,7 +365,8 @@ def enregistrer_brouillon(tenant: str, *, en_reponse_a: str, a: str, sujet: str,
 def _brouillon_dict(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "en_reponse_a": r["en_reponse_a"], "compte_id": r["compte_id"],
             "compte": r["compte"] or "", "a": r["a"], "sujet": r["sujet"], "corps": r["corps"],
-            "statut": r["statut"] or "brouillon", "cree_le": r["cree_le"], "envoye_le": r["envoye_le"]}
+            "statut": r["statut"] or "brouillon", "cree_le": r["cree_le"], "envoye_le": r["envoye_le"],
+            "identite": r["identite"] or "", "ref": r["ref"] or ""}
 
 
 def lire_brouillon(tenant: str, brouillon_id: str) -> dict | None:
