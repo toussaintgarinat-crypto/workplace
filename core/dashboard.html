@@ -1613,8 +1613,9 @@ async function reglerAgendaEntreprise(mode) {
 
 function badgeSurface(s) {
   s = s || 'web';
-  const ico = s === 'telegram' ? '💬' : '🖥';
-  return '<span class="conv-surf ' + (s === 'telegram' ? 'telegram' : 'web') + '">' + escHtml(ico) + '</span>';
+  const tg = s.startsWith('telegram');   // S287 : « telegram-<entreprise> » aussi
+  const ico = tg ? '💬' : '🖥';
+  return '<span class="conv-surf ' + (tg ? 'telegram' : 'web') + '">' + escHtml(ico) + '</span>';
 }
 async function chargerSidebarAssistant() {
   await Promise.all([chargerEntreprises(), chargerProjetsSidebar(), chargerConversations()]);

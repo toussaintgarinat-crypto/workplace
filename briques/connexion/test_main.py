@@ -480,3 +480,10 @@ def test_cles_api_variable_presente_mais_vide_ne_replie_pas(monkeypatch):
     monkeypatch.setenv("CONNEXION_API_KEYS", "")
     monkeypatch.setenv("API_KEYS", "k9")
     assert main._lire_cles_api() == set()
+
+
+def test_webhook_refuse_pour_un_bot_d_entreprise(monkeypatch):
+    # S287 lot 2 : le contrôle du secret ne couvre que « telegram » — polling seulement.
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", "vA:2:aaa")
+    r = client.post("/webhook/telegram-vA", json={"message": {"chat": {"id": 1}, "text": "x"}})
+    assert r.status_code == 404

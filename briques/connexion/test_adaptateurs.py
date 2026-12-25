@@ -279,3 +279,31 @@ def test_telegram_webhook_secret_temps_constant(monkeypatch):
     assert ad.verifier_webhook({}, b"") is False                       # en-tête absent
     assert ad.verifier_webhook({"X-Telegram-Bot-Api-Secret-Token": "ééé"}, b"") is False
     assert appels and all(t == (bytes, bytes) for t in appels)
+
+
+# ── S287 lot 2 : un bot par entreprise ─────────────────────────────────────────
+def test_bots_entreprises_lus_de_l_env(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:principal")
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", " vA:2:aaa , vB:3:bbb ")
+    bots = A.bots_entreprises()
+    assert list(bots) == ["telegram-vA", "telegram-vB"]
+    assert bots["telegram-vA"].entreprise == "vA" and bots["telegram-vA"]._token() == "2:aaa"
+    assert A.obtenir("telegram-vB")._api("getMe") == "https://api.telegram.org/bot3:bbb/getMe"
+    assert A.obtenir("telegram").entreprise is None
+    assert A.obtenir("telegram-inconnu") is None
+
+
+def test_bots_entreprises_entrees_refusees(monkeypatch, caplog):
+    # mal formée, jeton du principal, jeton en double, structure en double
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:principal")
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES",
+                       "nimporte,vX:,vA:1:principal,vB:2:secretb,vC:2:secretb,vB:3:autre")
+    assert list(A.bots_entreprises()) == ["telegram-vB"]
+    assert "secretb" not in caplog.text and "principal:" not in caplog.text
+    assert "1:principal" not in caplog.text and "3:autre" not in caplog.text
+
+
+def test_un_offset_par_bot(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", "vA:2:aaa")
+    assert A.obtenir("telegram")._fichier_offset() == "telegram_offset.json"
+    assert A.obtenir("telegram-vA")._fichier_offset() == "telegram_offset_vA.json"

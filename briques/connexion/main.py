@@ -179,7 +179,8 @@ async def webhook_verif(reseau: str, request: Request):
 async def webhook(reseau: str, request: Request):
     """Réception d'un message entrant signé → relais à l'assistant. Auth = SIGNATURE du réseau."""
     ad = adaptateurs.obtenir(reseau)
-    if ad is None:
+    # Bots d'entreprise : relève seulement (le secret de webhook ne couvre que « telegram »).
+    if ad is None or getattr(ad, "entreprise", None):
         raise HTTPException(404, f"Réseau inconnu : {reseau}")
     corps = await request.body()
     if not ad.verifier_webhook(dict(request.headers), corps):

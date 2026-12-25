@@ -20,7 +20,9 @@ qu'aucun fournisseur n'est branché).
 import hashlib
 import hmac
 import json
+import logging
 import os
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -36,6 +38,8 @@ except Exception:  # noqa: BLE001 — dépendance optionnelle, repli honnête
 import appareils
 import correspondance
 import stockage
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -114,8 +118,18 @@ class Telegram(Adaptateur):
     (on tire les messages par `getUpdates`). Sait aussi recevoir un webhook signé."""
     nom = "telegram"
 
+    def __init__(self, entreprise: Optional[str] = None, jeton: Optional[str] = None):
+        # S287 lot 2 : un bot dédié à une entreprise ; sans argument, le bot principal.
+        self.entreprise = entreprise
+        self._jeton = jeton
+        if entreprise:
+            self.nom = f"telegram-{entreprise}"
+
     def _token(self) -> Optional[str]:
-        return os.getenv("TELEGRAM_BOT_TOKEN") or None
+        return self._jeton or os.getenv("TELEGRAM_BOT_TOKEN") or None
+
+    def _fichier_offset(self) -> str:
+        return f"telegram_offset_{self.entreprise}.json" if self.entreprise else "telegram_offset.json"
 
     def configure(self) -> bool:
         return bool(self._token())
@@ -208,7 +222,7 @@ class Telegram(Adaptateur):
     async def recuperer(self) -> list:
         if not self.configure():
             return []
-        offset = stockage.lire_json("telegram_offset.json", {}).get("offset", 0)
+        offset = stockage.lire_json(self._fichier_offset(), {}).get("offset", 0)
         async with httpx.AsyncClient(timeout=30) as c:
             r = await c.get(self._api("getUpdates"), params={
                 "offset": offset, "timeout": 0,
@@ -223,7 +237,7 @@ class Telegram(Adaptateur):
             if cb:
                 entrants.append(cb)
         if dernier != offset:
-            stockage.ecrire_json("telegram_offset.json", {"offset": dernier})
+            stockage.ecrire_json(self._fichier_offset(), {"offset": dernier})
         return entrants
 
     async def envoyer(self, id_externe: str, texte: str) -> bool:
@@ -451,5 +465,31 @@ def disponibles() -> list:
     return [n for n in ordre() if REGISTRE[n].configure()]
 
 
+_STRUCTURE = re.compile(r"[A-Za-z0-9_-]{1,48}")
+_JETON = re.compile(r"[0-9]+:[A-Za-z0-9_-]+")
+
+
+def bots_entreprises() -> dict[str, Telegram]:
+    """Les bots dédiés (`TELEGRAM_BOTS_ENTREPRISES=id_de_structure:jeton,…`), clé `telegram-<id>`.
+
+    Un jeton égal au principal ou déjà pris est refusé : deux relèves du même bot feraient
+    passer des messages d'un contact dans un autre. Le jeton n'est jamais journalisé."""
+    bots: dict[str, Telegram] = {}
+    pris = {os.getenv("TELEGRAM_BOT_TOKEN")}
+    for rang, entree in enumerate(os.getenv("TELEGRAM_BOTS_ENTREPRISES", "").split(","), 1):
+        if not entree.strip():
+            continue
+        structure, _, jeton = entree.strip().partition(":")
+        nom = f"telegram-{structure}"
+        if not (_STRUCTURE.fullmatch(structure) and _JETON.fullmatch(jeton)):
+            _log.warning("TELEGRAM_BOTS_ENTREPRISES : entrée %d mal formée, ignorée", rang)
+        elif jeton in pris or nom in bots:
+            _log.warning("TELEGRAM_BOTS_ENTREPRISES : entrée %d en double, ignorée", rang)
+        else:
+            pris.add(jeton)
+            bots[nom] = Telegram(structure, jeton)
+    return bots
+
+
 def obtenir(nom: str) -> Optional[Adaptateur]:
-    return REGISTRE.get(nom)
+    return REGISTRE.get(nom) or bots_entreprises().get(nom)

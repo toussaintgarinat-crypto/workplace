@@ -912,3 +912,87 @@ def test_code_coeur_en_erreur_journalise_sans_les_chiffres(monkeypatch, caplog):
         _run(pont.traiter("faux", A.Entrant("faux", "code-log", "123456", "G")))
     assert any(r.levelno == logging.WARNING for r in caplog.records)
     assert "123456" not in caplog.text
+
+
+# ── S287 lot 2 : un bot par entreprise ─────────────────────────────────────────
+def _bot_entreprise(monkeypatch, vus):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:principal")
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", "vA:2:aaa")
+    envoyes = []
+
+    async def envoyer(self, id_externe, texte):
+        envoyes.append((self.nom, texte))
+        return True
+
+    async def converser(messages, **kw):
+        vus.append({"messages": messages, **kw})
+        return "ok"
+
+    monkeypatch.setattr(A.Telegram, "envoyer", envoyer)
+    monkeypatch.setattr(client_assistant, "converser", converser)
+    return envoyes
+
+
+def test_bot_entreprise_cadre_le_tour_et_separe_le_fil(monkeypatch):
+    vus = []
+    envoyes = _bot_entreprise(monkeypatch, vus)
+    monkeypatch.setenv("CONNEXION_HISTORIQUE_CROISE", "1")
+
+    async def croise(*a, **k):
+        raise AssertionError("pas d'historique croisé dans une entreprise")
+
+    monkeypatch.setattr(client_assistant, "historique_utilisateur", croise)
+    K.lier("telegram", "501", "u1")                      # rattaché sur le bot PRINCIPAL
+    C.ajouter("telegram", "501", "user", "secret du Général")
+    r = _run(pont.traiter("telegram-vA", A.Entrant("telegram-vA", "501", "bonjour")))
+    assert r["ok"] is True and envoyes == [("telegram-vA", "ok")]
+    assert vus[0]["entreprise"] == "vA" and vus[0]["surface"] == "telegram-vA"
+    assert vus[0]["utilisateur"] == "u1"
+    assert "secret du Général" not in str(vus[0]["messages"])
+    assert [m["content"] for m in C.charger("telegram-vA", "501")] == ["bonjour", "ok"]
+    assert [m["content"] for m in C.charger("telegram", "501")] == ["secret du Général"]
+    assert "telegram-vA:501" not in K.table()
+
+
+def test_bot_principal_sans_entreprise(monkeypatch):
+    vus = []
+    _bot_entreprise(monkeypatch, vus)
+    K.lier("telegram", "502", "u1")
+    _run(pont.traiter("telegram", A.Entrant("telegram", "502", "bonjour")))
+    assert vus[0]["entreprise"] is None and vus[0]["surface"] == "telegram"
+
+
+def test_code_et_clic_restent_sur_le_bot_principal(monkeypatch):
+    vus = []
+    envoyes = _bot_entreprise(monkeypatch, vus)
+
+    async def interdit(*a, **k):
+        raise AssertionError("le Cœur ne doit pas être sollicité")
+
+    monkeypatch.setattr(client_assistant, "soumettre_code", interdit)
+    monkeypatch.setattr(client_assistant, "decider_approbation", interdit)
+    K.lier("telegram", "503", "u1")
+    K.definir_approbateur("telegram", "503", True)
+    r = _run(pont.traiter("telegram-vA", A.Entrant("telegram-vA", "503", "123456")))
+    assert r["raison"] == "code_non_traite" and not vus
+    assert "principal" in envoyes[0][1]
+    cb = A.Callback("telegram", "503", "503", "private", 1, "c", "ap:" + "a" * 32 + ":ok")
+    assert _run(pont.traiter_callback("telegram-vA", cb))["raison"] == "ignore"
+
+
+def test_sonder_releve_tous_les_bots_et_isole_les_pannes(monkeypatch, caplog):
+    vus = []
+    envoyes = _bot_entreprise(monkeypatch, vus)
+    monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", "vP:9:secretpanne,vA:2:aaa")
+    K.lier("telegram", "504", "u1")
+
+    async def recuperer(self):
+        if self.entreprise == "vP":
+            raise httpx.ConnectError("https://api.telegram.org/bot9:secretpanne/getUpdates")
+        return [A.Entrant(self.nom, "504", f"via {self.nom}")]
+
+    monkeypatch.setattr(A.Telegram, "recuperer", recuperer)
+    r = _run(pont.sonder("telegram"))
+    assert [n for n, _ in envoyes] == ["telegram", "telegram-vA"]
+    assert r["traites"] == 2 and r["autorises"] == 2
+    assert "vP" in caplog.text and "secretpanne" not in caplog.text

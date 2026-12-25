@@ -139,3 +139,23 @@ def test_approbation_sans_cle_leve_et_n_envoie_rien(monkeypatch, valeur):
         with pytest.raises(RuntimeError):
             asyncio.run(coro)
     assert appels == []
+
+
+def test_converser_transmet_l_entreprise(monkeypatch):
+    import asyncio
+    import json
+
+    import httpx
+
+    corps = []
+
+    def repondre(requete):
+        corps.append(json.loads(requete.content))
+        return httpx.Response(200, text='data: {"type": "fin"}\n\n')
+
+    vrai = httpx.AsyncClient
+    monkeypatch.setattr(CA.httpx, "AsyncClient",
+                        lambda **kw: vrai(transport=httpx.MockTransport(repondre), **kw))
+    asyncio.run(CA.converser([], entreprise="vA"))
+    asyncio.run(CA.converser([]))
+    assert corps[0]["entreprise"] == "vA" and "entreprise" not in corps[1]

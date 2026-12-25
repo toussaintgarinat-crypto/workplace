@@ -69,7 +69,8 @@ def accumuler(evenements: list, *, verbeux: bool = False, medias: list | None = 
 
 async def converser(messages: list, *, verbeux: bool = False, timeout: float = 120.0,
                     surface: str | None = None, interlocuteur: str | None = None,
-                    utilisateur: str | None = None, medias: list | None = None) -> str:
+                    utilisateur: str | None = None, medias: list | None = None,
+                    entreprise: str | None = None) -> str:
     """Envoie l'historique à l'assistant et renvoie sa réponse texte (flux SSE consommé).
 
     `surface`/`interlocuteur`/`utilisateur` alimentent la TRACE unifiée du Cœur (S78) : la
@@ -82,6 +83,8 @@ async def converser(messages: list, *, verbeux: bool = False, timeout: float = 1
         corps["interlocuteur"] = interlocuteur
     if utilisateur:
         corps["utilisateur"] = utilisateur
+    if entreprise:
+        corps["entreprise"] = entreprise
     morceaux = []
     async with httpx.AsyncClient(timeout=timeout) as c:
         async with c.stream("POST", url_chat(), json=corps) as r:

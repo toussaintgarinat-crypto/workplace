@@ -166,6 +166,8 @@ async def traiter_callback(reseau: str, cb) -> dict:
     : ignoré SANS réponse (pas d'oracle), journalisé (identifiants seulement, jamais le data).
     Le Cœur fait confiance à `par` : l'armement du code n'a donc lieu qu'après ces contrôles."""
     ad = adaptateurs.obtenir(reseau)
+    if getattr(ad, "entreprise", None):          # les approbations restent sur le bot principal
+        return {"ok": False, "raison": "ignore"}
     m = _CB.fullmatch(cb.data or "")
     utilisateur = correspondance.utilisateur_de(reseau, cb.from_id)
     if (ad is None or not m or cb.chat_type != "private" or cb.chat_id != cb.from_id
@@ -272,9 +274,14 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
     if ad is None:
         return {"ok": False, "raison": "reseau_inconnu", "reseau": reseau}
 
-    corr = correspondance.resoudre(reseau, entrant.id_externe, entrant.nom)
+    # S287 lot 2 — bot d'entreprise : la personne est celle du bot principal (même rattachement),
+    # le fil et la surface restent propres à ce bot.
+    entreprise = getattr(ad, "entreprise", None)
+    identite = "telegram" if entreprise else reseau
+
+    corr = correspondance.resoudre(identite, entrant.id_externe, entrant.nom)
     if not corr["autorise"]:
-        accueil = _accueil(reseau, corr)
+        accueil = _accueil(identite, corr)
         if envoyer and ad.configure():
             try:
                 await ad.envoyer(entrant.id_externe, accueil)
@@ -290,6 +297,16 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
         if not cr["ok"]:
             return cr
         transcrit = entrant.texte = cr["texte"]
+
+    if (entreprise and transcrit is None and _CODE.fullmatch((entrant.texte or "").strip())
+            and correspondance.est_approbateur(identite, entrant.id_externe)):
+        # Un code n'est jamais relayé au modèle, et ne se saisit que sur le bot principal.
+        if envoyer and ad.configure():
+            try:
+                await ad.envoyer(entrant.id_externe, "Les codes se saisissent sur le bot principal.")
+            except Exception:  # noqa: BLE001
+                pass
+        return {"ok": True, "raison": "code_non_traite"}
 
     if (not source_authentifiee and transcrit is None
             and _CODE.fullmatch((entrant.texte or "").strip())
@@ -307,8 +324,10 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
         # Réseau non configuré / mode sans envoi : mêmes 6 chiffres, même règle — jamais relayés.
         return {"ok": True, "raison": "code_non_traite"}
 
-    historique = await _historique_pour(reseau, entrant.id_externe, corr.get("utilisateur"))
-    messages = _construire(reseau, entrant, corr, historique)
+    # Pas d'historique croisé dans une entreprise : seulement le fil de ce bot.
+    historique = (conversations.charger(reseau, entrant.id_externe) if entreprise else
+                  await _historique_pour(reseau, entrant.id_externe, corr.get("utilisateur")))
+    messages = _construire(identite, entrant, corr, historique)
 
     verbeux = str(os.getenv("CONNEXION_VERBEUX", "0")).strip() in ("1", "true", "oui")
     repli = False
@@ -317,7 +336,7 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
         reponse = await client_assistant.converser(
             messages, verbeux=verbeux, surface=reseau,
             interlocuteur=entrant.id_externe, utilisateur=corr.get("utilisateur"),
-            medias=medias)
+            medias=medias, entreprise=entreprise)
         if not reponse:
             reponse, repli = _REPLI, True
     except Exception:  # noqa: BLE001 — assistant KO → repli honnête, pas de fausse réponse
@@ -357,16 +376,28 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
 
 
 async def sonder(reseau: str) -> dict:
-    """Tire activement les messages d'un réseau (Telegram getUpdates) et les traite tous."""
+    """Tire activement les messages d'un réseau (Telegram getUpdates) et les traite tous.
+
+    « telegram » relève aussi les bots d'entreprise ; la panne de l'un n'arrête pas les autres."""
     ad = adaptateurs.obtenir(reseau)
-    if ad is None or not ad.configure():
+    bots = [ad] if ad is not None else []
+    if reseau == "telegram":
+        bots += adaptateurs.bots_entreprises().values()
+    bots = [b for b in bots if b.configure()]
+    if not bots:
         return {"ok": True, "reseau": reseau, "traites": 0, "configure": False}
-    entrants = await ad.recuperer()
-    comptes = []
-    for e in entrants:
-        if isinstance(e, adaptateurs.Callback):
-            comptes.append(await traiter_callback(reseau, e))
-        else:
-            comptes.append(await traiter(reseau, e))
-    return {"ok": True, "reseau": reseau, "traites": len(entrants),
+    comptes, pannes = [], []
+    for bot in bots:
+        try:
+            entrants = await bot.recuperer()
+        except Exception as e:  # noqa: BLE001 — type seul : l'URL de l'erreur contient le jeton
+            _log.warning("Relève %s en échec (%s)", bot.nom, type(e).__name__)
+            pannes.append(bot.nom)
+            continue
+        for e in entrants:
+            if isinstance(e, adaptateurs.Callback):
+                comptes.append(await traiter_callback(e.reseau, e))
+            else:
+                comptes.append(await traiter(e.reseau, e))
+    return {"ok": not pannes, "reseau": reseau, "traites": len(comptes), "pannes": pannes,
             "autorises": sum(1 for c in comptes if c.get("ok"))}
