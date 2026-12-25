@@ -1,0 +1,62 @@
+"""La page des clients (port 6340) : la SEULE application exposée sur internet.
+
+Aucune route de gestion ici. L'accès tient au jeton du lien (30 jours, révocable).
+"""
+from __future__ import annotations
+
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+import pages
+import stockage
+
+app = FastAPI(title="Clients — page publique", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def discretion(request: Request, call_next):
+    r = await call_next(request)
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    r.headers["X-Robots-Tag"] = "noindex"
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["X-Frame-Options"] = "DENY"
+    return r
+
+
+@app.exception_handler(404)
+async def introuvable(request: Request, exc):
+    return HTMLResponse(pages.INTROUVABLE, status_code=404)
+
+
+def projet_du_lien(jeton: str) -> dict:
+    p = stockage.par_jeton(jeton)
+    if p is None:
+        raise HTTPException(404)
+    return p
+
+
+def retour(jeton: str) -> RedirectResponse:
+    return RedirectResponse(f"/c/{jeton}", status_code=303)
+
+
+@app.get("/sante")
+def sante():
+    return {"ok": True}
+
+
+@app.get("/c/{jeton}", response_class=HTMLResponse)
+def voir(jeton: str, p: dict = Depends(projet_du_lien)):
+    return pages.page_projet(p, jeton, p["devis"].get("emetteur") or {})
+
+
+@app.post("/c/{jeton}/decision")
+def decision(jeton: str, request: Request, decision: str = Form(""), nom: str = Form(""),
+             p: dict = Depends(projet_du_lien)):
+    nom = nom.strip()
+    if decision not in ("accepte", "refuse") or not 2 <= len(nom) <= 100:
+        raise HTTPException(422, "Indiquez votre nom et votre décision.")
+    ip = request.headers.get("CF-Connecting-IP") or (request.client.host if request.client else "")
+    if not stockage.decider(p["id"], decision, nom, ip):
+        raise HTTPException(409, "La décision sur ce devis est déjà enregistrée.")
+    return retour(jeton)
