@@ -4,14 +4,20 @@ Aucune route de gestion ici. L'accès tient au jeton du lien (30 jours, révocab
 """
 from __future__ import annotations
 
+import json
+import logging
+import os
+
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+import carte
 import etapes
 import forge
 import pages
 import stockage
 
+log = logging.getLogger("clients")
 app = FastAPI(title="Clients — page publique", docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -83,3 +89,54 @@ async def facture(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
         raise HTTPException(502, "La facture est momentanément indisponible.")
     return Response(data, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="facture-{rang}.pdf"'})
+
+
+@app.post("/c/{jeton}/etapes/{rang}/carte")
+def payer_par_carte(jeton: str, rang: int, request: Request, p: dict = Depends(projet_du_lien)):
+    if not carte.configuree():
+        raise HTTPException(404)
+    e = etapes.trouver(p, rang)
+    if e["etat"] != "facturee":
+        raise HTTPException(409, "Cette étape n'attend pas de paiement.")
+    base = (os.environ.get("CLIENTS_PUBLIC_URL") or str(request.base_url)).rstrip("/")
+    import stripe
+
+    try:
+        url = carte.session(p, e, f"{base}/c/{jeton}")
+    except stripe.StripeError as ex:
+        log.warning("Stripe Checkout : %s", ex)
+        raise HTTPException(502, "Le paiement par carte est momentanément indisponible.")
+    return RedirectResponse(url, status_code=303)
+
+
+@app.post("/stripe/webhook")
+async def webhook(request: Request):
+    if not carte.configuree():
+        raise HTTPException(404)
+    import stripe
+
+    corps = await request.body()
+    try:
+        stripe.Webhook.construct_event(corps, request.headers.get("Stripe-Signature"), carte.secret_webhook())
+    except (ValueError, stripe.SignatureVerificationError):
+        raise HTTPException(400, "Signature invalide.")
+    evenement = json.loads(corps)
+    if evenement.get("type") != "checkout.session.completed":
+        return {"ok": True}
+    s = (evenement.get("data") or {}).get("object") or {}
+    meta = s.get("metadata") or {}
+    p = stockage.lire_projet(str(meta.get("projet_id")), None)
+    e = next((x for x in p["etapes"] if str(x["rang"]) == meta.get("rang")), None) if p else None
+    if e is None or s.get("payment_status") != "paid":
+        return {"ok": True}  # pas à nous (le compte Stripe sert aussi ailleurs), ou pas payé
+    if s.get("currency") != "eur" or s.get("amount_total") != e["montant_cents"] or e["etat"] != "facturee":
+        if e["etat"] != "payee":
+            log.error("Paiement Stripe %s reçu mais non rapproché (projet %s, étape %s).",
+                      s.get("id"), p["id"], e["rang"])
+        return {"ok": True}
+    try:
+        await etapes.encaisser(p, e["rang"])
+    except HTTPException as ex:
+        log.error("Encaissement non enregistré, Stripe réessaiera : %s", ex.detail)
+        raise HTTPException(500, "Enregistrement impossible.")
+    return {"ok": True}

@@ -4,6 +4,8 @@ from __future__ import annotations
 from decimal import Decimal
 from html import escape
 
+import carte
+
 FRANCHISE = "TVA non applicable, article 293 B du CGI"
 _ETATS = {"a_venir": "à venir", "livree": "livrée, à valider", "validee": "validée",
           "emission": "facture en préparation", "facturee": "à payer", "payee": "payée"}
@@ -55,6 +57,9 @@ def _actions(etape: dict, jeton: str, iban: str) -> str:
               "<button>Valider ce livrable</button></form>")
     if etape["etat"] == "facturee" and iban:
         h += f"<p>Virement : IBAN <strong>{e(iban)}</strong>, référence <strong>{e(etape['facture_numero'])}</strong></p>"
+    if etape["etat"] == "facturee" and carte.configuree():
+        h += (f'<form method="post" action="/c/{e(jeton)}/etapes/{rang}/carte">'
+              "<button>Payer par carte</button></form>")
     if etape["etat"] in ("facturee", "payee"):
         h += f'<p><a href="/c/{e(jeton)}/factures/{rang}.pdf">Facture {e(etape["facture_numero"])} (PDF)</a></p>'
     return h
