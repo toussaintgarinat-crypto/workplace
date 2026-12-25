@@ -18,6 +18,15 @@ Un devis Forge devient un projet : échéancier, accord en ligne, paiement par �
 
 Sans les deux dernières, seul le virement est proposé. L'IBAN vient de l'identité d'émetteur dans Forge.
 
+## À savoir
+
+- Un devis ne donne qu'un projet ; un projet non accepté se supprime pour recommencer.
+- À la création, l'identité d'émetteur et le régime de TVA sont vérifiés : un devis que Forge ne
+  pourrait pas facturer est refusé avant que le client ne le voie.
+- L'IBAN affiché est celui de Forge au moment où le paiement est demandé.
+- La page suit la facture : soldée ou annulée dans Forge, l'étape change.
+- Un paiement par carte en trop est signalé dans le projet ; le remboursement se fait dans Stripe.
+
 ## Tests
 
 `pytest` ici. Les tests de carte sont ignorés si `stripe` n'est pas installé

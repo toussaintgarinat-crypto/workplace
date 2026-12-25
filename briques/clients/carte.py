@@ -6,6 +6,7 @@ Le secret de webhook porte son propre nom : chaque adresse de webhook Stripe a l
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 
 
@@ -17,13 +18,14 @@ def configuree() -> bool:
     return bool(os.environ.get("STRIPE_SECRET_KEY") and secret_webhook())
 
 
-def session(projet: dict, etape: dict, retour: str) -> str:
-    """URL de la page de paiement Stripe. Un double clic retombe sur la même session."""
+def session(projet: dict, etape: dict, retour: str):
+    """Nouvelle page de paiement Stripe. Un double clic retombe sur la même session."""
     import stripe  # paresseux (motif paiements) : la brique tourne sans, carte dormante
 
-    s = stripe.checkout.Session.create(
+    cle = f"{etape['facture_id']}|{retour}|{etape['session_id'] or ''}"
+    return stripe.checkout.Session.create(
         api_key=os.environ["STRIPE_SECRET_KEY"],
-        idempotency_key=hashlib.sha256(f"{etape['facture_id']}|{retour}".encode()).hexdigest(),
+        idempotency_key=hashlib.sha256(cle.encode()).hexdigest(),
         mode="payment",
         payment_method_types=["card"],
         line_items=[{"quantity": 1, "price_data": {
@@ -34,4 +36,19 @@ def session(projet: dict, etape: dict, retour: str) -> str:
         success_url=retour,
         cancel_url=retour,
     )
-    return s.url
+
+
+def lire(session_id: str):
+    import stripe
+
+    return stripe.checkout.Session.retrieve(session_id, api_key=os.environ["STRIPE_SECRET_KEY"])
+
+
+def expirer(session_id: str) -> None:
+    """Sans effet (et sans bruit) sur une session déjà terminée ou si Stripe ne répond pas."""
+    import stripe
+
+    try:
+        stripe.checkout.Session.expire(session_id, api_key=os.environ["STRIPE_SECRET_KEY"])
+    except stripe.StripeError as ex:
+        logging.getLogger("clients").warning("Session Stripe %s non expirée : %s", session_id, ex)

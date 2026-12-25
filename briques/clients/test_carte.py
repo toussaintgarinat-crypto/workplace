@@ -35,6 +35,14 @@ def payes(monkeypatch):
     return appels
 
 
+@pytest.fixture(autouse=True)
+def facture(monkeypatch):
+    async def document(fid):
+        return {"statut": "envoyée", "montant_ttc": 400.0}
+
+    monkeypatch.setattr(forge, "document", document)
+
+
 @pytest.fixture
 def c():
     return TestClient(public.app, follow_redirects=False)
@@ -79,7 +87,7 @@ def test_bouton_ouvre_stripe_au_bon_montant(c, p, cles, monkeypatch):
 
     def creer(**kw):
         vu.update(kw)
-        return type("S", (), {"url": "https://checkout.stripe.test/s"})()
+        return type("S", (), {"id": "cs_1", "url": "https://checkout.stripe.test/s"})()
 
     monkeypatch.setattr(stripe.checkout.Session, "create", creer)
     assert "Payer par carte" in c.get(f"/c/{p['jeton']}").text

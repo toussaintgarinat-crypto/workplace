@@ -19,7 +19,7 @@ DEVIS = {"numero": "DEVIS-1", "client": "Léa", "email": "lea@example.org", "cli
 
 class FauxForge:
     def __init__(self):
-        self.appels, self.pannes = [], {}
+        self.appels, self.pannes, self.montants = [], {}, {"f9": 40000}
 
     def _noter(self, nom, *a):
         self.appels.append((nom, *a))
@@ -30,9 +30,17 @@ class FauxForge:
     def combien(self, nom):
         return sum(1 for x in self.appels if x[0] == nom)
 
+    async def emetteur(self, venture_id):
+        return {"emetteur": DEVIS["emetteur"], "manquants": []}
+
+    async def document(self, fid):
+        emis = any(x[0] == "emettre" and x[1] == fid for x in self.appels)
+        return {"statut": "envoyée" if emis else "brouillon", "montant_ttc": self.montants[fid] / 100}
+
     async def creer_facture(self, venture_id, client, email, adresse, libelle, parts):
         self._noter("creer_facture", venture_id, libelle, parts)
         n = self.combien("creer_facture")
+        self.montants[f"f{n}"] = sum(parts.values())
         return {"id": f"f{n}", "numero": f"FACT-{n}", "ttc_cents": sum(parts.values())}
 
     async def emettre(self, fid):
@@ -54,7 +62,7 @@ class FauxForge:
 def faux(monkeypatch):
     monkeypatch.setenv("CLIENTS_KEY", "k")
     f = FauxForge()
-    for nom in ("creer_facture", "emettre", "envoyer", "payer", "pdf"):
+    for nom in ("creer_facture", "emettre", "envoyer", "payer", "pdf", "emetteur", "document"):
         monkeypatch.setattr(forge, nom, getattr(f, nom))
     return f
 
@@ -104,7 +112,8 @@ def test_validation_requise(g, c, p, faux):
     assert livrer(g, p).status_code == 200 and etape(p, 2)["etat"] == "livree"
     assert demander(g, p, 2).status_code == 409
     assert c.post(f"/c/{p['jeton']}/etapes/2/valider").status_code == 303
-    assert c.post(f"/c/{p['jeton']}/etapes/2/valider").status_code == 409
+    assert c.post(f"/c/{p['jeton']}/etapes/2/valider").status_code == 303  # double clic
+    assert c.post(f"/c/{p['jeton']}/etapes/1/valider").status_code == 409
     assert demander(g, p, 2).status_code == 200
 
 

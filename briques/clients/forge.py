@@ -58,6 +58,19 @@ async def pdf(fid: str) -> bytes:
     return (await _appel("GET", f"/facturation/{fid}/pdf")).content
 
 
+async def document(fid: str) -> dict:
+    return (await _appel("GET", f"/facturation/{fid}")).json()
+
+
+async def emetteur(venture_id: str) -> dict:
+    """Identité d'émetteur du jour : {emetteur, manquants}."""
+    return (await _appel("GET", f"/gestion/ventures/{venture_id}/emetteur")).json()
+
+
+async def tva(venture_id: str) -> dict:
+    return (await _appel("GET", "/gestion/tva/suivi", params={"ventureId": venture_id})).json()
+
+
 async def devis_de(venture_id: str) -> list[dict]:
     r = await _appel("GET", "/facturation", params={"type": "devis", "venture_id": venture_id})
     return r.json().get("documents", [])

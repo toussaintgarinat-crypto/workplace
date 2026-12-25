@@ -114,6 +114,10 @@ function carte(p) {
     catch (x) { dire('Lien à copier : ' + d.lien); }
     await charger();
   }), bouton('Révoquer le lien', async () => { await api(url + '/lien', 'DELETE'); dire('Lien révoqué.'); await charger(); }));
+  if (p.statut !== 'accepte') lien.appendChild(bouton('Supprimer le projet', async () => {
+    if (!confirm('Supprimer ce projet et son lien ?')) return;
+    await api(url, 'DELETE'); dire('Projet supprimé.'); await charger();
+  }));
   c.appendChild(lien);
   p.etapes.forEach(e => {
     const l = el('div', undefined, 'ligne');
@@ -139,6 +143,9 @@ function carte(p) {
           await api(e_url + '/paye', 'POST'); dire('Paiement enregistré.'); await charger();
         }));
     }
+    if (e.alerte) l.appendChild(bouton('Paiement en trop traité', async () => {
+      await api(url + '/etapes/' + e.rang + '/alerte', 'DELETE'); await charger();
+    }));
     c.appendChild(l);
   });
   if (p.statut === 'accepte') c.appendChild(bouton(p.livraison_finale ? 'Changer la livraison finale' : 'Livraison finale', async () => {

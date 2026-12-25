@@ -38,11 +38,38 @@ INTROUVABLE = document("Lien indisponible", "<h1>Ce lien n'est plus disponible</
                        "<p>Demandez un nouveau lien à votre prestataire.</p>")
 
 
+def erreur(message: str, jeton: str | None) -> str:
+    retour = f'<p><a href="/c/{e(jeton)}">Revenir à votre page</a></p>' if jeton else ""
+    return document("Un instant", f"<h1>Un instant</h1><p>{e(message)}</p>{retour}")
+
+
+def _emetteur(em: dict) -> str:
+    lieu = " ".join(str(em[k]) for k in ("code_postal", "ville") if em.get(k))
+    infos = [em.get("raison_sociale"), em.get("forme_juridique"), em.get("adresse"), lieu,
+             em.get("siret") and f"SIRET {em['siret']}",
+             em.get("tva_intracom") and f"TVA {em['tva_intracom']}", em.get("email"), em.get("telephone")]
+    return "<p>" + "<br>".join(e(x) for x in infos if x) + "</p>"
+
+
+def _conditions(devis: dict) -> str:
+    return "".join(f"<h2>{titre}</h2><p style='white-space:pre-line'>{e(devis[cle])}</p>"
+                   for cle, titre in (("conditions", "Conditions"), ("notes", "Notes")) if devis.get(cle))
+
+
 def _lignes(devis: dict) -> str:
-    rangs = "".join(
-        f"<tr><td>{e(l.get('description'))}</td><td class=n>{e(l.get('quantite', 1))}</td>"
-        f"<td class=n>{euros(round(Decimal(str(l.get('prixUnitaire', 0))) * 100))}</td></tr>" for l in devis.get("lignes") or [])
-    return f"<table><tr><th>Prestation</th><th class=n>Qté</th><th class=n>Prix HT</th></tr>{rangs}</table>"
+    lignes, defaut = devis.get("lignes") or [], devis.get("tva_taux") or 0
+    taux = [Decimal(str(defaut if l.get("tva") is None else l["tva"])) for l in lignes]
+    taxe = any(t > 0 for t in taux)
+    rangs = ""
+    for l, t in zip(lignes, taux):
+        q, pu = Decimal(str(l.get("quantite", 1))), Decimal(str(l.get("prixUnitaire", 0)))
+        rangs += (f"<tr><td>{e(l.get('description'))}</td><td class=n>{e(l.get('quantite', 1))}</td>"
+                  f"<td class=n>{euros(round(pu * 100))}</td>"
+                  + (f"<td class=n>{e(format(t.normalize(), 'f'))} %</td>" if taxe else "")
+                  + f"<td class=n>{euros(round(q * pu * 100))}</td></tr>")
+    tva = "<th class=n>TVA</th>" if taxe else ""
+    return ("<table><tr><th>Prestation</th><th class=n>Qté</th><th class=n>Prix HT</th>"
+            f"{tva}<th class=n>Total HT</th></tr>{rangs}</table>")
 
 
 def _liens(livrables: list[dict]) -> str:
@@ -50,8 +77,8 @@ def _liens(livrables: list[dict]) -> str:
                    for l in livrables if l.get("type") == "lien")
 
 
-def _actions(etape: dict, jeton: str, iban: str) -> str:
-    rang, h = etape["rang"], ""
+def _actions(etape: dict, jeton: str) -> str:
+    rang, h, iban = etape["rang"], "", etape["iban"]
     if etape["etat"] == "livree":
         h += (f'<form method="post" action="/c/{e(jeton)}/etapes/{rang}/valider">'
               "<button>Valider ce livrable</button></form>")
@@ -65,12 +92,12 @@ def _actions(etape: dict, jeton: str, iban: str) -> str:
     return h
 
 
-def _etape(etape: dict, jeton: str, iban: str) -> str:
+def _etape(etape: dict, jeton: str) -> str:
     condition = {"accord": "à l'accord", "validation": "après validation du livrable",
                  "date": f"le {etape['date_due']}"}[etape["condition"]]
     return (f"<div class=etape><strong>{etape['rang']}. {e(etape['libelle'])}</strong> — "
             f"{euros(etape['montant_cents'])}<br>{e(condition)} · {_ETATS[etape['etat']]}"
-            f"{_liens(etape['livrables'])}{_actions(etape, jeton, iban)}</div>")
+            f"{_liens(etape['livrables'])}{_actions(etape, jeton)}</div>")
 
 
 def _totaux(projet: dict) -> str:
@@ -98,10 +125,10 @@ def _decision(projet: dict, jeton: str) -> str:
 
 def page_projet(projet: dict, jeton: str, emetteur: dict) -> str:
     devis = projet["devis"]
-    corps = (f"<p>{e(emetteur.get('raison_sociale'))}</p><h1>{e(projet['titre'])}</h1>"
+    corps = (f"{_emetteur(emetteur)}<h1>{e(projet['titre'])}</h1>"
              f"<p>Devis {e(devis.get('numero'))} pour {e(devis.get('client'))}</p>"
-             f"{_lignes(devis)}{_totaux(projet)}<h2>Paiement par étapes</h2>"
-             + "".join(_etape(x, jeton, emetteur.get("iban")) for x in projet["etapes"]))
+             f"{_lignes(devis)}{_totaux(projet)}{_conditions(devis)}<h2>Paiement par étapes</h2>"
+             + "".join(_etape(x, jeton) for x in projet["etapes"]))
     if projet["livraison_finale"] and all(x["etat"] == "payee" for x in projet["etapes"]):
         corps += ("<h2>Livraison finale</h2><p>"
                   + _liens([{"type": "lien", "url": projet["livraison_finale"]}]) + "</p>")

@@ -25,7 +25,11 @@ def faux(monkeypatch):
     async def lire(did):
         return courant["d"]
 
+    async def tva(vid):
+        return {"actif": False}
+
     monkeypatch.setattr(forge, "devis", lire)
+    monkeypatch.setattr(forge, "tva", tva)
     return courant
 
 

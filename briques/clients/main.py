@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import sqlite3
+from datetime import date
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Optional
@@ -17,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+import carte
 import domaine
 import etapes as cycle
 import forge
@@ -60,6 +63,10 @@ def projet_visible(projet_id: str, vid: Optional[str] = Depends(structure)) -> d
 
 
 def a_faire(p: dict) -> str:
+    for e in p["etapes"]:
+        if e["alerte"]:
+            return (f"paiement par carte en trop à l'étape {e['rang']} : à vérifier dans Stripe "
+                    f"et à rembourser ({e['alerte']})")
     if p["statut"] == "refuse":
         return "devis refusé"
     if p["statut"] == "propose":
@@ -76,6 +83,30 @@ def a_faire(p: dict) -> str:
             return f"attend la validation du client (étape {n})"
         return f"demander le paiement de l'étape {n}"
     return "terminé" if p["livraison_finale"] else "remettre la livraison finale"
+
+
+def _regime(t: dict) -> str | None:
+    """Régime du jour d'une structure suivie ; None si Forge ne suit pas sa TVA."""
+    if not t.get("actif"):
+        return None
+    r, jour = t.get("reglage") or {}, date.today().isoformat()
+    if r.get("statut") == "assujetti" and r.get("dateEffet") and jour >= r["dateEffet"]:
+        return "tva" if r.get("numeroTva") else "sans_numero"
+    return "bloque" if t.get("date_tva_due") and jour >= t["date_tva_due"] else "franchise"
+
+
+def _facturable(regime: str | None, taxe: bool) -> None:
+    """Refuser MAINTENANT ce que Forge refusera à l'émission, avant que le client n'accepte."""
+    refus = {
+        ("franchise", True): "L'entreprise est en franchise de TVA : le devis doit être à 0 %.",
+        ("tva", False): "L'entreprise est assujettie à la TVA : le devis doit en porter.",
+        ("sans_numero", True): "Numéro de TVA intracommunautaire absent : complète le suivi TVA dans Forge.",
+        ("sans_numero", False): "L'entreprise est assujettie à la TVA : le devis doit en porter.",
+        ("bloque", True): "Le seuil de TVA est dépassé : confirme le passage à la TVA dans Forge.",
+        ("bloque", False): "Le seuil de TVA est dépassé : confirme le passage à la TVA dans Forge.",
+    }.get((regime, taxe))
+    if refus:
+        raise HTTPException(422, refus)
 
 
 def _vue(p: dict) -> dict:
@@ -99,7 +130,7 @@ def page():
 async def devis(vid: Optional[str] = Depends(structure)):
     if not vid or not _ID.match(vid):
         raise HTTPException(422, "Entreprise requise.")
-    return await forge.devis_de(vid)
+    return [d for d in await forge.devis_de(vid) if d.get("statut") not in ("transformé", "annulée")]
 
 
 @app.get("/sante")
@@ -120,6 +151,11 @@ async def creer(corps: Creation, x_entreprise: Optional[str] = Header(None)):
         raise HTTPException(404, "Devis introuvable dans cette entreprise.")
     if d.get("type") != "devis":
         raise HTTPException(422, "Ce document n'est pas un devis.")
+    if d.get("statut") in ("transformé", "annulée"):
+        raise HTTPException(422, f"Ce devis est {d['statut']} : fais-en un nouveau.")
+    if d.get("emetteur_manquant"):
+        raise HTTPException(422, "Identité d'émetteur incomplète dans Forge, il manque : "
+                                 + ", ".join(d["emetteur_manquant"]) + ".")
     for champ, nom in (("email", "l'e-mail"), ("client_adresse", "l'adresse")):
         if not str(d.get(champ) or "").strip():
             raise HTTPException(422, f"Le devis n'a pas {nom} du client : complète-le dans Forge.")
@@ -132,20 +168,32 @@ async def creer(corps: Creation, x_entreprise: Optional[str] = Header(None)):
         etapes = domaine.echeancier(corps.modele, bases, corps.etapes)
     except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError) as e:
         raise HTTPException(422, str(e) if isinstance(e, ValueError) else "Devis ou échéancier illisible.")
+    _facturable(_regime(await forge.tva(vid)), any(v and Decimal(t) > 0 for t, v in bases.items()))
     fige = {k: d.get(k) for k in ("id", "numero", "client", "email", "client_adresse", "tva_taux",
-                                  "montant_ht", "montant_ttc", "emetteur")}
+                                  "montant_ht", "montant_ttc", "emetteur",
+                                  "conditions", "notes")}
     fige["lignes"] = lignes
-    return _vue(stockage.creer_projet(vid, titre, fige, etapes))
+    try:
+        return _vue(stockage.creer_projet(vid, titre, fige, etapes))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Ce devis a déjà un projet (supprime-le s'il n'est pas accepté).")
 
 
 @app.get("/projets", dependencies=[Depends(cle)])
-def lister(vid: Optional[str] = Depends(structure)):
-    return [_vue(p) for p in stockage.lister(vid)]
+async def lister(vid: Optional[str] = Depends(structure)):
+    return [_vue(await cycle.actualiser(p)) for p in stockage.lister(vid)]
 
 
 @app.get("/projets/{projet_id}", dependencies=[Depends(cle)])
-def lire(p: dict = Depends(projet_visible)):
-    return _vue(p)
+async def lire(p: dict = Depends(projet_visible)):
+    return _vue(await cycle.actualiser(p))
+
+
+@app.delete("/projets/{projet_id}", dependencies=[Depends(cle)])
+def supprimer(p: dict = Depends(projet_visible)):
+    if not stockage.supprimer(p["id"]):
+        raise HTTPException(409, "Le client a accepté ce devis : le projet se garde.")
+    return {"ok": True}
 
 
 @app.post("/projets/{projet_id}/lien", dependencies=[Depends(cle)])
@@ -196,12 +244,31 @@ def ajouter_livrable(rang: int, corps: Livrable, p: dict = Depends(projet_visibl
 async def demander_paiement(rang: int, p: dict = Depends(projet_visible)):
     """Crée la facture de l'étape, l'émet et l'envoie au client. Rejouable sans doublon."""
     _accepte(p)
-    e = cycle.trouver(p, rang)
-    attendu = "validee" if e["condition"] == "validation" else "a_venir"
-    if e["etat"] != attendu or not stockage.maj_etape(p["id"], rang, (attendu,), etat="emission"):
-        raise HTTPException(409, "Le paiement de cette étape ne peut pas être demandé maintenant.")
-    fid, numero = e["facture_id"], e["facture_numero"]
+    e = await cycle.rafraichir(p, cycle.trouver(p, rang))
+    attendu = cycle.attendu(e)
+    refus = "Le paiement de cette étape ne peut pas être demandé maintenant."
+    if e["etat"] != attendu:
+        raise HTTPException(409, refus)
+    identite = await forge.emetteur(p["venture_id"])
+    if identite.get("manquants"):
+        raise HTTPException(409, "Identité d'émetteur incomplète dans Forge, il manque : "
+                                 + ", ".join(identite["manquants"]) + ".")
+    iban = (identite.get("emetteur") or {}).get("iban") or ""
+    if not iban and not carte.configuree():
+        raise HTTPException(409, "Aucun moyen de payer : renseigne l'IBAN de l'entreprise dans Forge.")
+    if not stockage.maj_etape(p["id"], rang, (attendu,), etat="emission"):
+        raise HTTPException(409, refus)
     try:
+        p = stockage.lire_projet(p["id"], None)
+        e = cycle.trouver(p, rang)
+        fid, numero = e["facture_id"], e["facture_numero"]
+        if fid:  # reprise d'une émission interrompue : la facture a pu changer dans Forge
+            d = await cycle.facture(fid)
+            if d is None or d.get("statut") == "annulée":
+                fid = None
+            elif round(Decimal(str(d.get("montant_ttc") or 0)) * 100) != e["montant_cents"]:
+                raise HTTPException(409, f"La facture {numero} ne correspond plus à l'étape : "
+                                         "supprime ce brouillon dans Forge, puis redemande.")
         if not fid:
             d = p["devis"]
             libelle = f"{e['libelle']} — devis {d.get('numero')}"
@@ -212,20 +279,35 @@ async def demander_paiement(rang: int, p: dict = Depends(projet_visible)):
                                           d.get("client_adresse"), libelle, e["parts"])
             fid, numero = f["id"], f["numero"]
             stockage.maj_etape(p["id"], rang, ("emission",), facture_id=fid, facture_numero=numero)
+            if f["ttc_cents"] != e["montant_cents"]:
+                raise HTTPException(409, f"La facture {numero} ne tombe pas sur le montant de l'étape : "
+                                         "elle reste en brouillon dans Forge.")
         await forge.emettre(fid)
-        stockage.maj_etape(p["id"], rang, ("emission",), etat="facturee")
+        stockage.maj_etape(p["id"], rang, ("emission",), etat="facturee", iban=iban)
     finally:
         stockage.maj_etape(p["id"], rang, ("emission",), etat=attendu)  # sans effet si facturée
     try:
         envoye, message = True, f"Facture {numero} émise et envoyée à {await forge.envoyer(fid)}."
     except HTTPException as ex:
-        envoye, message = False, f"Facture {numero} émise, mais l'e-mail n'est pas parti : {ex.detail}"
+        envoye, message = False, (f"Facture {numero} émise, mais l'e-mail n'est pas parti : {ex.detail} "
+                                  "Renvoie-la depuis Forge.")
     return {"ok": True, "facture_numero": numero, "envoye": envoye, "message": message}
 
 
 @app.post("/projets/{projet_id}/etapes/{rang}/paye", dependencies=[Depends(cle)])
 async def marquer_paye(rang: int, p: dict = Depends(projet_visible)):
-    await cycle.encaisser(p, rang)
+    avant = cycle.trouver(p, rang)
+    e = await cycle.rafraichir(p, avant)
+    if not (avant["etat"] == "facturee" and e["etat"] == "payee"):  # sinon : déjà soldée dans Forge
+        await cycle.encaisser(stockage.lire_projet(p["id"], None), rang)
+    cycle.fermer_session(avant)
+    return {"ok": True}
+
+
+@app.delete("/projets/{projet_id}/etapes/{rang}/alerte", dependencies=[Depends(cle)])
+def classer_alerte(rang: int, p: dict = Depends(projet_visible)):
+    cycle.trouver(p, rang)
+    stockage.noter(p["id"], rang, alerte=None)
     return {"ok": True}
 
 

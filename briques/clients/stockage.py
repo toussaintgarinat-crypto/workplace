@@ -15,17 +15,21 @@ from domaine import empreinte
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS projets(
   id TEXT PRIMARY KEY, venture_id TEXT NOT NULL, titre TEXT NOT NULL, devis TEXT NOT NULL,
-  statut TEXT NOT NULL DEFAULT 'propose', preuve TEXT, livraison_finale TEXT, cree_le TEXT NOT NULL);
+  statut TEXT NOT NULL DEFAULT 'propose', preuve TEXT, livraison_finale TEXT, cree_le TEXT NOT NULL,
+  devis_id TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS etapes(
   projet_id TEXT NOT NULL, rang INTEGER NOT NULL, libelle TEXT NOT NULL, ht_cents INTEGER NOT NULL,
   parts TEXT NOT NULL, tva_cents INTEGER NOT NULL, montant_cents INTEGER NOT NULL,
   condition TEXT NOT NULL, date_due TEXT, etat TEXT NOT NULL DEFAULT 'a_venir',
   livrables TEXT NOT NULL DEFAULT '[]', facture_id TEXT, facture_numero TEXT,
+  iban TEXT, session_id TEXT, paiement_ref TEXT, alerte TEXT,
   PRIMARY KEY(projet_id, rang));
 CREATE TABLE IF NOT EXISTS liens(
   projet_id TEXT PRIMARY KEY, hache TEXT NOT NULL, expire_le TEXT NOT NULL);
 """
-_SUIVI = ("etat", "livrables", "facture_id", "facture_numero")
+_SUIVI = ("etat", "livrables", "facture_id", "facture_numero", "iban", "session_id", "paiement_ref",
+          "alerte")
+_TOUS = ("a_venir", "livree", "validee", "emission", "facturee", "payee")
 
 
 def _maintenant() -> datetime:
@@ -60,8 +64,8 @@ def _projet(c, ligne) -> dict:
 def creer_projet(venture_id: str, titre: str, devis: dict, etapes: list[dict]) -> dict:
     pid = uuid.uuid4().hex
     with _db() as c:
-        c.execute("INSERT INTO projets(id, venture_id, titre, devis, cree_le) VALUES(?,?,?,?,?)",
-                  (pid, venture_id, titre, json.dumps(devis), _maintenant().isoformat()))
+        c.execute("INSERT INTO projets(id, venture_id, titre, devis, cree_le, devis_id) VALUES(?,?,?,?,?,?)",
+                  (pid, venture_id, titre, json.dumps(devis), _maintenant().isoformat(), devis.get("id")))
         for e in etapes:
             c.execute("INSERT INTO etapes(projet_id, rang, libelle, ht_cents, parts, tva_cents, "
                       "montant_cents, condition, date_due) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -141,6 +145,21 @@ def maj_etape(projet_id: str, rang: int, depuis: tuple[str, ...], **champs) -> b
         cur = c.execute(f"UPDATE etapes SET {sets} WHERE projet_id=? AND rang=? AND etat IN ({etats})",
                         (*champs.values(), projet_id, rang, *depuis))
         return cur.rowcount == 1
+
+
+def noter(projet_id: str, rang: int, **champs) -> None:
+    """Écrit quel que soit l'état de l'étape."""
+    maj_etape(projet_id, rang, _TOUS, **champs)
+
+
+def supprimer(projet_id: str) -> bool:
+    """Seulement un projet que le client n'a pas accepté."""
+    with _db() as c:
+        if not c.execute("DELETE FROM projets WHERE id=? AND statut!='accepte'", (projet_id,)).rowcount:
+            return False
+        c.execute("DELETE FROM etapes WHERE projet_id=?", (projet_id,))
+        c.execute("DELETE FROM liens WHERE projet_id=?", (projet_id,))
+        return True
 
 
 def liberer_emissions() -> None:
