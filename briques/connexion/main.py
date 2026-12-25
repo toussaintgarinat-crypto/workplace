@@ -108,6 +108,7 @@ class NotifApprobation(BaseModel):
     relance: bool = False
     expire_a: float = 0
     code_par_mail: bool = False   # S261 : le Cœur a envoyé le code par e-mail
+    entreprise: Optional[str] = Field(None, pattern=r"^[\w-]{1,64}$")   # S289
 
 
 class NotifEntreprise(BaseModel):
@@ -323,6 +324,9 @@ async def approbation_notifier(body: NotifApprobation, _cle: str = Depends(cle_a
     (fail closed). Le texte ne contient JAMAIS de code : il est affiché dans l'app."""
     ad = adaptateurs.obtenir("telegram")
     messages = []
+    # S289 — sur le bot de l'entreprise, sauf destructif : le code se saisit sur le principal.
+    dedie = (adaptateurs.bots_entreprises().get(f"telegram-{body.entreprise}")
+             if body.entreprise and body.sensibilite != "destructif" else None)
     if ad is not None and ad.configure():
         entete = "🔁 Rappel — " if body.relance else ""
         ico = _ICONE.get(body.sensibilite, "")
@@ -343,12 +347,16 @@ async def approbation_notifier(body: NotifApprobation, _cle: str = Depends(cle_a
                          f"{body.resume}{suffixe}")
                 clavier = [[{"text": "✅ Approuver", "callback_data": f"ap:{body.id}:ok"},
                             {"text": "❌ Refuser", "callback_data": f"ap:{body.id}:ko"}]]
-            try:
-                m = await ad.envoyer_boutons(dest, texte, clavier)
-                if m:
-                    messages.append(m)
-            except Exception:  # noqa: BLE001 — un destinataire KO ne bloque pas les autres
-                continue
+            for bot in (dedie, ad):
+                if bot is None or not bot.configure():
+                    continue
+                try:
+                    m = await bot.envoyer_boutons(dest, texte, clavier)
+                    if m:
+                        messages.append({**m, "bot": bot.nom} if bot is dedie else m)
+                    break
+                except Exception:  # noqa: BLE001 — repli, puis destinataire suivant
+                    continue
     return {"messages": messages}
 
 
@@ -356,10 +364,11 @@ async def approbation_notifier(body: NotifApprobation, _cle: str = Depends(cle_a
 async def approbation_mettre_a_jour(body: MajApprobation,
                                     _cle: str = Depends(cle_api_fermee)):
     """Édite (et retire le clavier de) chaque message de la demande une fois tranchée."""
-    ad = adaptateurs.obtenir("telegram")
     faits = 0
-    if ad is not None and ad.configure():
-        for m in body.messages:
+    for m in body.messages:
+        nom = str(m.get("bot") or "telegram")
+        ad = adaptateurs.obtenir(nom) if nom.startswith("telegram") else None
+        if ad is not None and ad.configure():
             try:
                 await ad.editer_message(m["chat_id"], m["message_id"], body.texte)
                 faits += 1

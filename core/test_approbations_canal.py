@@ -170,3 +170,19 @@ def test_non_destructif_n_envoie_pas_de_mail(monkeypatch, tmp_path):
     a, charges, mails = _charges(monkeypatch, tmp_path, "donnees")
     asyncio.run(canal.notifier(object(), a))
     assert mails == [] and charges[0]["code_par_mail"] is False
+
+
+def test_entreprise_et_bot_conserves(monkeypatch, tmp_path):
+    """S289 — la demande d'une entreprise part avec son id ; le bot du message est retenu."""
+    monkeypatch.setattr(approbations, "DB", str(tmp_path / "a.db"))
+    approbations.init_db()
+    a = approbations.creer("c", {"_entreprise": {"id": "vA", "nom": "A"}}, "r", "donnees")
+    recus = []
+
+    async def faux_poster(registre, chemin, corps):
+        recus.append(corps)
+        return {"messages": [{"chat_id": "42", "message_id": 9, "bot": "telegram-vA"}]}
+    monkeypatch.setattr(canal, "_poster", faux_poster)
+    asyncio.run(canal.notifier(object(), a))
+    assert recus[0]["entreprise"] == "vA"
+    assert approbations.lire(a["id"])["messages"][0]["bot"] == "telegram-vA"

@@ -199,17 +199,17 @@ async def traiter_callback(reseau: str, cb) -> dict:
     : ignoré SANS réponse (pas d'oracle), journalisé (identifiants seulement, jamais le data).
     Le Cœur fait confiance à `par` : l'armement du code n'a donc lieu qu'après ces contrôles."""
     ad = adaptateurs.obtenir(reseau)
-    if getattr(ad, "entreprise", None):          # les approbations restent sur le bot principal
-        return {"ok": False, "raison": "ignore"}
+    # S289 — sur un bot d'entreprise, la personne est celle du bot principal.
+    identite = "telegram" if getattr(ad, "entreprise", None) else reseau
     m = _CB.fullmatch(cb.data or "")
-    utilisateur = correspondance.utilisateur_de(reseau, cb.from_id)
+    utilisateur = correspondance.utilisateur_de(identite, cb.from_id)
     if (ad is None or not m or cb.chat_type != "private" or cb.chat_id != cb.from_id
-            or not correspondance.est_approbateur(reseau, cb.from_id) or not utilisateur):
+            or not correspondance.est_approbateur(identite, cb.from_id) or not utilisateur):
         _log.warning("Approbation : callback ignoré (from=%s chat=%s type=%s data_len=%d)",
                      cb.from_id, cb.chat_id, cb.chat_type, len(cb.data or ""))
         return {"ok": False, "raison": "ignore"}
     id_, decision = m.group(1), m.group(2)
-    par = f"{reseau}:{cb.from_id}"
+    par = f"{identite}:{cb.from_id}"
 
     async def _tg(coro):                          # Telegram best-effort : la décision est déjà prise
         try:
@@ -232,7 +232,8 @@ async def traiter_callback(reseau: str, cb) -> dict:
         return {"ok": False, "raison": "noyau_injoignable"}
     if code_demande:
         await _tg(ad.repondre_callback(cb.callback_id, "Code requis"))
-        await _tg(ad.envoyer(cb.chat_id, "🔐 Action destructive : saisis ici le code à "
+        ici = "sur le bot principal" if identite != reseau else "ici"
+        await _tg(ad.envoyer(cb.chat_id, f"🔐 Action destructive : saisis {ici} le code à "
                                          "6 chiffres reçu par e-mail "
                                          "(3 essais, 5 min)."))
         return {"ok": True, "raison": "code_demande"}

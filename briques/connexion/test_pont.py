@@ -962,7 +962,7 @@ def test_bot_principal_sans_entreprise(monkeypatch):
     assert vus[0]["entreprise"] is None and vus[0]["surface"] == "telegram"
 
 
-def test_code_et_clic_restent_sur_le_bot_principal(monkeypatch):
+def test_code_reste_sur_le_bot_principal(monkeypatch):
     vus = []
     envoyes = _bot_entreprise(monkeypatch, vus)
 
@@ -970,14 +970,11 @@ def test_code_et_clic_restent_sur_le_bot_principal(monkeypatch):
         raise AssertionError("le Cœur ne doit pas être sollicité")
 
     monkeypatch.setattr(client_assistant, "soumettre_code", interdit)
-    monkeypatch.setattr(client_assistant, "decider_approbation", interdit)
     K.lier("telegram", "503", "u1")
     K.definir_approbateur("telegram", "503", True)
     r = _run(pont.traiter("telegram-vA", A.Entrant("telegram-vA", "503", "123456")))
     assert r["raison"] == "code_non_traite" and not vus
     assert "principal" in envoyes[0][1]
-    cb = A.Callback("telegram", "503", "503", "private", 1, "c", "ap:" + "a" * 32 + ":ok")
-    assert _run(pont.traiter_callback("telegram-vA", cb))["raison"] == "ignore"
 
 
 def test_sonder_releve_tous_les_bots_et_isole_les_pannes(monkeypatch, caplog):

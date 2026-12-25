@@ -58,8 +58,19 @@ def _messages_valides(brut) -> list[dict]:
         cle = (str(m["chat_id"]), str(m["message_id"]))
         if cle not in vus:
             vus.add(cle)
-            sortie.append({"chat_id": m["chat_id"], "message_id": m["message_id"]})
+            retenu = {"chat_id": m["chat_id"], "message_id": m["message_id"]}
+            if m.get("bot"):  # S289 : le bot qui l'a envoyé est le seul à pouvoir l'éditer
+                retenu["bot"] = str(m["bot"])
+            sortie.append(retenu)
     return sortie
+
+
+def _entreprise_de(demande: dict) -> str | None:
+    """S289 — l'entreprise dans laquelle la demande a été faite, pour l'envoyer sur son bot."""
+    try:
+        return ((approbations.args_de(demande["id"]) or {}).get("_entreprise") or {}).get("id")
+    except Exception:  # noqa: BLE001 — à défaut, bot principal
+        return None
 
 
 async def notifier(registre, demande: dict, relance: bool = False) -> None:
@@ -78,8 +89,11 @@ async def notifier(registre, demande: dict, relance: bool = False) -> None:
                     code_par_mail = bool(vid)
                 else:
                     code_par_mail = await approbations_mail.envoyer_code(ligne, ligne.get("code"))
-        rep = await _poster(registre, "/approbation/notifier",
-                            charge_notification(demande, relance, code_par_mail))
+        charge = charge_notification(demande, relance, code_par_mail)
+        entreprise = _entreprise_de(demande)
+        if entreprise:
+            charge["entreprise"] = entreprise
+        rep = await _poster(registre, "/approbation/notifier", charge)
         messages = _messages_valides(rep.get("messages") if isinstance(rep, dict) else None)
         if messages and demande.get("id"):
             if relance:   # on garde les messages d'avant : ils restent éditables
