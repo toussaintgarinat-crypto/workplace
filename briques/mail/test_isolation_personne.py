@@ -47,7 +47,8 @@ def test_sans_x_user_id_replie_sur_perso():
     assert a["id"] == b["id"]
 
 
-def test_tenant_externe_toujours_par_cle_hors_mail_key():
+def test_tenant_externe_toujours_par_cle_hors_mail_key(monkeypatch):
+    monkeypatch.setattr(main, "API_KEYS", {"tenant-externe"})   # sinon refusé : brique fermée
     # Une clé qui n'est PAS MAIL_KEY reste isolée par empreinte de clé (motif historique,
     # inchangé) même avec un X-User-Id fourni (ignoré : ce n'est pas le Cœur qui appelle).
     r_avec = client.get("/mail", headers={"X-API-Key": "tenant-externe", "X-User-Id": "claire"})

@@ -61,16 +61,19 @@ def tenant_actuel(x_api_key: Optional[str] = Header(None),
         motif historique, le tenant est l'**empreinte** (sha256 tronquée) de la clé —
         un client externe n'a jamais de `X-User-Id` à faire valoir.
 
-    Fail-closed si `API_KEYS` défini (401 hors ces deux dialectes) ; sinon (dev) « public »."""
+    Fail-closed dès que `MAIL_KEY` ou `API_KEYS` est posé (401 sinon) ; sans aucun (dev),
+    « public ». `MAIL_TENANT_COMMUN` : tout appel à la `MAIL_KEY` lit cette boîte commune — pour
+    un seul propriétaire que le Cœur présente sous plusieurs identités (web, Telegram, horloge)."""
     presentee = x_api_key or (authorization or "").removeprefix("Bearer ").strip() or None
-    if API_KEYS:
-        if presentee not in API_KEYS:
+    cle_coeur = os.environ.get("MAIL_KEY")
+    autorisees = API_KEYS | ({cle_coeur} if cle_coeur else set())
+    if autorisees:
+        if presentee not in autorisees:
             raise HTTPException(401, "Clé API manquante ou invalide (header X-API-Key).")
     elif not presentee:
         return "public"
-    cle_coeur = os.environ.get("MAIL_KEY")
     if cle_coeur and presentee == cle_coeur:
-        return f"perso:{x_user_id or 'perso'}"
+        return os.environ.get("MAIL_TENANT_COMMUN") or f"perso:{x_user_id or 'perso'}"
     return hashlib.sha256((presentee or "public").encode()).hexdigest()[:16]
 
 

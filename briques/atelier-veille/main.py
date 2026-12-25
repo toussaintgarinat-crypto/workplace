@@ -593,6 +593,9 @@ async def preparer_demarchage(body: PreparerDemarchage, x_user_id: Optional[str]
         raise HTTPException(422, "Aucun des prospects sélectionnés n'appartient à cette campagne.")
     corps_aval = {"prospects": prospects, "sujet": body.sujet, "message": body.message,
                  "expediteur": body.expediteur, "compte": body.compte}
+    # La brique mail a sa propre clé : celle de l'appelant de l'atelier n'y est pas valable.
+    if os.getenv("MAIL_KEY"):
+        entetes = {**entetes, "X-API-Key": os.environ["MAIL_KEY"]}
     try:
         async with httpx.AsyncClient(timeout=60) as c:
             r = await c.post(f"{MAIL_URL}/demarchage/preparer", json=corps_aval, headers=entetes)
