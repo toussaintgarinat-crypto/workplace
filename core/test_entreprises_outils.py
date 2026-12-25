@@ -144,3 +144,8 @@ def test_une_confirmation_nomme_l_entreprise(sorties, monkeypatch):
     monkeypatch.setattr(outils, "_executer", demande)
     assert json.loads(executer(A, "forge_factures_lister"))["message"].startswith("[A] ")
     assert json.loads(executer(None, "forge_factures_lister"))["message"] == "Pas encore exécutée."
+
+
+def test_consignes_disent_ce_qui_est_ouvert():
+    texte = dans(A, lambda: _aller(assistant.consignes_entreprise()))
+    assert "rien d'autre" in texte and "ne propose jamais de créer" in texte

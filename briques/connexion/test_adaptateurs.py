@@ -307,3 +307,8 @@ def test_un_offset_par_bot(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOTS_ENTREPRISES", "vA:2:aaa")
     assert A.obtenir("telegram")._fichier_offset() == "telegram_offset.json"
     assert A.obtenir("telegram-vA")._fichier_offset() == "telegram_offset_vA.json"
+
+
+def test_texte_brut_retire_le_markdown():
+    assert A.texte_brut("## Bilan\n- **Factures** : 0 dans **YOPⁿ**") == "Bilan\n- Factures : 0 dans YOPⁿ"
+    assert A.texte_brut("2 ** 3 et __init__ #1") == "2 ** 3 et __init__ #1"

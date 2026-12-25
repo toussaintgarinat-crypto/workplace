@@ -143,7 +143,12 @@ def consignes_entreprise() -> str:
         return ""
     return (f"Tu travailles dans l'entreprise « {e['nom']} » (identifiant : {e['id']}). Tu n'accèdes "
             f"qu'à ses données. Pour une autre entreprise, réponds : « {entreprises.refus()} » "
-            f"Nomme {e['nom']} dans toute demande de confirmation.")
+            f"Nomme {e['nom']} dans toute demande de confirmation. "
+            "Ouvert ici, et rien d'autre : factures, devis, TVA, identité d'émetteur, CRM, relances, "
+            "liens de paiement, contrats, OKR, sprints, tâches, agenda et recherche web. Quand tu te "
+            "présentes, ne propose que cela : les documents, le mail, la mémoire, la livraison et "
+            f"l'amélioration sont en « Général ». {e['nom']} existe déjà : ne propose jamais de créer "
+            "une entreprise ou une structure.")
 
 
 async def converser(messages: list[dict], registre,

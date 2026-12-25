@@ -112,6 +112,15 @@ def _entete(headers: dict, nom: str) -> Optional[str]:
     return None
 
 
+_GRAS = re.compile(r"\*\*(.+?)\*\*", re.S)
+_TITRE = re.compile(r"^#{1,6}[ \t]+", re.M)
+
+
+def texte_brut(texte: str) -> str:
+    """Retire le gras et les titres Markdown : envoyés sans `parse_mode`, ils s'affichent tels quels."""
+    return _TITRE.sub("", _GRAS.sub(r"\1", texte))
+
+
 # ── Telegram ──────────────────────────────────────────────────────────────────
 class Telegram(Adaptateur):
     """Bot Telegram. Le plus simple : un token via @BotFather, aucune URL publique requise
@@ -243,7 +252,7 @@ class Telegram(Adaptateur):
     async def envoyer(self, id_externe: str, texte: str) -> bool:
         async with httpx.AsyncClient(timeout=30) as c:
             r = await c.post(self._api("sendMessage"),
-                             json={"chat_id": id_externe, "text": texte})
+                             json={"chat_id": id_externe, "text": texte_brut(texte)})
             r.raise_for_status()
         return True
 
