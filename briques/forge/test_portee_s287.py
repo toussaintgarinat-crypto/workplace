@@ -37,6 +37,8 @@ def _monde():
         core[("GET", f"/api/poles/{p}/okrs")] = [{"id": f"okr{x}", "keyResults": [{"id": f"kr{x}"}]}]
         core[("GET", f"/api/poles/{p}/sprints")] = [{"id": f"sp{x}"}]
         core[("GET", f"/api/poles/{p}/tasks")] = [{"id": f"tk{x}"}]
+        core[("GET", f"/api/poles/{p}/budget")] = {"entries": [{"id": f"bg{x}"}]}
+        core[("GET", f"/api/poles/{p}/forecast")] = [{"id": f"pv{x}"}]
         factures.append({"id": f"f{x}", "poleId": p, "type": "devis", "statut": "brouillon"})
         core[("GET", f"/api/facturation/f{x}")] = factures[-1]
     core[("GET", "/api/facturation")] = {"items": factures, "stats": {}}
@@ -69,7 +71,8 @@ def _gabarit(chemin):
 def test_manifeste_et_portee_concordent():
     declarees = {(c["methode"], _gabarit(c["chemin"])) for c in OUVERTES.values()}
     verrouillees = {(m, _gabarit(c)) for m, c in portee.PORTEE}
-    assert declarees == verrouillees
+    internes = {(m, _gabarit(c)) for m, c in portee.PORTEE if (m, c) in portee.INTERNES}
+    assert declarees == verrouillees - internes
     routes = {(m, r.path) for r in main.app.routes for m in getattr(r, "methods", set())}
     assert set(portee.PORTEE) <= routes
 
@@ -82,7 +85,9 @@ def test_les_capacites_attendues_sont_ouvertes():
     facture_supprimer crm_modifier crm_supprimer contrats_lister contrat_creer contrat_modifier
     contrat_signer contrat_supprimer okr_lister okr_creer okr_modifier okr_supprimer
     okr_resultat_ajouter okr_resultat_maj sprints_lister sprint_creer sprint_modifier
-    sprint_supprimer taches_lister tache_creer tache_modifier tache_supprimer""".split()
+    sprint_supprimer taches_lister tache_creer tache_modifier tache_supprimer
+    venture_dossier venture_pole_creer pole_lire budget_lister budget_ajouter budget_supprimer
+    previsions_lister prevision_ajouter prevision_supprimer""".split()
     assert set(OUVERTES) == {"forge_" + n for n in attendues}
     for nom, cap in OUVERTES.items():
         inj = cap["entreprise"]
@@ -97,7 +102,7 @@ def test_route_non_declaree_refusee(http, faux_core):
 
 # Pour chaque capacité : comment désigner « chez x » (chemin, requête, corps).
 _OBJET = {"factures": "f", "facture": "f", "crm": "lead", "contrat": "ct", "okr": "okr",
-          "sprint": "sp", "tache": "tk"}
+          "sprint": "sp", "tache": "tk", "budget": "bg", "prevision": "pv", "pole": "p"}
 _CORPS = {
     "forge_facture_creer": {"client": "C", "lignes": [{"description": "x", "prix_unitaire": 1}]},
     "forge_facture_modifier": {"notes": "n"},
@@ -107,6 +112,9 @@ _CORPS = {
     "forge_tva_simuler": {"montantHt": 1, "jour": "2027-04-01"},
     "forge_tva_encaissement_ajouter": {"jour": "2027-04-01", "montantTtc": 1},
     "forge_tache_creer": {"titre": "t"}, "forge_tache_modifier": {"titre": "t"},
+    "forge_venture_pole_creer": {"nom": "N"},
+    "forge_budget_ajouter": {"label": "l", "montant": 12, "type": "depense"},
+    "forge_prevision_ajouter": {"anneeMois": "2027-01", "montant": 1},
 }
 
 
@@ -184,3 +192,21 @@ def test_venture_id_absent_refuse(http, faux_core):
 def test_en_tete_vide_ou_fantaisiste_refuse(http, faux_core):
     assert http.get("/facturation?venture_id=vA", headers={"X-Entreprise": ""}).status_code == 403
     assert http.get("/facturation?venture_id=../x", headers={"X-Entreprise": "../x"}).status_code == 403
+
+
+def test_pdf_reserve_a_la_structure(http, faux_core):
+    assert http.get("/facturation/fB/pdf", headers=EN_A).status_code == 403
+    assert http.get("/facturation/fA/pdf", headers=EN_A).status_code != 403
+
+
+def test_depense_avec_centimes_refusee_sans_arrondi(http, faux_core):
+    appels, _ = faux_core
+    r = http.post("/gestion/poles/pA/budget", headers=EN_A,
+                  json={"label": "ticket", "montant": 12.5, "type": "depense"})
+    assert r.status_code == 422 and "entier" in r.json()["detail"]
+    assert not [a for a in appels if a[0] == "POST"]
+
+
+def test_venture_modifier_reste_ferme(http, faux_core):
+    assert "forge_venture_modifier" not in OUVERTES
+    assert http.post("/gestion/ventures/vA/modifier", headers=EN_A, json={"nom": "x"}).status_code == 403

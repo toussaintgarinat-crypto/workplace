@@ -17,7 +17,7 @@ _ID = re.compile(r"^[\w-]{1,64}$")
 
 # Listes du core, par pôle, où un objet doit figurer pour appartenir à la structure.
 _LISTES = {"prospect": "crm", "contrat": "contrats", "okr": "okrs", "kr": "okrs",
-           "sprint": "sprints", "tache": "tasks"}
+           "sprint": "sprints", "tache": "tasks", "budget": "budget", "prevision": "forecast"}
 
 
 def _requete(nom):
@@ -80,7 +80,20 @@ PORTEE: dict[tuple[str, str], tuple] = {
     ("POST", "/poles/{pole_id}/taches"): POLE,
     ("POST", "/taches/{tid}/modifier"): _objet("tache"),
     ("DELETE", "/taches/{tid}"): _objet("tache"),
+    ("GET", "/facturation/{did}/pdf"): _objet("facture"),
+    ("GET", "/gestion/ventures/{id}/dossier"): STRUCTURE,
+    ("POST", "/gestion/ventures/{id}/poles"): STRUCTURE,
+    ("GET", "/gestion/poles/{id}"): ("pole", "id"),
+    ("GET", "/gestion/poles/{pole_id}/budget"): POLE,
+    ("POST", "/gestion/poles/{pole_id}/budget"): POLE,
+    ("DELETE", "/gestion/budget/{id}"): _objet("budget"),
+    ("GET", "/gestion/poles/{pole_id}/previsions"): POLE,
+    ("POST", "/gestion/poles/{pole_id}/previsions"): POLE,
+    ("DELETE", "/gestion/previsions/{id}"): _objet("prevision"),
 }
+
+# Ouvertes au Cœur seulement (un PDF n'est pas un résultat d'outil) : pas de capacité.
+INTERNES = {("GET", "/facturation/{did}/pdf")}
 
 
 def _refus():
@@ -98,6 +111,8 @@ async def _appartient(client, venture: str, poles: set, sorte: str, ident: str) 
         return any(d.get("id") == ident and d.get("poleId") in poles for d in items)
     for pole in poles:
         lignes = await _lire(client, f"/api/poles/{pole}/{_LISTES[sorte]}") or []
+        if sorte == "budget":
+            lignes = lignes.get("entries", []) if isinstance(lignes, dict) else []
         if sorte == "kr":
             lignes = [k for o in lignes for k in o.get("keyResults", [])]
         if any(ligne.get("id") == ident for ligne in lignes):

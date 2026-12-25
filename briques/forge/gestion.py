@@ -141,7 +141,7 @@ SPECS: list[Spec] = [
          ids={"id": "Id de la venture (via forge_ventures_lister)."}, entreprise="id"),
     lire("forge_venture_dossier", "/ventures/{id}/dossier", "/ventures/{id}/dossier",
          "Dossier complet d'une venture : pôles, contrats, CRM, documents, état de l'audit.",
-         ids={"id": "Id de la venture."}),
+         ids={"id": "Id de la venture."}, entreprise="id"),
     creer("forge_venture_creer", "/ventures", "/ventures", "nom*:s description:s emoji:s couleur:s type:s",
           "Crée une venture dans Forge (type 'own' = la sienne, 'audit' = dossier client).", enums={"type": ["own", "audit"]}),
     modifier("forge_venture_modifier", "/ventures/{id}/modifier", "/ventures/{id}",
@@ -161,10 +161,10 @@ SPECS: list[Spec] = [
          ids={"id": "Id de la venture."}, entreprise="id"),
     creer("forge_venture_pole_creer", "/ventures/{id}/poles", "/ventures/{id}/poles",
           "nom*:s description:s emoji:s couleur:s type:s", "Crée un pôle (département) dans une venture.",
-          enums={"type": POLE_TYPES}, ids={"id": "Id de la venture."}),
+          enums={"type": POLE_TYPES}, ids={"id": "Id de la venture."}, entreprise="id"),
 
     # ── Pôles ─────────────────────────────────────────────────────────────────────
-    lire("forge_pole_lire", "/poles/{id}", "/poles/{id}", "Détail d'un pôle de Forge.", ids={"id": "Id du pôle (via forge_poles_lister)."}),
+    lire("forge_pole_lire", "/poles/{id}", "/poles/{id}", "Détail d'un pôle de Forge.", ids={"id": "Id du pôle (via forge_poles_lister)."}, entreprise=True),
     creer("forge_pole_creer", "/poles", "/poles", "nom*:s description:s emoji:s couleur:s type:s ventureId*:s",
           "Crée un pôle rattaché à une venture.", enums={"type": POLE_TYPES}),
     modifier("forge_pole_modifier", "/poles/{id}/modifier", "/poles/{id}", "nom:s description:s emoji:s couleur:s type:s ventureId:s",
@@ -291,14 +291,14 @@ SPECS: list[Spec] = [
          enums={"domainMode": ["cloudflare", "manual"]}, fixe={"serverMode": "parc"}, timeout=60, ids={"id": "Id de la mission."}),
 
     # ── Suivi de pôle : budget, prévisions, incidents, social ─────────────────────
-    lire("forge_budget_lister", "/poles/{pole_id}/budget", "/poles/{pole_id}/budget", "Lignes de budget d'un pôle avec totaux (recettes, dépenses).", ids=ID_POLE),
+    lire("forge_budget_lister", "/poles/{pole_id}/budget", "/poles/{pole_id}/budget", "Lignes de budget d'un pôle avec totaux (recettes, dépenses).", ids=ID_POLE, entreprise=True),
     creer("forge_budget_ajouter", "/poles/{pole_id}/budget", "/poles/{pole_id}/budget", "label*:s montant*:i type*:s categorie:s date:s",
-          "Ajoute une ligne de budget à un pôle (type : 'recette' ou 'depense').", enums={"type": ["recette", "depense"]}, ids=ID_POLE),
-    supprimer("forge_budget_supprimer", "/budget/{id}", "/budget/{id}", "Supprime une ligne de budget.", ids={"id": "Id de la ligne (via forge_budget_lister)."}),
-    lire("forge_previsions_lister", "/poles/{pole_id}/previsions", "/poles/{pole_id}/forecast", "Prévisions financières d'un pôle.", ids=ID_POLE),
+          "Ajoute une ligne de budget à un pôle (type : 'recette' ou 'depense').", enums={"type": ["recette", "depense"]}, ids=ID_POLE, entreprise=True),
+    supprimer("forge_budget_supprimer", "/budget/{id}", "/budget/{id}", "Supprime une ligne de budget.", ids={"id": "Id de la ligne (via forge_budget_lister)."}, entreprise=True),
+    lire("forge_previsions_lister", "/poles/{pole_id}/previsions", "/poles/{pole_id}/forecast", "Prévisions financières d'un pôle.", ids=ID_POLE, entreprise=True),
     creer("forge_prevision_ajouter", "/poles/{pole_id}/previsions", "/poles/{pole_id}/forecast", "anneeMois*:s montant*:f categorie:s type:s source:s",
-          "Ajoute une prévision à un pôle (anneeMois au format AAAA-MM).", ids=ID_POLE),
-    supprimer("forge_prevision_supprimer", "/previsions/{id}", "/forecast/{id}", "Supprime une prévision.", ids={"id": "Id de la prévision."}),
+          "Ajoute une prévision à un pôle (anneeMois au format AAAA-MM).", ids=ID_POLE, entreprise=True),
+    supprimer("forge_prevision_supprimer", "/previsions/{id}", "/forecast/{id}", "Supprime une prévision.", ids={"id": "Id de la prévision."}, entreprise=True),
     lire("forge_incidents_lister", "/poles/{pole_id}/incidents", "/poles/{pole_id}/incidents", "Incidents d'un pôle.", ids=ID_POLE),
     creer("forge_incident_creer", "/poles/{pole_id}/incidents", "/poles/{pole_id}/incidents", "titre*:s description:s severite:s",
           "Déclare un incident dans un pôle.", enums={"severite": ["critique", "haute", "moyenne", "basse"]}, ids=ID_POLE),
@@ -403,6 +403,9 @@ def _handler(sp: Spec, passer):
             if manquants:
                 raise HTTPException(422, "Champ(s) requis : " + ", ".join(manquants) + ".")
             corps = {k: brut[k] for k in champs if brut.get(k) is not None}
+            for k, v in corps.items():  # jamais d'arrondi silencieux
+                if champs[k][0] == "integer" and isinstance(v, float) and not v.is_integer():
+                    raise HTTPException(422, f"'{k}' doit être un nombre entier.")
             for k, ok in sp.enums.items():
                 if k in corps and corps[k] not in ok:
                     raise HTTPException(422, f"'{k}' doit être l'un de : {', '.join(ok)}.")
