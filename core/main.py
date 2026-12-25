@@ -31,6 +31,7 @@ from routers import (agenda, approbations, assistant, atelier_images_video_proxy
                      sauvegarde_usb, studio_proxy, systeme, usine)
 from routers import auth as routeur_auth
 from routers import documents_entreprise, fichiers_temporaires
+import veille_clients
 
 
 @asynccontextmanager
@@ -71,7 +72,10 @@ async def lifespan(app: FastAPI):
     # Briques qui dorment (S243) : endort celles qui n'ont pas servi depuis leur délai
     # d'inactivité. Inerte tant que SOMMEIL_ACTIF n'est pas posé.
     tache_sommeil = asyncio.create_task(sommeil.boucle(registre))
+    # S289 — prévenir le propriétaire de ce que font ses clients.
+    tache_veille_clients = asyncio.create_task(veille_clients.boucle(registre))
     yield
+    tache_veille_clients.cancel()
     tache_proactif.cancel()
     if tache_reindexation:
         tache_reindexation.cancel()

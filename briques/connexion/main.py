@@ -110,6 +110,11 @@ class NotifApprobation(BaseModel):
     code_par_mail: bool = False   # S261 : le Cœur a envoyé le code par e-mail
 
 
+class NotifEntreprise(BaseModel):
+    entreprise: str = Field(pattern=r"^[\w-]{1,64}$")
+    texte: str = Field(min_length=1, max_length=1000)
+
+
 class MajApprobation(BaseModel):
     messages: list[dict]
     texte: str
@@ -361,6 +366,26 @@ async def approbation_mettre_a_jour(body: MajApprobation,
             except Exception:  # noqa: BLE001
                 continue
     return {"edites": faits}
+
+
+@app.post("/entreprise/notifier", tags=["admin"])
+async def entreprise_notifier(body: NotifEntreprise, _cle: str = Depends(cle_api_fermee)):
+    """S289 — prévient les approbateurs sur le bot de l'entreprise ; à défaut (pas de bot, ou
+    conversation jamais ouverte avec lui) sur le principal."""
+    dedie = adaptateurs.bots_entreprises().get(f"telegram-{body.entreprise}")
+    bots = [(dedie, body.texte), (adaptateurs.obtenir("telegram"), f"Espace clients — {body.texte}")]
+    envoyes = 0
+    for dest in correspondance.approbateurs("telegram"):
+        for bot, texte in bots:
+            if bot is None or not bot.configure():
+                continue
+            try:
+                if await bot.envoyer(dest, texte):
+                    envoyes += 1
+                    break
+            except Exception:  # noqa: BLE001 — on tente le suivant
+                continue
+    return {"envoyes": envoyes}
 
 
 # ── Mini App Telegram (S77) : front public GARDÉ, le Cœur reste interne ──────────
