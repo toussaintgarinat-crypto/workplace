@@ -132,6 +132,18 @@ async def historique_utilisateur(utilisateur: str, limite: int = 40,
     return msgs if isinstance(msgs, list) else []
 
 
+async def deposer_document(entreprise: str, nom: str, contenu: bytes,
+                           type_mime: str | None = None) -> dict:
+    """S289 — range un fichier reçu dans l'entreprise. Lève en cas d'échec."""
+    base = os.getenv("NOYAU_ASSISTANT_URL", "http://host.docker.internal:5100").rstrip("/")
+    async with httpx.AsyncClient(timeout=200) as c:  # OCR côté ingestion
+        r = await c.post(f"{base}/entreprises/{entreprise}/documents",
+                         headers={"X-API-Key": os.getenv("APPROBATIONS_CLE", "")},
+                         files={"fichier": (nom, contenu, type_mime or "application/octet-stream")})
+        r.raise_for_status()
+        return r.json()
+
+
 # ── Approbations (S245) : appels du pont vers le Cœur, authentifiés par clé partagée ──
 def _base_noyau() -> str:
     return os.getenv("NOYAU_ASSISTANT_URL", "http://host.docker.internal:5100").rstrip("/")

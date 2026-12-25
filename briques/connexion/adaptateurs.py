@@ -52,6 +52,7 @@ class Entrant:
     media_id: Optional[str] = None    # identifiant de fichier média côté réseau (message vocal)
     media_type: Optional[str] = None  # "audio" pour un message vocal (sinon None)
     media_nom: Optional[str] = None   # nom de fichier suggéré (extension utile au moteur STT)
+    media_taille: Optional[int] = None  # octets annoncés (photos et fichiers, S289)
 
 
 @dataclass
@@ -174,6 +175,18 @@ class Telegram(Adaptateur):
             return [Entrant(self.nom, str(chat["id"]), "", nom,
                             media_id=voix["file_id"], media_type="audio",
                             media_nom=f"voix.{ext}")]
+        # S289 — photo ou fichier (un message modifié ne redépose rien).
+        if "message" not in (payload or {}):
+            return []
+        doc = msg.get("document")
+        if not doc and msg.get("photo"):
+            doc = dict(max(msg["photo"], key=lambda p: p.get("width", 0) * p.get("height", 0)),
+                       file_name=f"photo-{msg.get('message_id')}.jpg")
+        if doc and doc.get("file_id"):
+            return [Entrant(self.nom, str(chat["id"]), (msg.get("caption") or "").strip(), nom,
+                            media_id=doc["file_id"], media_type="fichier",
+                            media_nom=doc.get("file_name") or f"fichier-{msg.get('message_id')}",
+                            media_taille=doc.get("file_size"))]
         return []
 
     def parser_callback(self, payload: dict) -> "Callback | None":
