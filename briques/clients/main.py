@@ -367,3 +367,15 @@ def livraison(corps: Livraison, p: dict = Depends(projet_visible)):
     _accepte(p)
     stockage.livrer(p["id"], _lien_web(corps.url))
     return {"ok": True}
+
+
+# S289 — relevés par le Cœur, qui les envoie sur le bot de l'entreprise (pas des capacités).
+@app.get("/evenements", dependencies=[Depends(cle)])
+def evenements(vid: Optional[str] = Depends(structure)):
+    return stockage.evenements_a_envoyer(vid)
+
+
+@app.post("/evenements/{ident}/envoye", dependencies=[Depends(cle)])
+def evenement_envoye(ident: int, vid: Optional[str] = Depends(structure)):
+    stockage.evenement_envoye(ident, vid)
+    return {"ok": True}

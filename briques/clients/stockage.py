@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS etapes(
   PRIMARY KEY(projet_id, rang));
 CREATE TABLE IF NOT EXISTS liens(
   projet_id TEXT PRIMARY KEY, hache TEXT NOT NULL, expire_le TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS evenements(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, venture_id TEXT NOT NULL, cle TEXT NOT NULL UNIQUE,
+  texte TEXT NOT NULL, envoye INTEGER NOT NULL DEFAULT 0);
 """
 _SUIVI = ("etat", "livrables", "facture_id", "facture_numero", "iban", "session_id", "paiement_ref",
           "alerte", "prelevement")
@@ -193,3 +196,23 @@ def par_paiement(ref: str) -> tuple[str, int] | None:
 def livrer(projet_id: str, url: str) -> None:
     with _db() as c:
         c.execute("UPDATE projets SET livraison_finale=? WHERE id=?", (url, projet_id))
+
+
+def evenement(p: dict, cle: str, texte: str) -> None:
+    """S289 — à signaler au propriétaire. `cle` unique : un rejeu n'ajoute rien."""
+    with _db() as c:
+        c.execute("INSERT OR IGNORE INTO evenements(venture_id, cle, texte) VALUES (?, ?, ?)",
+                  (p["venture_id"], cle, " ".join(f"« {p['titre']} » — {texte}".split())))
+
+
+def evenements_a_envoyer(venture_id: str | None) -> list[dict]:
+    with _db() as c:
+        return [dict(x) for x in c.execute(
+            "SELECT id, venture_id, texte FROM evenements WHERE envoye=0 "
+            "AND (? IS NULL OR venture_id=?) ORDER BY id LIMIT 50", (venture_id, venture_id))]
+
+
+def evenement_envoye(ident: int, venture_id: str | None) -> None:
+    with _db() as c:
+        c.execute("UPDATE evenements SET envoye=1 WHERE id=? AND (? IS NULL OR venture_id=?)",
+                  (ident, venture_id, venture_id))

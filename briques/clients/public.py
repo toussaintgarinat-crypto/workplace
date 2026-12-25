@@ -83,6 +83,8 @@ def decision(jeton: str, request: Request, decision: str = Form(""), nom: str = 
     if not stockage.decider(p["id"], decision, nom, ip) \
             and stockage.lire_projet(p["id"], None)["statut"] != decision:  # double clic : rien à dire
         raise HTTPException(409, "La décision sur ce devis est déjà enregistrée.")
+    mot = "accepté" if decision == "accepte" else "refusé"
+    stockage.evenement(p, f"decision:{p['id']}", f"{nom} a {mot} le devis.")
     return retour(jeton)
 
 
@@ -93,6 +95,8 @@ def valider(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
     if not deja and (p["statut"] != "accepte"
                      or not stockage.maj_etape(p["id"], rang, ("livree",), etat="validee")):
         raise HTTPException(409, "Il n'y a rien à valider sur cette étape.")
+    if not deja:
+        stockage.evenement(p, f"valide:{p['id']}:{rang}", f"le client a validé l'étape {rang} ({e['libelle']}).")
     return retour(jeton)
 
 
@@ -180,10 +184,13 @@ async def _recevoir(p: dict, e: dict, ref: str, devise, montant) -> None:
                   ref, p["id"], e["rang"])
         stockage.noter(p["id"], e["rang"],
                        alerte=f"paiement en trop ou d'un autre montant ({ref}) : à rembourser dans Stripe")
+        stockage.evenement(p, f"trop:{ref}", f"⚠️ paiement en trop sur l'étape {e['rang']} : à vérifier dans Stripe.")
         return
     stockage.maj_etape(p["id"], e["rang"], ("facturee",), paiement_ref=ref)
     await etapes.encaisser(p, e["rang"])
     stockage.noter(p["id"], e["rang"], prelevement=None)
+    stockage.evenement(p, f"paye:{p['id']}:{e['rang']}",
+                       f"💶 étape {e['rang']} payée en ligne : {pages.euros(e['montant_cents'])}.")
 
 
 async def _prelevement(type_: str, pi: dict, p: dict, e: dict) -> None:
@@ -192,6 +199,7 @@ async def _prelevement(type_: str, pi: dict, p: dict, e: dict) -> None:
         if e["etat"] == "facturee":
             stockage.noter(p["id"], e["rang"], prelevement=refus, session_id=None,
                            alerte=f"prélèvement refusé par la banque ({ref})")
+            stockage.evenement(p, f"refus:{ref}", f"⚠️ prélèvement refusé par la banque (étape {e['rang']}).")
         return
     if e["prelevement"] == refus:
         return  # arrivé après le refus
@@ -224,6 +232,8 @@ async def webhook(request: Request):
             if trouve:
                 stockage.noter(*trouve, alerte=f"prélèvement contesté ({s.get('payment_intent')}) : "
                                                "la banque du client a repris la somme")
+                stockage.evenement(stockage.lire_projet(trouve[0], None), f"litige:{s.get('payment_intent')}",
+                                   f"⚠️ prélèvement contesté (étape {trouve[1]}) : la somme a été reprise.")
         elif type_ == "checkout.session.completed":
             p, e = _etape_de(meta)
             # Le prélèvement se suit par son PaymentIntent ; pas à nous ou pas payé : rien.

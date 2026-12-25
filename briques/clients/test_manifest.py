@@ -9,7 +9,8 @@ CAPACITES = json.loads((Path(__file__).parent / "manifest.json").read_text())["c
 
 def test_chaque_action_de_gestion_a_sa_capacite():
     routes = {(m, r.path.replace("{projet_id}", "{id}"))
-              for r in main.app.routes for m in getattr(r, "methods", ()) if m in ("POST", "DELETE")}
+              for r in main.app.routes for m in getattr(r, "methods", ()) if m in ("POST", "DELETE")
+              and not r.path.startswith("/evenements")}  # S289 : plomberie du Cœur
     declarees = {(c["methode"], c["chemin"]) for c in CAPACITES}
     assert routes - declarees == set()
 
