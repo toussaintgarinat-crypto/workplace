@@ -30,6 +30,7 @@ from routers import (agenda, approbations, assistant, atelier_images_video_proxy
                      dashboard, invite, clients_proxy, mail_proxy, media_proxy, profil, recherche,
                      sauvegarde_usb, studio_proxy, systeme, usine)
 from routers import auth as routeur_auth
+from routers import fichiers_temporaires
 
 
 @asynccontextmanager
@@ -141,6 +142,7 @@ app.include_router(media_proxy.router, dependencies=[Depends(exiger_session)])
 app.include_router(assistant.router, dependencies=_tenant)
 # S245 — approbations : pas de dépendance globale, chaque route porte sa garde (clé partagée
 # fail-closed pour la brique connexion et l'horloge, session pour la liste).
+app.include_router(fichiers_temporaires.router)  # jeton à usage unique, sans session
 app.include_router(approbations.router)
 # Déclencheurs entrants (idée OpenMausBot) : chaque route porte sa garde (session ou Bearer).
 import routers.declencheurs as _declencheurs_routeur  # noqa: E402

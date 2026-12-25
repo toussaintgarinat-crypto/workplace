@@ -44,6 +44,11 @@ def _p(props: dict, required: list[str]) -> dict:
 
 
 OUTILS: list[dict] = [
+    # — ENTREPRISE (S289) : présentés seulement quand on travaille dans une entreprise —
+    {"type": "function", "function": {
+        "name": "entreprise_envoyer_pdf",
+        "description": "Envoie dans la conversation le PDF d'un devis ou d'une facture de l'entreprise. Id via forge_factures_lister.",
+        "parameters": _p({"document_id": {"type": "string"}}, ["document_id"])}},
     # — LECTURE —
     {"type": "function", "function": {
         "name": "lister_entreprises",
@@ -463,7 +468,9 @@ def outils_pour(registre, *, chargees=None, porte: bool = False) -> list[dict]:
     La liste est TRIÉE par nom dans les deux cas : préfixe d'outils stable d'une requête à
     l'autre → cacheable (S90a). Le tri ne change rien fonctionnellement (function-calling)."""
     dyn = _capacites_dynamiques(registre)
-    specs = OUTILS + [_spec_depuis_capacite(c) for c in dyn.values()]
+    statiques = OUTILS if entreprises.ACTIVE.get() else [
+        s for s in OUTILS if s["function"]["name"] not in entreprises.FICHIERS]
+    specs = statiques + [_spec_depuis_capacite(c) for c in dyn.values()]
     if porte:
         differees = _differees(registre, chargees)
         if differees:
@@ -753,6 +760,8 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
                 args = entreprises.cadrer(nom, args, registre)
                 if nom == "agenda_consulter":  # filtré ici : la brique ne connaît pas l'entreprise
                     return await entreprises.agenda_consulter(registre, args.get("debut"), args.get("fin"))
+                if nom == "entreprise_envoyer_pdf":
+                    return await entreprises.envoyer_pdf(registre, str(args.get("document_id") or ""))
                 if nom in entreprises.AGENDA:
                     args = await entreprises.cadrer_agenda(nom, args, registre)
             except (ValueError, entreprises.Indisponible) as e:

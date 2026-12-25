@@ -23,6 +23,9 @@ LIBRES = frozenset({"recherche_web"})
 AGENDA = frozenset({"agenda_consulter", "agenda_creer_evenement", "agenda_deplacer_evenement",
                     "agenda_definir_rappels", "agenda_supprimer_evenement"})
 
+# S289 — propres à une entreprise : absents de « Général ».
+FICHIERS = frozenset({"entreprise_envoyer_pdf"})
+
 # Ouverts seulement si l'entreprise a son adresse mail ; la brique mail cadre sur elle (`X-Adresse`).
 MAIL = frozenset({"mail_lister", "mail_lire", "mail_resumer", "mail_trier", "mail_brouillon_repondre",
                   "mail_composer", "mail_brouillon_envoyer", "mail_marquer_lu", "mail_deplacer",
@@ -85,7 +88,7 @@ def outils_autorises(registre) -> set:
              if c.get("brique") in ("forge", "clients") and c.get("entreprise")}
     active = ACTIVE.get()
     mail = MAIL if active and reglage(active["id"])["mail"] else frozenset()
-    return forge | LIBRES | AGENDA | mail
+    return forge | LIBRES | AGENDA | FICHIERS | mail
 
 
 def filtrer_specs(specs: list, registre) -> list:
@@ -159,6 +162,40 @@ async def cadrer_agenda(nom: str, args: dict, registre) -> dict:
     if not evenement or evenement.get("calendar_id") != sien:
         raise ValueError(refus())
     return args
+
+
+_ID_DOCUMENT = re.compile(r"^[\w-]{1,64}$")
+
+
+async def envoyer_pdf(registre, document_id: str) -> str:
+    """Le PDF d'un devis ou d'une facture de l'entreprise, joint à la conversation."""
+    import catalogue
+    import fichiers_temporaires
+    import outils_communs
+
+    base = catalogue.base_brique(registre, "forge")
+    if not base:
+        raise Indisponible("Forge n'est pas disponible.")
+    if not _ID_DOCUMENT.match(document_id or ""):
+        raise ValueError("identifiant de document invalide.")
+    try:
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.get(f"{base}/facturation/{document_id}/pdf",
+                            headers=outils_communs.entetes_forge_sortants())
+    except httpx.HTTPError as e:
+        raise Indisponible(f"Forge injoignable : {type(e).__name__}") from e
+    if r.status_code == 403:
+        raise ValueError(refus())
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail")
+        except ValueError:
+            detail = None
+        raise ValueError(str(detail or "PDF indisponible."))
+    trouve = re.search(r'filename="?([^";]+)', r.headers.get("content-disposition", ""))
+    url = fichiers_temporaires.deposer(trouve.group(1) if trouve else "document.pdf", r.content)
+    return json.dumps({"ok": True, "nom": url.rsplit("/", 1)[1], "url_interne": url,
+                       "message": "Le fichier est joint à ta réponse."}, ensure_ascii=False)
 
 
 def cadrer(nom: str, args: dict, registre) -> dict:

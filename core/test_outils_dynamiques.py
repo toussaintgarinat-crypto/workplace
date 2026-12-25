@@ -73,7 +73,7 @@ def test_capacites_neuves_exposees_sans_les_doublons_statiques():
 
 
 def test_outils_pour_fusionne_statiques_et_dynamiques():
-    base = {o["function"]["name"] for o in outils.OUTILS}
+    base = {o["function"]["name"] for o in outils.OUTILS} - entreprises.FICHIERS  # S289 : en entreprise seulement
     fusion = {o["function"]["name"] for o in outils.outils_pour(_registre())}
     assert base <= fusion                                    # rien perdu
     assert {"calcul_lister_noeuds", "calcul_etat_muscle", "memoire_rappeler"} <= fusion

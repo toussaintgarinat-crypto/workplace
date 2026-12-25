@@ -14,6 +14,7 @@ import json
 import os
 
 import mcp
+import entreprises
 import outils
 
 
@@ -66,7 +67,7 @@ def test_methode_inconnue_erreur():
 def test_tools_list_reprend_statiques_et_dynamiques():
     rep = _t({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
     noms = {t["name"] for t in rep["result"]["tools"]}
-    statiques = {o["function"]["name"] for o in outils.OUTILS}
+    statiques = {o["function"]["name"] for o in outils.OUTILS} - entreprises.FICHIERS  # S289 : en entreprise seulement
     assert statiques <= noms                                   # rien perdu
     assert {"calcul_lister_noeuds", "calcul_etat_muscle"} <= noms   # nerfs découverts
     # chaque outil a un inputSchema (schéma JSON)
