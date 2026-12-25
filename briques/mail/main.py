@@ -59,6 +59,7 @@ _OUVERT_CADRE = [(m, re.compile(c)) for m, c in (
     ("GET", r"/mail/[^/]+"), ("DELETE", r"/mail/[^/]+"),
     ("POST", r"/mail/(sync|trier|resumer|brouillon|composer|supprimer-lot)"),
     ("POST", r"/mail/[^/]+/(lu|deplacer)"), ("POST", r"/brouillons/[^/]+/envoyer"),
+    ("DELETE", r"/brouillons/[^/]+"),
 )]
 
 
@@ -553,6 +554,16 @@ def _compte_du_brouillon(tenant: str, br: dict) -> dict | None:
     return None
 
 
+@app.delete("/brouillons/{brouillon_id}")
+def supprimer_un_brouillon(brouillon_id: str, tenant: str = Depends(tenant_actuel),
+                           adresse: str = Depends(cadre)):
+    br = stockage.lire_brouillon(tenant, brouillon_id)
+    if not br or (adresse and br["identite"] != adresse) \
+            or not stockage.supprimer_brouillon(tenant, brouillon_id):
+        raise HTTPException(404, "Brouillon introuvable.")
+    return {"ok": True}
+
+
 @app.post("/brouillons/{brouillon_id}/envoyer")
 def envoyer_brouillon(brouillon_id: str, corps: EnvoiEntree = EnvoiEntree(),
                       tenant: str = Depends(tenant_actuel), adresse: str = Depends(cadre)):
@@ -1012,6 +1023,7 @@ _PAGE = r"""<!doctype html><html lang=fr><head><meta charset=utf-8>
   <button class=btn onclick=synchroniser() title="Synchroniser">🔄</button>
   <button class=btn onclick=resumer()>✨ Résumé</button>
   <button class="btn pri" onclick=ouvrirNouveau()>✏️ Nouveau mail</button>
+  <button class=btn onclick=ouvrirBrouillons()>📝 Brouillons</button>
   <button class=btn id=btnComptes onclick=ouvrirComptes()>⚙ Comptes</button>
 </div>
 <div class=filtres id=filtres></div>
@@ -1079,6 +1091,14 @@ _PAGE = r"""<!doctype html><html lang=fr><head><meta charset=utf-8>
     <label>Objet</label><input id=nSujet class=fld>
     <label>Message</label><textarea id=nCorps></textarea>
     <div class=row><button class="btn pri" id=nEnvoyer onclick=envoyerNouveau()>Envoyer</button><span id=nres class=res></span></div>
+  </div>
+</div>
+
+<div class=modal id=mBrouillons>
+  <div class=card>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h3>Brouillons</h3><button class="btn sm" onclick=fermerBrouillons()>✕</button></div>
+    <div id=brouillons></div>
   </div>
 </div>
 
@@ -1376,6 +1396,37 @@ async function envoyerNouveau(){
     res.textContent='✅ '+j.message;   // « simulé » est dit tel quel par la brique
     ['nA','nSujet','nCorps'].forEach(i=>g(i).value='');
   }finally{bouton.disabled=false;}
+}
+
+// ── Brouillons (préparés par toi ou par l'assistant, pas encore partis) ─────
+function ouvrirBrouillons(){document.getElementById('mBrouillons').classList.add('on');chargerBrouillons();}
+function fermerBrouillons(){document.getElementById('mBrouillons').classList.remove('on');}
+async function chargerBrouillons(){
+  const j=await fetch(API+'/brouillons',{headers:entetes()}).then(r=>r.json());
+  const liste=(j.brouillons||[]).filter(b=>b.statut==='brouillon');
+  document.getElementById('brouillons').innerHTML=liste.length?liste.map(b=>`
+    <div class=acc style="display:block">
+      <div class=muted style="font-size:.78rem">À ${esc(b.a)} · depuis ${esc(b.identite||b.compte||'boîte simulée')}</div>
+      <input id="bs-${b.id}" class=fld value="${esc(b.sujet)}" style="margin:6px 0">
+      <textarea id="bc-${b.id}">${esc(b.corps)}</textarea>
+      <div class=row><button class="btn pri sm" onclick="envoyerBrouillon('${b.id}')">📤 Envoyer</button>
+        <button class="btn sm" onclick="jeterBrouillon('${b.id}')">🗑️ Supprimer</button>
+        <span id="br-${b.id}" class=res></span></div>
+    </div>`).join(''):'<p class=muted>Aucun brouillon en attente.</p>';
+}
+async function envoyerBrouillon(id){
+  if(!confirm('Envoyer ce brouillon ?'))return;
+  const g=i=>document.getElementById(i+'-'+id);
+  g('br').textContent='Envoi…';
+  const r=await fetch(API+'/brouillons/'+id+'/envoyer',{method:'POST',headers:entetes(),
+    body:JSON.stringify({sujet:g('bs').value,corps:g('bc').value})});
+  const j=await r.json();
+  if(!r.ok){g('br').textContent='❌ '+(j.detail||'Échec.');return;}
+  alert(j.message||'Envoyé.');chargerBrouillons();
+}
+async function jeterBrouillon(id){
+  if(!confirm('Supprimer ce brouillon ?'))return;
+  await fetch(API+'/brouillons/'+id,{method:'DELETE',headers:entetes()});chargerBrouillons();
 }
 
 // ── Filtres personnalisés (ex. un par entreprise) ───────────────────────────

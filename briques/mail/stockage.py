@@ -406,6 +406,13 @@ def lister_brouillons(tenant: str) -> list[dict]:
     return [_brouillon_dict(r) for r in rows]
 
 
+def supprimer_brouillon(tenant: str, brouillon_id: str) -> bool:
+    """Seul un brouillon non envoyé se supprime : un envoi reste au journal."""
+    with _conn() as c:
+        return c.execute("DELETE FROM brouillons WHERE id=? AND tenant=? AND statut='brouillon'",
+                         (brouillon_id, tenant)).rowcount > 0
+
+
 # ── Filtres personnalisés (ex. un filtre par entreprise) ─────────────────────
 def _filtre_dict(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "nom": r["nom"],

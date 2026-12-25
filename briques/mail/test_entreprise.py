@@ -152,3 +152,23 @@ def test_message_tape_a_la_main_part_tel_quel(monde, monkeypatch):
 def test_la_page_a_un_bouton_nouveau_mail():
     page = client.get("/").text
     assert "Nouveau mail" in page and "id=mNouveau" in page and "tel_quel:true" in page
+
+
+def test_supprimer_un_brouillon_reste_cadre(monde):
+    perso = client.post("/mail/brouillon", json={"message_id": monde["perso"]}, headers=H).json()["brouillon"]
+    pro = client.post("/mail/brouillon", json={"message_id": monde["pro"]}, headers=H).json()["brouillon"]
+    assert client.delete(f"/brouillons/{perso['id']}", headers=CADRE).status_code == 404
+    assert client.delete(f"/brouillons/{pro['id']}", headers=CADRE).status_code == 200
+    restants = [b["id"] for b in client.get("/brouillons", headers=H).json()["brouillons"]]
+    assert perso["id"] in restants and pro["id"] not in restants
+
+
+def test_un_brouillon_envoye_ne_se_supprime_pas(monde):
+    br = client.post("/mail/brouillon", json={"message_id": monde["pro"]}, headers=H).json()["brouillon"]
+    client.post(f"/brouillons/{br['id']}/envoyer", json={}, headers=H)
+    assert client.delete(f"/brouillons/{br['id']}", headers=H).status_code == 404
+
+
+def test_la_page_liste_les_brouillons():
+    page = client.get("/").text
+    assert "id=mBrouillons" in page and "API+'/brouillons'" in page
