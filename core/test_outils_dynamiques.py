@@ -14,6 +14,7 @@ import os
 
 import httpx
 
+import entreprises  # noqa: E402
 import outils  # noqa: E402
 
 
