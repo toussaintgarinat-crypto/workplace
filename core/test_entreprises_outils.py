@@ -135,3 +135,12 @@ def test_pas_de_souvenirs_en_entreprise():
 
 async def _aller(v):
     return v
+
+
+def test_une_confirmation_nomme_l_entreprise(sorties, monkeypatch):
+    async def demande(nom, args, registre):
+        return json.dumps({"confirmation_requise": True, "message": "Pas encore exécutée."})
+
+    monkeypatch.setattr(outils, "_executer", demande)
+    assert json.loads(executer(A, "forge_factures_lister"))["message"].startswith("[A] ")
+    assert json.loads(executer(None, "forge_factures_lister"))["message"] == "Pas encore exécutée."

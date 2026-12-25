@@ -1596,8 +1596,6 @@ function majModeEntreprise() {
 }
 
 function choisirEntreprise(e) {
-  if (MICRO_ACTIF) arreterMicro();
-  if (VOIX && VOIX.stop) VOIX.stop();
   CONV_ENTREPRISE = e;
   FILTRE_PROJET = null;
   rendreEntreprises();
@@ -1622,8 +1620,23 @@ async function chargerSidebarAssistant() {
   await Promise.all([chargerEntreprises(), chargerProjetsSidebar(), chargerConversations()]);
 }
 
+// S287 — chaque changement de fil avance VUE_FIL : ce qui arrive ensuite d'un fil quitté (réponse,
+// historique, document) est ignoré, sinon les données d'une entreprise passeraient dans une autre.
+// La réponse en cours n'est pas coupée : le tour se termine et se journalise dans son fil.
+let VUE_FIL = 0;
+let FIL_EN_CHARGE = false;   // l'historique n'est pas encore là : rien ne part
+function quitterFil() {
+  VUE_FIL++;
+  FIL_EN_CHARGE = false;
+  TOUR_ABORT = null;
+  ['chat-btn', 'btn-stop'].forEach(id => document.getElementById(id).classList.remove('loading', 'actif'));
+  if (MICRO_ACTIF) arreterMicro();
+  if (VOIX && VOIX.stop) VOIX.stop();
+}
+
 // Nouvelle conversation : un fil web frais (héritera du projet filtré le cas échéant).
 function nouvelleConversation() {
+  quitterFil();
   CONV_ID = 'conv-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   CONV_SURFACE = 'web';
   CONV_PROJET = CONV_ENTREPRISE ? null : (FILTRE_PROJET || null);
@@ -1789,24 +1802,29 @@ function ouvrirMenuConv(ev, fil) {
 }
 
 async function ouvrirConversation(f) {
+  quitterFil();
+  const vue = VUE_FIL;
   const part = (f.fil || '').split(':');
   CONV_SURFACE = part[0] || 'web';
   CONV_ID = part.slice(1).join(':');
   CONV_PROJET = f.projet_id || null;
   CONV_ENTREPRISE = ENTREPRISES.find(x => x.id === f.venture_id) || null;
+  CHAT_HIST.length = 0;
+  document.getElementById('chat-fil').innerHTML = '';
+  majEnteteConversation(f.titre || 'Conversation');
+  FIL_EN_CHARGE = true;
   try {
     const d = await fetch('/assistant/conversations?fil=' + encodeURIComponent(f.fil) + '&limite=200').then(r => r.json());
+    if (vue !== VUE_FIL) return;
     const msgs = d.messages || [];
-    CHAT_HIST.length = 0;
-    const fil = document.getElementById('chat-fil');
-    fil.innerHTML = '';
     msgs.forEach(m => {
       const role = m.role === 'user' ? 'user' : 'assistant';
       ajouterBulle(role, m.content || '');
       CHAT_HIST.push({ role: role, content: m.content || '' });
     });
     majEnteteConversation(f.titre || msgs[0] && msgs[0].content || 'Conversation');
-  } catch(e) { ajouterBulle('assistant', '⚠ Impossible de charger : ' + e.message); }
+  } catch(e) { if (vue === VUE_FIL) ajouterBulle('assistant', '⚠ Impossible de charger : ' + e.message); }
+  if (vue === VUE_FIL) FIL_EN_CHARGE = false;
   rendreConversations();
 }
 
@@ -3524,15 +3542,17 @@ async function envoyerMessage(e, visionImage = null) {
   e.preventDefault();
   const input = document.getElementById('chat-input');
   const texte = input.value.trim();
-  if (!texte) return false;
+  if (!texte || FIL_EN_CHARGE) return false;
   input.value = '';
   // Toujours dans une conversation : si aucune n'est ouverte, on en démarre une.
   if (!CONV_ID) nouvelleConversation();
+  const vue = VUE_FIL;
   const premierMessage = CHAT_HIST.length === 0;
   document.getElementById('chat-btn').classList.add('loading');
   // S165 — le ⏹ apparaît pendant le tour ; l'abandon coupe le flux (le Cœur annule
   // la boucle d'outils à la déconnexion du client).
-  TOUR_ABORT = new AbortController();
+  const abandon = new AbortController();
+  TOUR_ABORT = abandon;
   document.getElementById('btn-stop').classList.add('actif');
   ajouterBulle('user', texte);
   CHAT_HIST.push({ role:'user', content: texte });
@@ -3570,6 +3590,7 @@ async function envoyerMessage(e, visionImage = null) {
       tampon += dec.decode(value, { stream:true });
       const lignes = tampon.split('\n\n');
       tampon = lignes.pop();
+      if (vue !== VUE_FIL) continue;   // fil quitté : on lit jusqu'au bout sans rien afficher
       for (const ligne of lignes) {
         const m = ligne.match(/^data: (.*)$/s);
         if (!m) continue;
@@ -3600,15 +3621,18 @@ async function envoyerMessage(e, visionImage = null) {
       }
     }
   } catch(err) {
-    if (err && err.name === 'AbortError') ajouterBulle('assistant', '⏹ Stoppé — je te laisse la main.');
+    if (vue !== VUE_FIL) {}
+    else if (err && err.name === 'AbortError') ajouterBulle('assistant', '⏹ Stoppé — je te laisse la main.');
     else ajouterBulle('assistant', '⚠ Erreur de connexion : ' + err.message);
   } finally {
     if (document.body.contains(tip)) tip.remove();
-    document.getElementById('chat-btn').classList.remove('loading');
-    document.getElementById('btn-stop').classList.remove('actif');
-    TOUR_ABORT = null;
-    traceInterrompue();   // outils restés « en cours » (⏹/coupure) marqués tels quels
-    if (texteFinal) {
+    if (TOUR_ABORT === abandon) {
+      document.getElementById('chat-btn').classList.remove('loading');
+      document.getElementById('btn-stop').classList.remove('actif');
+      TOUR_ABORT = null;
+    }
+    if (vue === VUE_FIL) traceInterrompue();   // outils restés « en cours » (⏹/coupure) marqués tels quels
+    if (texteFinal && vue === VUE_FIL) {
       CHAT_HIST.push({ role:'assistant', content: texteFinal });
       if (LECTURE_VOCALE) VOIX.parler(texteFinal);   // lit la réponse à voix haute
     }
@@ -3924,6 +3948,8 @@ function majBoutonVoix() {
 async function deposerFichier(fichier) {
   if (!fichier) return;
   if (CONV_ENTREPRISE) { ajouterBulle('assistant', 'Le dépôt de documents n’est pas disponible dans une entreprise : repasse en Général.'); return; }
+  if (!CONV_ID) nouvelleConversation();
+  const vue = VUE_FIL;
   ajouterBulle('user', '📎 ' + fichier.name);
   const fil = document.getElementById('chat-fil');
   const tip = document.createElement('div');
@@ -3948,8 +3974,9 @@ async function deposerFichier(fichier) {
     const fd = new FormData(); fd.append('fichier', fichier);
     const r = await fetch('/assistant/document', { method:'POST', body: fd });
     tip.remove();
-    if (!r.ok) { ajouterBulle('assistant', '⚠ Échec du classement : ' + (await r.text())); return; }
+    if (!r.ok) { const motif = await r.text(); if (vue === VUE_FIL) ajouterBulle('assistant', '⚠ Échec du classement : ' + motif); return; }
     const data = await r.json();
+    if (vue !== VUE_FIL) return;   // classé, mais son contenu n'entre pas dans un autre fil
     afficherClassement(data);
     chargerDossiers().catch(()=>{});
     // Injecter le contenu extrait dans CHAT_HIST pour que le LLM puisse l'analyser
@@ -3960,7 +3987,6 @@ async function deposerFichier(fichier) {
 Contenu extrait :
 ${texte}`
       : `[📎 Image déposée : "${data.nom}" — le LLM va l'analyser visuellement]`;
-    if (!CONV_ID) nouvelleConversation();
     CHAT_HIST.push({ role: 'user', content: contenuMsg });
     // Demander automatiquement à l'assistant de décrire/analyser le document
     const input = document.getElementById('chat-input');

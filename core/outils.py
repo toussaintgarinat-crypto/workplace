@@ -788,6 +788,11 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
             except Exception as exc:  # noqa: BLE001 — ne doit jamais altérer le résultat
                 logging.getLogger(__name__).warning(
                     "mise à jour finale d'approbation en échec (%s) : %s", nom, exc)
+    active = entreprises.ACTIVE.get()
+    if active and '"confirmation_requise": true' in resultat:  # la demande nomme l'entreprise
+        donnees = json.loads(resultat)
+        donnees["message"] = f"[{active['nom']}] {donnees.get('message', '')}"
+        resultat = json.dumps(donnees, ensure_ascii=False)
     return resultat
 
 
