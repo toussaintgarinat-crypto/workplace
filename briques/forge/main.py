@@ -32,7 +32,7 @@ import re
 import time
 
 import httpx
-from fastapi import Body, Depends, FastAPI, HTTPException
+from fastapi import Body, Depends, FastAPI, HTTPException, Response
 
 import portee
 
@@ -403,6 +403,17 @@ async def agent_lancer(corps: dict = Body(...)):
 _STATUTS_FACTURE = {"brouillon", "envoyée", "payée", "annulée"}
 
 
+def _relayer_refus(r: httpx.Response) -> None:
+    """S288 — un refus métier du core (409/422) remonte avec sa phrase, pas enrobé en 502."""
+    if r.status_code in (409, 422):
+        try:
+            detail = r.json().get("detail")
+        except (ValueError, AttributeError):
+            detail = None
+        if detail:
+            raise HTTPException(r.status_code, detail)
+
+
 def _resume_facture(d: dict) -> dict:
     """Réduit un document core (camelCase, lignes JSON brut) à un résumé français."""
     return {
@@ -500,6 +511,7 @@ async def facturation_creer(corps: dict = Body(...)):
         "type": type_,
         "clientNom": client_nom,
         "clientEmail": corps.get("email") or None,
+        "clientAdresse": corps.get("adresse_client") or None,
         "lignes": lignes_core,
         "tvaTaux": corps.get("tva_taux"),  # absent : le core choisit selon la franchise
         "notes": corps.get("notes") or None,
@@ -536,6 +548,7 @@ async def facturation_statut(did: str, corps: dict = Body(...)):
         charge["datePaiement"] = corps.get("date_paiement") or time.strftime("%Y-%m-%d")
     async with await _client(timeout=30) as client:
         r = await _appel_protege(client, "PATCH", f"/api/facturation/{did}", json=charge)
+    _relayer_refus(r)
     doc = _json_ou_erreur(r)
     if not doc:
         raise HTTPException(404, "Facture introuvable.")
@@ -1255,10 +1268,25 @@ async def facturation_lire(did: str):
                 except HTTPException:
                     structure = None
     return {**_resume_facture(d), "email": d.get("clientEmail"), "notes": d.get("notes"),
+            "client_adresse": d.get("clientAdresse"), "tva_taux": d.get("tvaRaux"),
             "conditions": d.get("conditions"), "lignes": d.get("lignes"),
             "venture_id": structure["venture_id"] if structure else None,
             "emetteur": structure["emetteur"] if structure else None,
             "emetteur_manquant": structure["manquants"] if structure else []}
+
+
+@app.get("/facturation/{did}/pdf", summary="PDF d'un devis/facture (lecture)")
+async def facturation_pdf(did: str) -> Response:
+    """Proxy authentifié → `GET /api/facturation/{id}/pdf`."""
+    async with await _client(timeout=60) as client:
+        r = await _appel_protege(client, "GET", f"/api/facturation/{did}/pdf")
+    if r.status_code == 404:
+        raise HTTPException(404, "Document introuvable.")
+    _relayer_refus(r)
+    if r.status_code >= 400:
+        _json_ou_erreur(r)
+    return Response(r.content, media_type="application/pdf", headers={
+        "Content-Disposition": r.headers.get("content-disposition", "attachment")})
 
 
 @app.post("/facturation/{did}/modifier", summary="Modifier un devis/facture (action)")
