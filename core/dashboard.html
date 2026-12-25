@@ -422,6 +422,7 @@
       <button class="tab" data-vue="assistant" onclick="switchVue('assistant')" title="Parle à ton assistant en langage normal. Tes conversations et tes projets vivent ici, comme dans Claude ou Perplexity. Il cherche sur le web, lit tes mails, gère ton agenda… et te demande confirmation avant toute action importante.">Assistant</button>
       <button class="tab" data-vue="agenda" data-cible-brique="agenda" onclick="switchVue('agenda')" title="Ton calendrier : voir tes rendez-vous, en ajouter, recevoir des rappels.">Agenda</button>
       <button class="tab" data-vue="mail" data-cible-brique="mail" onclick="switchVue('mail')" title="Ta boîte mail : lire, trier, préparer des réponses avec l'aide de l'assistant.">Mail</button>
+      <button class="tab" data-vue="clients" onclick="switchVue('clients')" title="Les clients d'une entreprise : devis, échéancier, accord en ligne et paiements.">Clients</button>
       <button class="tab" data-vue="geo" data-cible-brique="geo" onclick="switchVue('geo')" title="La carte de veille : entreprises récentes et objets géolocalisés sur tes zones surveillées, avec pastilles de fraîcheur.">Carte</button>
       <button class="tab" data-vue="profil" onclick="switchVue('profil')" title="Ce que l'assistant sait de toi (prénom, préférences…) pour te répondre de façon personnalisée.">Profil</button>
       <button class="tab" data-vue="recherche" onclick="switchVue('recherche')" title="Chercher dans tous tes documents (Forge, documents déposés) et dans ta mémoire, même avec une faute de frappe.">🔎 Recherche</button>
@@ -685,6 +686,7 @@
             <input type="email" id="asst-ent-mail" placeholder="contact@…" autocomplete="off"
               onchange="reglerMailEntreprise(this.value)"></div>
           <button type="button" class="btn ghost" id="asst-ent-mails" hidden onclick="switchVue('mail')">✉ Ses mails</button>
+          <button type="button" class="btn ghost" onclick="switchVue('clients')">👥 Ses clients</button>
         </div>
         <input type="text" class="asst-search" id="asst-search" placeholder="Rechercher une conversation…" oninput="filtrerConversations()" autocomplete="off">
         <div class="asst-scroll">
@@ -939,6 +941,23 @@
     </div>
   </div>
 
+  <!-- VUE CLIENTS (brique 6330, S288) -->
+  <div class="view" id="vue-clients">
+    <div class="topbar">
+      <h2><span id="clients-titre">Clients</span><span class="aide" tabindex="0">i<span class="aide-txt">Les projets de tes clients : un devis, un échéancier, leur accord en ligne et les paiements par étapes.</span></span></h2>
+      <a class="btn ghost" id="clients-onglet" href="#" target="_blank" rel="noopener" hidden>Ouvrir dans un onglet ↗</a>
+    </div>
+    <div class="panel" id="clients-choisir">
+      <p>Choisis une entreprise : chaque entreprise a ses propres clients.</p>
+      <div id="clients-entreprises"></div>
+    </div>
+    <div class="panel" id="clients-cadre" style="padding:0;overflow:hidden" hidden>
+      <iframe id="clients-iframe" title="Clients"
+        style="width:100%;height:calc(100vh - 200px);min-height:520px;border:0;border-radius:12px"
+        allow="clipboard-write"></iframe>
+    </div>
+  </div>
+
   <!-- VUE GEO (GeoHub, brique 6110) -->
   <div class="view" id="vue-geo">
     <div class="topbar">
@@ -1183,6 +1202,7 @@ function switchVue(v) {
   }
   if (v === 'agenda') { chargerAgenda(); chargerGoogle(); chargerTimeTree(); }
   if (v === 'mail') chargerMail();
+  if (v === 'clients') chargerClients();
   if (v === 'geo') chargerGeo();
   if (v === 'dev') chargerDev();
   if (v === 'gateway') chargerGateway();
@@ -2038,6 +2058,33 @@ function chargerMail() {
   if (f) { f.src = urlSure(src); mailSource = src; }
   document.getElementById('mail-titre').textContent = e && e.mail ? 'Mail · ' + e.nom : 'Mail';
   document.getElementById('mail-onglet').href = urlSure(src);
+}
+
+// ── Clients d'une entreprise (brique 6330, S288) ──────────────────────────────
+let clientsSource = '';
+async function chargerClients() {
+  if (!ENTREPRISES.length) await chargerEntreprises();
+  const e = CONV_ENTREPRISE;
+  document.getElementById('clients-choisir').hidden = !!e;
+  document.getElementById('clients-cadre').hidden = !e;
+  document.getElementById('clients-onglet').hidden = !e;
+  document.getElementById('clients-titre').textContent = e ? 'Clients · ' + e.nom : 'Clients';
+  const liste = document.getElementById('clients-entreprises');
+  liste.innerHTML = '';
+  if (!e) {
+    ENTREPRISES.forEach(x => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn ghost'; b.textContent = x.nom;
+      b.addEventListener('click', () => { choisirEntreprise(x); chargerClients(); });
+      liste.appendChild(b);
+    });
+    return;
+  }
+  const src = '/clients-app/e/' + encodeURIComponent(e.id) + '/';
+  if (src === clientsSource) return;
+  document.getElementById('clients-iframe').src = urlSure(src);
+  document.getElementById('clients-onglet').href = urlSure(src);
+  clientsSource = src;
 }
 
 // ── Agenda ──────────────────────────────────────────────────────────────────

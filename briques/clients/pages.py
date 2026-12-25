@@ -41,7 +41,7 @@ INTROUVABLE = document("Lien indisponible", "<h1>Ce lien n'est plus disponible</
 def _lignes(devis: dict) -> str:
     rangs = "".join(
         f"<tr><td>{e(l.get('description'))}</td><td class=n>{e(l.get('quantite', 1))}</td>"
-        f"<td class=n>{e(l.get('prixUnitaire', 0))} €</td></tr>" for l in devis.get("lignes") or [])
+        f"<td class=n>{euros(round(Decimal(str(l.get('prixUnitaire', 0))) * 100))}</td></tr>" for l in devis.get("lignes") or [])
     return f"<table><tr><th>Prestation</th><th class=n>Qté</th><th class=n>Prix HT</th></tr>{rangs}</table>"
 
 

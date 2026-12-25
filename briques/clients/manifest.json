@@ -1,0 +1,69 @@
+{
+  "nom": "clients",
+  "famille": "metier",
+  "carte": "facturation",
+  "version": "0.1.0",
+  "description": "Espace clients d'une entreprise : projets créés depuis un devis Forge, échéancier, accord en ligne du client sur une page à lui, paiement par étapes (virement, carte si Stripe est réglé). La page publique (port 6340) est la seule exposée sur internet ; la gestion est fermée par CLIENTS_KEY.",
+  "role": "clients",
+  "couche": "backend",
+  "statut": "a_tester",
+  "chemin_source": "~/Desktop/Workplace/briques/clients",
+  "port": 6330,
+  "url_sante": "http://host.docker.internal:6330/sante",
+  "url_ui": "http://localhost:6330/",
+  "depends_on": ["forge"],
+  "offre": ["espace_client", "accord_en_ligne", "paiement_par_etapes"],
+  "capacites": [
+    {
+      "nom": "clients_projets_lister",
+      "description": "Liste les projets clients (devis avec échéancier) et, pour chacun, ce qu'il reste à faire (champ a_faire : attend le client, demander le paiement d'une étape, attend le paiement…). Lecture seule.",
+      "methode": "GET",
+      "chemin": "/projets",
+      "params": {
+        "venture_id": {"type": "string", "description": "Id de l'entreprise, pour ne voir que ses projets."}
+      },
+      "action": false,
+      "entreprise": "venture_id"
+    },
+    {
+      "nom": "clients_projet_creer",
+      "description": "Prépare un projet client à partir d'un devis Forge (le devis doit avoir l'e-mail et l'adresse du client), avec l'échéancier 40 % à l'accord, 60 % à la livraison. Rien n'est envoyé au client. ACTION.",
+      "methode": "POST",
+      "chemin": "/projets",
+      "params": {
+        "venture_id": {"type": "string", "description": "Id de l'entreprise.", "requis": true},
+        "devis_id": {"type": "string", "description": "Id du devis, via forge_factures_lister.", "requis": true},
+        "titre": {"type": "string", "description": "Titre du projet, vu par le client.", "requis": true}
+      },
+      "action": true,
+      "entreprise": "venture_id"
+    },
+    {
+      "nom": "clients_lien_generer",
+      "description": "Génère le lien secret (30 jours) à transmettre au client d'un projet ; il remplace l'ancien. ACTION.",
+      "methode": "POST",
+      "chemin": "/projets/{id}/lien",
+      "params": {
+        "id": {"type": "string", "description": "Id du projet, via clients_projets_lister.", "requis": true},
+        "venture_id": {"type": "string", "description": "Id de l'entreprise."}
+      },
+      "action": true,
+      "sensibilite": "donnees",
+      "entreprise": "venture_id"
+    },
+    {
+      "nom": "clients_demander_paiement",
+      "description": "Demande le paiement d'une étape : crée la facture dans Forge, l'émet (définitif, elle prend un numéro) et l'envoie au client par e-mail. ACTION.",
+      "methode": "POST",
+      "chemin": "/projets/{id}/etapes/{rang}/paiement",
+      "params": {
+        "id": {"type": "string", "description": "Id du projet.", "requis": true},
+        "rang": {"type": "integer", "description": "Numéro de l'étape (1 = la première).", "requis": true},
+        "venture_id": {"type": "string", "description": "Id de l'entreprise."}
+      },
+      "action": true,
+      "sensibilite": "donnees",
+      "entreprise": "venture_id"
+    }
+  ]
+}

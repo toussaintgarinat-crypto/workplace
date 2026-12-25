@@ -14,12 +14,14 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 import domaine
 import etapes as cycle
 import forge
 import stockage
+from page_gestion import PAGE
 
 
 
@@ -86,6 +88,18 @@ class Creation(BaseModel):
     titre: str
     modele: str = "site"
     etapes: Optional[list[dict]] = None
+
+
+@app.get("/", response_class=HTMLResponse)
+def page():
+    return PAGE  # aucune donnée dedans ; la clé est posée par le proxy du Cœur sur les appels
+
+
+@app.get("/devis", dependencies=[Depends(cle)])
+async def devis(vid: Optional[str] = Depends(structure)):
+    if not vid or not _ID.match(vid):
+        raise HTTPException(422, "Entreprise requise.")
+    return await forge.devis_de(vid)
 
 
 @app.get("/sante")

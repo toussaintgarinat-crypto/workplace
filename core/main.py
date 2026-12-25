@@ -27,7 +27,7 @@ from auth import exiger_session
 from contexte_tenant import lire_contexte_tenant
 from etat import registre
 from routers import (agenda, approbations, assistant, atelier_images_video_proxy, atelier_veille_proxy,
-                     dashboard, invite, mail_proxy, media_proxy, profil, recherche,
+                     dashboard, invite, clients_proxy, mail_proxy, media_proxy, profil, recherche,
                      sauvegarde_usb, studio_proxy, systeme, usine)
 from routers import auth as routeur_auth
 
@@ -120,6 +120,8 @@ def racine():
 # session → identité forwardée à la brique mail) pour que la vue native soit isolée par
 # personne, cf. core/routers/mail_proxy.py.
 app.include_router(mail_proxy.router, dependencies=[Depends(exiger_session)] + _tenant)
+# Clients (S288) : l'onglet « Clients » d'une entreprise, cf. core/routers/clients_proxy.py.
+app.include_router(clients_proxy.router, dependencies=[Depends(exiger_session)] + _tenant)
 # Studio (S187) : même motif que mail — session obligatoire + contexte de tenant, pour que
 # la tuile Créations soit isolée par personne, cf. core/routers/studio_proxy.py.
 app.include_router(studio_proxy.router, dependencies=[Depends(exiger_session)] + _tenant)

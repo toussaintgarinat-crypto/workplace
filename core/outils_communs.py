@@ -78,6 +78,8 @@ def _entetes_brique(brique: str) -> dict:
     active = entreprises.ACTIVE.get()
     if brique.lower() == "mail" and active:  # S287 : sans adresse réglée, la brique refuse
         entetes["X-Adresse"] = entreprises.reglage(active["id"])["mail"] or "aucune"
+    if brique.lower() == "clients" and active:  # S288 : la brique ne montre que ses projets
+        entetes["X-Entreprise"] = active["id"]
     return entetes
 
 

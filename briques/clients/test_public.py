@@ -68,3 +68,8 @@ def test_aucune_route_de_gestion(http):
     assert http.get("/projets").status_code == 404
     assert http.get("/sante").status_code == 200
     assert http.get("/docs").status_code == 404 and http.get("/openapi.json").status_code == 404
+
+
+def test_prix_des_lignes_au_format_francais(http):
+    r = http.get(f"/c/{stockage.creer_lien(projet()['id'])}")
+    assert "1 000,00 €" in r.text.replace("\u202f", " ") and "1000 €" not in r.text

@@ -131,6 +131,7 @@ LISTE_BLANCHE = {
        for p in ("mail-app", "mail-app/e/{venture_id}", "studio-app", "atelier-images-video-app",
                  "atelier-veille-app")
        for m in ("POST", "PUT", "PATCH", "DELETE")},
+    **{(m, "/clients-app/e/{venture_id}/{chemin:path}"): _SESSION for m in ("POST", "DELETE")},
 }
 
 

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 ACTIVE: ContextVar[dict | None] = ContextVar("entreprise_active", default=None)
 CHEMIN = Path(os.getenv("ENTREPRISES_PATH", "/data/entreprises.json"))
 AGENDA_MODES = ("occupe", "detail", "rien")
-# Ouverts dans une entreprise, en plus des capacités Forge qui déclarent `entreprise`.
+# Ouverts dans une entreprise, en plus des capacités Forge et Clients qui déclarent `entreprise`.
 LIBRES = frozenset({"recherche_web"})
 AGENDA = frozenset({"agenda_consulter", "agenda_creer_evenement", "agenda_deplacer_evenement",
                     "agenda_definir_rappels", "agenda_supprimer_evenement"})
@@ -82,7 +82,7 @@ def outils_autorises(registre) -> set:
     import outils
 
     forge = {n for n, c in outils._capacites_dynamiques(registre).items()
-             if c.get("brique") == "forge" and c.get("entreprise")}
+             if c.get("brique") in ("forge", "clients") and c.get("entreprise")}
     active = ACTIVE.get()
     mail = MAIL if active and reglage(active["id"])["mail"] else frozenset()
     return forge | LIBRES | AGENDA | mail

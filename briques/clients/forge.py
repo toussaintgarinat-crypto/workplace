@@ -56,3 +56,8 @@ async def payer(fid: str, jour: str) -> None:
 
 async def pdf(fid: str) -> bytes:
     return (await _appel("GET", f"/facturation/{fid}/pdf")).content
+
+
+async def devis_de(venture_id: str) -> list[dict]:
+    r = await _appel("GET", "/facturation", params={"type": "devis", "venture_id": venture_id})
+    return r.json().get("documents", [])

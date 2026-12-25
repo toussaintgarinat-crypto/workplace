@@ -106,3 +106,23 @@ def test_forge_injoignable_502(monkeypatch):
     monkeypatch.setenv("FORGE_ADAPTATEUR_URL", "http://127.0.0.1:1")
     r = creer(TestClient(main.app))
     assert r.status_code == 502
+
+
+def test_page_sans_cle_et_sans_donnees(http):
+    creer(http)
+    r = http.get("/")
+    assert r.status_code == 200 and "CLIENTS_API_BASE" in r.text and "</head>" in r.text
+    assert "Léa" not in r.text and "innerHTML" not in r.text
+
+
+def test_devis_de_la_structure(http, monkeypatch):
+    vu = []
+
+    async def lister(vid):
+        vu.append(vid)
+        return [{"id": "d1", "numero": "DEVIS-1", "client": "Léa", "montant_ht": 1000.0}]
+
+    monkeypatch.setattr(forge, "devis_de", lister)
+    assert http.get("/devis?venture_id=vA", headers=CLE).json()[0]["id"] == "d1" and vu == ["vA"]
+    assert http.get("/devis", headers=CLE).status_code == 422
+    assert http.get("/devis?venture_id=vB", headers={**CLE, "X-Entreprise": "vA"}).status_code == 403
