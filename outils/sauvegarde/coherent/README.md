@@ -94,7 +94,11 @@ Les plafonds mémoire sont vérifiés avant lancement, en gardant une réserve p
 
 ## Supervision et limites
 
-Le timer publie les métriques dans `outils/observabilite/textfile`, monté RO par node-exporter. Prometheus distingue export échoué, transfert échoué/non configuré, copie indépendante plus ancienne que 24 h et métriques absentes. Ces règles ne créent pas de nouveau canal de notification externe.
+Le timer publie les métriques dans `outils/observabilite/textfile`, monté RO par node-exporter. Prometheus distingue export échoué, transfert échoué/non configuré, copie indépendante plus ancienne que 24 h et métriques absentes. Ces règles ne créent pas de nouveau canal de notification externe. `alerte.py`, lancé chaque matin par cron, prévient sur Telegram (réglages de `outils/observabilite/.env`) si la dernière copie indépendante a échoué ou dépasse le RPO :
+
+```
+0 9 * * * /usr/bin/python3 /home/debian/workplace/outils/sauvegarde/coherent/alerte.py
+```
 
 S233 USB demeure une capacité historique distincte ; les exports cohérents S236 passent par cet outillage et Duplicati. L’historique TSDB de Prometheus est exclu ; sa configuration est couverte. Le présent périmètre sauvegarde l’application et ses configurations montées, pas une image Proxmox complète ni les clés personnelles SSH de l’hôte. La reconstruction de l’hôte et son réseau relève de S237 ; les paramètres hôte supplémentaires nécessaires doivent être inventoriés avant une validation de reprise complète.
 
