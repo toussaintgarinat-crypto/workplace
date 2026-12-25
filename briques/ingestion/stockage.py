@@ -1,6 +1,7 @@
 """Stockage SQLite des documents ingérés."""
 
 import json
+import re
 import sqlite3
 import uuid
 from datetime import datetime
@@ -87,8 +88,13 @@ def sauvegarder(
     texte: str,
     metadonnees: dict | None = None,
     venture_id: str | None = None,
+    contenu: bytes | None = None,
 ) -> str:
     doc_id = str(uuid.uuid4())
+    if contenu is not None:  # S289 : le fichier d'origine, pour pouvoir le renvoyer
+        dossier = DB_CHEMIN.parent / "originaux"
+        dossier.mkdir(parents=True, exist_ok=True)
+        (dossier / doc_id).write_bytes(contenu)
     with _conn() as con:
         con.execute(
             """INSERT INTO documents
@@ -229,10 +235,21 @@ def lire(doc_id: str) -> dict | None:
     return d
 
 
+def chemin_original(doc_id: str) -> Path | None:
+    """Le fichier d'origine d'un document, s'il a été gardé."""
+    if not re.fullmatch(r"[\w-]{1,64}", doc_id or ""):  # un id importé vient de l'appelant
+        return None
+    chemin = DB_CHEMIN.parent / "originaux" / doc_id
+    return chemin if chemin.is_file() else None
+
+
 def supprimer(doc_id: str) -> bool:
     with _conn() as con:
         recherche.desindexer(con, doc_id)
         nb = con.execute("DELETE FROM documents WHERE id = ?", (doc_id,)).rowcount
+    original = chemin_original(doc_id)
+    if original:
+        original.unlink()
     return nb > 0
 
 

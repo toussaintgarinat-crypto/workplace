@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, HttpUrl
 
 import extraction
@@ -123,6 +124,7 @@ async def ingerer_fichier(
         taille=taille,
         texte=texte,
         venture_id=venture_id,
+        contenu=contenu,
     )
 
     logger.info("Document sauvegardé : %s (%d caractères extraits)", doc_id, len(texte))
@@ -234,6 +236,15 @@ def lire_document(doc_id: str, _cle: str = Depends(cle_api)):
     if not doc:
         raise HTTPException(status_code=404, detail="Document introuvable")
     return doc
+
+
+@app.get("/documents/{doc_id}/fichier", summary="Télécharger le fichier d'origine")
+def fichier_original(doc_id: str, _cle: str = Depends(cle_api)):
+    doc = stockage.lire(doc_id)
+    chemin = doc and stockage.chemin_original(doc_id)
+    if not chemin:
+        raise HTTPException(status_code=404, detail="Fichier d'origine introuvable")
+    return FileResponse(chemin, media_type=doc["type_mime"] or "application/octet-stream")
 
 
 @app.delete("/documents/{doc_id}", summary="Supprimer un document")
