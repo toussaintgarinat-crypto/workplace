@@ -43,11 +43,29 @@ def _lignes(devis: dict) -> str:
     return f"<table><tr><th>Prestation</th><th class=n>Qté</th><th class=n>Prix HT</th></tr>{rangs}</table>"
 
 
-def _etape(etape: dict) -> str:
+def _liens(livrables: list[dict]) -> str:
+    return "".join(f'<br><a href="{e(l["url"])}" rel="noopener noreferrer">{e(l.get("note") or l["url"])}</a>'
+                   for l in livrables if l.get("type") == "lien")
+
+
+def _actions(etape: dict, jeton: str, iban: str) -> str:
+    rang, h = etape["rang"], ""
+    if etape["etat"] == "livree":
+        h += (f'<form method="post" action="/c/{e(jeton)}/etapes/{rang}/valider">'
+              "<button>Valider ce livrable</button></form>")
+    if etape["etat"] == "facturee" and iban:
+        h += f"<p>Virement : IBAN <strong>{e(iban)}</strong>, référence <strong>{e(etape['facture_numero'])}</strong></p>"
+    if etape["etat"] in ("facturee", "payee"):
+        h += f'<p><a href="/c/{e(jeton)}/factures/{rang}.pdf">Facture {e(etape["facture_numero"])} (PDF)</a></p>'
+    return h
+
+
+def _etape(etape: dict, jeton: str, iban: str) -> str:
     condition = {"accord": "à l'accord", "validation": "après validation du livrable",
                  "date": f"le {etape['date_due']}"}[etape["condition"]]
     return (f"<div class=etape><strong>{etape['rang']}. {e(etape['libelle'])}</strong> — "
-            f"{euros(etape['montant_cents'])}<br>{e(condition)} · {_ETATS[etape['etat']]}</div>")
+            f"{euros(etape['montant_cents'])}<br>{e(condition)} · {_ETATS[etape['etat']]}"
+            f"{_liens(etape['livrables'])}{_actions(etape, jeton, iban)}</div>")
 
 
 def _totaux(projet: dict) -> str:
@@ -78,5 +96,9 @@ def page_projet(projet: dict, jeton: str, emetteur: dict) -> str:
     corps = (f"<p>{e(emetteur.get('raison_sociale'))}</p><h1>{e(projet['titre'])}</h1>"
              f"<p>Devis {e(devis.get('numero'))} pour {e(devis.get('client'))}</p>"
              f"{_lignes(devis)}{_totaux(projet)}<h2>Paiement par étapes</h2>"
-             + "".join(_etape(x) for x in projet["etapes"]) + _decision(projet, jeton))
+             + "".join(_etape(x, jeton, emetteur.get("iban")) for x in projet["etapes"]))
+    if projet["livraison_finale"] and all(x["etat"] == "payee" for x in projet["etapes"]):
+        corps += ("<h2>Livraison finale</h2><p>"
+                  + _liens([{"type": "lien", "url": projet["livraison_finale"]}]) + "</p>")
+    corps += _decision(projet, jeton)
     return document(projet["titre"], corps)

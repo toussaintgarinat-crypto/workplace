@@ -28,3 +28,31 @@ async def _appel(methode: str, chemin: str, **kw) -> httpx.Response:
 
 async def devis(did: str) -> dict:
     return (await _appel("GET", f"/facturation/{did}")).json()
+
+
+async def creer_facture(venture_id: str, client: str, email: str, adresse: str, libelle: str,
+                        parts: dict[str, int]) -> dict:
+    """Facture brouillon : une ligne par taux, au montant HT de la part."""
+    utiles = {t: v for t, v in parts.items() if v} or parts
+    lignes = [{"description": libelle + (f" (TVA {t} %)" if len(utiles) > 1 else ""), "quantite": 1,
+               "prix_unitaire": v / 100, "tva": float(t)} for t, v in utiles.items()]
+    d = (await _appel("POST", "/facturation", json={
+        "type": "facture", "client": client, "email": email, "adresse_client": adresse,
+        "venture_id": venture_id, "lignes": lignes})).json()
+    return {"id": d["id"], "numero": d["numero"], "ttc_cents": round((d.get("montant_ttc") or 0) * 100)}
+
+
+async def emettre(fid: str) -> None:
+    await _appel("POST", f"/facturation/{fid}/statut", json={"statut": "envoyée"})
+
+
+async def envoyer(fid: str) -> str:
+    return (await _appel("POST", f"/facturation/{fid}/envoyer")).json().get("envoye_a") or ""
+
+
+async def payer(fid: str, jour: str) -> None:
+    await _appel("POST", f"/facturation/{fid}/statut", json={"statut": "payée", "date_paiement": jour})
+
+
+async def pdf(fid: str) -> bytes:
+    return (await _appel("GET", f"/facturation/{fid}/pdf")).content

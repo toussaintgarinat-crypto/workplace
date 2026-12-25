@@ -8,17 +8,28 @@ import json
 import os
 import re
 import secrets
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Optional
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
 import domaine
+import etapes as cycle
 import forge
 import stockage
 
-app = FastAPI(title="Clients — devis, échéancier et suivi", version="0.1.0")
+
+
+@asynccontextmanager
+async def _demarrage(_app):
+    stockage.liberer_emissions()
+    yield
+
+
+app = FastAPI(title="Clients — devis, échéancier et suivi", version="0.1.0", lifespan=_demarrage)
 
 _ID = re.compile(r"^[\w-]{1,64}$")
 
@@ -133,4 +144,83 @@ def lien(p: dict = Depends(projet_visible)):
 @app.delete("/projets/{projet_id}/lien", dependencies=[Depends(cle)])
 def revoquer(p: dict = Depends(projet_visible)):
     stockage.revoquer(p["id"])
+    return {"ok": True}
+
+
+def _accepte(p: dict) -> None:
+    if p["statut"] != "accepte":
+        raise HTTPException(409, "Le client n'a pas accepté ce devis.")
+
+
+def _lien_web(url: str) -> str:
+    url = url.strip()
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.netloc or len(url) > 2000:
+        raise HTTPException(422, "Donne une adresse web complète (https://…).")
+    return url
+
+
+class Livrable(BaseModel):
+    url: str
+    note: str = ""
+
+
+@app.post("/projets/{projet_id}/etapes/{rang}/livrable", dependencies=[Depends(cle)])
+def ajouter_livrable(rang: int, corps: Livrable, p: dict = Depends(projet_visible)):
+    _accepte(p)
+    e = cycle.trouver(p, rang)
+    livrables = e["livrables"] + [{"type": "lien", "url": _lien_web(corps.url), "note": corps.note.strip()[:500]}]
+    champs = {"livrables": livrables}
+    if e["condition"] == "validation" and e["etat"] == "a_venir":
+        champs["etat"] = "livree"
+    if not stockage.maj_etape(p["id"], rang, (e["etat"],), **champs):
+        raise HTTPException(409, "L'étape vient de changer : recharge la page.")
+    return {"ok": True}
+
+
+@app.post("/projets/{projet_id}/etapes/{rang}/paiement", dependencies=[Depends(cle)])
+async def demander_paiement(rang: int, p: dict = Depends(projet_visible)):
+    """Crée la facture de l'étape, l'émet et l'envoie au client. Rejouable sans doublon."""
+    _accepte(p)
+    e = cycle.trouver(p, rang)
+    attendu = "validee" if e["condition"] == "validation" else "a_venir"
+    if e["etat"] != attendu or not stockage.maj_etape(p["id"], rang, (attendu,), etat="emission"):
+        raise HTTPException(409, "Le paiement de cette étape ne peut pas être demandé maintenant.")
+    fid, numero = e["facture_id"], e["facture_numero"]
+    try:
+        if not fid:
+            d = p["devis"]
+            libelle = f"{e['libelle']} — devis {d.get('numero')}"
+            avant = [x["facture_numero"] for x in p["etapes"] if x["facture_numero"] and x["rang"] != rang]
+            if rang == len(p["etapes"]) and avant:
+                libelle += f", après les factures {', '.join(avant)}"
+            f = await forge.creer_facture(p["venture_id"], d.get("client"), d.get("email"),
+                                          d.get("client_adresse"), libelle, e["parts"])
+            fid, numero = f["id"], f["numero"]
+            stockage.maj_etape(p["id"], rang, ("emission",), facture_id=fid, facture_numero=numero)
+        await forge.emettre(fid)
+        stockage.maj_etape(p["id"], rang, ("emission",), etat="facturee")
+    finally:
+        stockage.maj_etape(p["id"], rang, ("emission",), etat=attendu)  # sans effet si facturée
+    try:
+        envoye, message = True, f"Facture {numero} émise et envoyée à {await forge.envoyer(fid)}."
+    except HTTPException as ex:
+        envoye, message = False, f"Facture {numero} émise, mais l'e-mail n'est pas parti : {ex.detail}"
+    return {"ok": True, "facture_numero": numero, "envoye": envoye, "message": message}
+
+
+@app.post("/projets/{projet_id}/etapes/{rang}/paye", dependencies=[Depends(cle)])
+async def marquer_paye(rang: int, p: dict = Depends(projet_visible)):
+    await cycle.encaisser(p, rang)
+    return {"ok": True}
+
+
+class Livraison(BaseModel):
+    url: str
+
+
+@app.post("/projets/{projet_id}/livraison", dependencies=[Depends(cle)])
+def livraison(corps: Livraison, p: dict = Depends(projet_visible)):
+    _accepte(p)
+    stockage.livrer(p["id"], _lien_web(corps.url))
     return {"ok": True}

@@ -5,8 +5,10 @@ Aucune route de gestion ici. L'accès tient au jeton du lien (30 jours, révocab
 from __future__ import annotations
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+import etapes
+import forge
 import pages
 import stockage
 
@@ -60,3 +62,24 @@ def decision(jeton: str, request: Request, decision: str = Form(""), nom: str = 
     if not stockage.decider(p["id"], decision, nom, ip):
         raise HTTPException(409, "La décision sur ce devis est déjà enregistrée.")
     return retour(jeton)
+
+
+@app.post("/c/{jeton}/etapes/{rang}/valider")
+def valider(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
+    etapes.trouver(p, rang)
+    if p["statut"] != "accepte" or not stockage.maj_etape(p["id"], rang, ("livree",), etat="validee"):
+        raise HTTPException(409, "Il n'y a rien à valider sur cette étape.")
+    return retour(jeton)
+
+
+@app.get("/c/{jeton}/factures/{rang}.pdf")
+async def facture(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
+    e = etapes.trouver(p, rang)
+    if e["etat"] not in ("facturee", "payee") or not e["facture_id"]:
+        raise HTTPException(404)
+    try:
+        data = await forge.pdf(e["facture_id"])
+    except HTTPException:  # le détail interne ne regarde pas le client
+        raise HTTPException(502, "La facture est momentanément indisponible.")
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="facture-{rang}.pdf"'})

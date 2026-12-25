@@ -143,6 +143,13 @@ def maj_etape(projet_id: str, rang: int, depuis: tuple[str, ...], **champs) -> b
         return cur.rowcount == 1
 
 
+def liberer_emissions() -> None:
+    """Au démarrage de la gestion (un seul processus) : une émission interrompue redevient rejouable."""
+    with _db() as c:
+        c.execute("UPDATE etapes SET etat=CASE condition WHEN 'validation' THEN 'validee' "
+                  "ELSE 'a_venir' END WHERE etat='emission'")
+
+
 def livrer(projet_id: str, url: str) -> None:
     with _db() as c:
         c.execute("UPDATE projets SET livraison_finale=? WHERE id=?", (url, projet_id))
