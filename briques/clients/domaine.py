@@ -32,7 +32,12 @@ def bases_devis(lignes: list[dict], taux_defaut) -> dict[str, int]:
         cle = _cle((taux_defaut or 0) if taux is None else taux)
         montant = _dec(l.get("quantite", 1)) * _dec(l.get("prixUnitaire", 0))
         bases[cle] = bases.get(cle, Decimal(0)) + montant
-    return {cle: _entier(v * 100) for cle, v in bases.items()}
+    cents = {cle: v * 100 for cle, v in bases.items()}
+    entiers = {cle: int(v // 1) for cle, v in cents.items()}
+    manque = _entier(sum(cents.values(), Decimal(0))) - sum(entiers.values())
+    for cle in sorted(cents, key=lambda c: cents[c] - entiers[c], reverse=True)[:manque]:
+        entiers[cle] += 1
+    return entiers
 
 
 def verifier(etapes: list[dict], bases: dict[str, int]) -> None:

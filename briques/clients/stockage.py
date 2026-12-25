@@ -16,19 +16,19 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS projets(
   id TEXT PRIMARY KEY, venture_id TEXT NOT NULL, titre TEXT NOT NULL, devis TEXT NOT NULL,
   statut TEXT NOT NULL DEFAULT 'propose', preuve TEXT, livraison_finale TEXT, cree_le TEXT NOT NULL,
-  devis_id TEXT UNIQUE);
+  devis_id TEXT UNIQUE, mandat TEXT);
 CREATE TABLE IF NOT EXISTS etapes(
   projet_id TEXT NOT NULL, rang INTEGER NOT NULL, libelle TEXT NOT NULL, ht_cents INTEGER NOT NULL,
   parts TEXT NOT NULL, tva_cents INTEGER NOT NULL, montant_cents INTEGER NOT NULL,
   condition TEXT NOT NULL, date_due TEXT, etat TEXT NOT NULL DEFAULT 'a_venir',
   livrables TEXT NOT NULL DEFAULT '[]', facture_id TEXT, facture_numero TEXT,
-  iban TEXT, session_id TEXT, paiement_ref TEXT, alerte TEXT,
+  iban TEXT, session_id TEXT, paiement_ref TEXT, alerte TEXT, prelevement TEXT,
   PRIMARY KEY(projet_id, rang));
 CREATE TABLE IF NOT EXISTS liens(
   projet_id TEXT PRIMARY KEY, hache TEXT NOT NULL, expire_le TEXT NOT NULL);
 """
 _SUIVI = ("etat", "livrables", "facture_id", "facture_numero", "iban", "session_id", "paiement_ref",
-          "alerte")
+          "alerte", "prelevement")
 _TOUS = ("a_venir", "livree", "validee", "emission", "facturee", "payee")
 
 
@@ -52,6 +52,7 @@ def _projet(c, ligne) -> dict:
     p = dict(ligne)
     p["devis"] = json.loads(p["devis"])
     p["preuve"] = json.loads(p["preuve"]) if p["preuve"] else None
+    p["mandat"] = json.loads(p["mandat"]) if p["mandat"] else None
     p["etapes"] = []
     for e in c.execute("SELECT * FROM etapes WHERE projet_id=? ORDER BY rang", (p["id"],)):
         e = dict(e)
@@ -167,6 +168,26 @@ def liberer_emissions() -> None:
     with _db() as c:
         c.execute("UPDATE etapes SET etat=CASE condition WHEN 'validation' THEN 'validee' "
                   "ELSE 'a_venir' END WHERE etat='emission'")
+        c.execute("UPDATE etapes SET prelevement=NULL WHERE prelevement='envoi'")
+
+
+def definir_mandat(projet_id: str, mandat: dict | None) -> None:
+    with _db() as c:
+        c.execute("UPDATE projets SET mandat=? WHERE id=?",
+                  (json.dumps(mandat) if mandat else None, projet_id))
+
+
+def reserver_prelevement(projet_id: str, rang: int, ancien: str | None) -> bool:
+    """Un seul prélèvement à la fois par étape (atomique)."""
+    with _db() as c:
+        return c.execute("UPDATE etapes SET prelevement='envoi' WHERE projet_id=? AND rang=? "
+                         "AND etat='facturee' AND prelevement IS ?", (projet_id, rang, ancien)).rowcount == 1
+
+
+def par_paiement(ref: str) -> tuple[str, int] | None:
+    with _db() as c:
+        l = c.execute("SELECT projet_id, rang FROM etapes WHERE paiement_ref=?", (ref,)).fetchone()
+        return (l["projet_id"], l["rang"]) if l else None
 
 
 def livrer(projet_id: str, url: str) -> None:

@@ -3,11 +3,6 @@
 x-clients: &clients
   build: .
   image: workplace/clients:0.1.0   # tag épinglé
-  env_file:
-    # CLIENTS_KEY, CLIENTS_PUBLIC_URL, STRIPE_SECRET_KEY, CLIENTS_STRIPE_WEBHOOK_SECRET :
-    # viennent du .env racine, ne pas les redéclarer dans `environment` (env shadow).
-    - path: ../../.env
-      required: false
   environment:
     - CLIENTS_DB=/data/clients.db
   extra_hosts:
@@ -20,6 +15,13 @@ services:
   clients:
     <<: *clients
     container_name: workplace_clients
+    env_file:
+      # CLIENTS_KEY vient du .env racine ; public.env (lu ensuite) porte les réglages partagés
+      # avec la page publique. Ne rien redéclarer dans `environment` (env shadow).
+      - path: ../../.env
+        required: false
+      - path: public.env
+        required: false
     ports:
       - "6330:6330"
     healthcheck:
@@ -32,10 +34,15 @@ services:
   clients-public:
     <<: *clients
     container_name: workplace_clients_public
+    env_file:
+      # Exposée sur internet : JAMAIS le .env commun, seulement public.env.
+      - path: public.env
+        required: false
     # --no-access-log : le jeton d'un client est dans l'adresse, il ne doit pas être journalisé.
     command: ["uvicorn", "public:app", "--host", "0.0.0.0", "--port", "6340", "--no-access-log"]
     ports:
-      - "6340:6340"
+      # Boucle locale seulement : on n'y arrive que par le tunnel installé sur la machine.
+      - "127.0.0.1:6340:6340"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6340/sante')"]
       interval: 30s

@@ -9,7 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timezone
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Optional
@@ -65,22 +65,32 @@ def projet_visible(projet_id: str, vid: Optional[str] = Depends(structure)) -> d
 def a_faire(p: dict) -> str:
     for e in p["etapes"]:
         if e["alerte"]:
-            return (f"paiement par carte en trop à l'étape {e['rang']} : à vérifier dans Stripe "
-                    f"et à rembourser ({e['alerte']})")
+            return f"étape {e['rang']} : {e['alerte']}"
     if p["statut"] == "refuse":
         return "devis refusé"
     if p["statut"] == "propose":
-        return "attend le client" if stockage.expiration(p["id"]) else "envoyer le lien au client"
+        expire = stockage.expiration(p["id"])
+        if not expire:
+            return "envoyer le lien au client"
+        if datetime.fromisoformat(expire) <= datetime.now(timezone.utc):
+            return "lien expiré : génère-en un nouveau"
+        return "attend le client"
     for e in p["etapes"]:
         n = e["rang"]
         if e["etat"] == "payee":
             continue
+        if cycle.en_cours(e):
+            return f"prélèvement en cours à l'étape {n}"
+        if e["etat"] == "facturee" and p["mandat"] and carte.sepa() and not e["prelevement"]:
+            return f"lancer le prélèvement de l'étape {n}"
         if e["etat"] == "facturee":
             return f"attend le paiement de l'étape {n}"
         if e["condition"] == "validation" and e["etat"] == "a_venir":
             return f"déposer le livrable de l'étape {n}"
         if e["etat"] == "livree":
             return f"attend la validation du client (étape {n})"
+        if e["condition"] == "date" and e["date_due"] > date.today().isoformat():
+            return f"prochain paiement le {date.fromisoformat(e['date_due']):%d/%m/%Y} (étape {n})"
         return f"demander le paiement de l'étape {n}"
     return "terminé" if p["livraison_finale"] else "remettre la livraison finale"
 
@@ -275,8 +285,9 @@ async def demander_paiement(rang: int, p: dict = Depends(projet_visible)):
             avant = [x["facture_numero"] for x in p["etapes"] if x["facture_numero"] and x["rang"] != rang]
             if rang == len(p["etapes"]) and avant:
                 libelle += f", après les factures {', '.join(avant)}"
-            f = await forge.creer_facture(p["venture_id"], d.get("client"), d.get("email"),
-                                          d.get("client_adresse"), libelle, e["parts"])
+            trouve = await forge.brouillon(p["venture_id"], d.get("client"), e["montant_cents"], libelle)
+            f = trouve or await forge.creer_facture(p["venture_id"], d.get("client"), d.get("email"),
+                                                    d.get("client_adresse"), libelle, e["parts"])
             fid, numero = f["id"], f["numero"]
             stockage.maj_etape(p["id"], rang, ("emission",), facture_id=fid, facture_numero=numero)
             if f["ttc_cents"] != e["montant_cents"]:
@@ -297,11 +308,47 @@ async def demander_paiement(rang: int, p: dict = Depends(projet_visible)):
 @app.post("/projets/{projet_id}/etapes/{rang}/paye", dependencies=[Depends(cle)])
 async def marquer_paye(rang: int, p: dict = Depends(projet_visible)):
     avant = cycle.trouver(p, rang)
+    if cycle.en_cours(avant):
+        raise HTTPException(409, "Un prélèvement est en cours sur cette étape : attends sa réponse.")
     e = await cycle.rafraichir(p, avant)
     if not (avant["etat"] == "facturee" and e["etat"] == "payee"):  # sinon : déjà soldée dans Forge
         await cycle.encaisser(stockage.lire_projet(p["id"], None), rang)
     cycle.fermer_session(avant)
     return {"ok": True}
+
+
+@app.post("/projets/{projet_id}/etapes/{rang}/renvoyer", dependencies=[Depends(cle)])
+async def renvoyer(rang: int, p: dict = Depends(projet_visible)):
+    e = await cycle.rafraichir(p, cycle.trouver(p, rang))
+    if e["etat"] != "facturee":
+        raise HTTPException(409, "Cette étape n'a pas de facture en attente.")
+    return {"ok": True, "message": f"Facture {e['facture_numero']} renvoyée à "
+                                   f"{await forge.envoyer(e['facture_id'])}."}
+
+
+@app.post("/projets/{projet_id}/etapes/{rang}/prelever", dependencies=[Depends(cle)])
+async def prelever(rang: int, p: dict = Depends(projet_visible)):
+    """Débite le compte du client (mandat SEPA). La banque confirme en quelques jours."""
+    if not carte.sepa():
+        raise HTTPException(409, "Le prélèvement SEPA n'est pas activé.")
+    if not p["mandat"]:
+        raise HTTPException(409, "Le client n'a pas signé de mandat de prélèvement.")
+    e = await cycle.rafraichir(p, cycle.trouver(p, rang))
+    ancien = e["prelevement"]
+    if cycle.en_cours(e) or not stockage.reserver_prelevement(p["id"], rang, ancien):
+        raise HTTPException(409, "Rien à prélever sur cette étape pour le moment.")
+    import stripe
+
+    try:
+        pi = carte.prelever(p, e)
+        stockage.maj_etape(p["id"], rang, ("facturee",), prelevement=pi.id, alerte=None)
+    except stripe.StripeError as ex:
+        raise HTTPException(502, f"Stripe refuse le prélèvement : {ex.user_message or ex}")
+    finally:
+        e = cycle.trouver(stockage.lire_projet(p["id"], None), rang)
+        if e["prelevement"] == "envoi":
+            stockage.noter(p["id"], rang, prelevement=ancien)
+    return {"ok": True, "message": "Prélèvement demandé : la banque confirme sous quelques jours."}
 
 
 @app.delete("/projets/{projet_id}/etapes/{rang}/alerte", dependencies=[Depends(cle)])

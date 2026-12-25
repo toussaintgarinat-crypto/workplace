@@ -30,6 +30,9 @@ class FauxForge:
     def combien(self, nom):
         return sum(1 for x in self.appels if x[0] == nom)
 
+    async def brouillon(self, venture_id, client, ttc_cents, libelle):
+        return None
+
     async def emetteur(self, venture_id):
         return {"emetteur": DEVIS["emetteur"], "manquants": []}
 
@@ -62,7 +65,9 @@ class FauxForge:
 def faux(monkeypatch):
     monkeypatch.setenv("CLIENTS_KEY", "k")
     f = FauxForge()
-    for nom in ("creer_facture", "emettre", "envoyer", "payer", "pdf", "emetteur", "document"):
+    for nom in ("creer_facture", "emettre", "envoyer", "payer", "pdf", "emetteur", "document", "brouillon"):
+        monkeypatch.setattr(forge, nom, getattr(f, nom), raising=False)
+    for nom in ():
         monkeypatch.setattr(forge, nom, getattr(f, nom))
     return f
 

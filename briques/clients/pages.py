@@ -5,6 +5,7 @@ from decimal import Decimal
 from html import escape
 
 import carte
+import etapes
 
 FRANCHISE = "TVA non applicable, article 293 B du CGI"
 _ETATS = {"a_venir": "à venir", "livree": "livrée, à valider", "validee": "validée",
@@ -14,7 +15,7 @@ _CSS = """
 body{font:16px/1.5 system-ui,sans-serif;max-width:42rem;margin:0 auto;padding:1rem;color:#1d1d1f;background:#fff}
 h1{font-size:1.5rem}h2{font-size:1.1rem;margin-top:2rem}table{width:100%;border-collapse:collapse}
 td,th{padding:.4rem .2rem;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
-.n{text-align:right;white-space:nowrap}.etape{border:1px solid #ddd;border-radius:8px;padding:.8rem;margin:.8rem 0}
+.n{text-align:right;white-space:nowrap;padding-left:.6rem}.etape{border:1px solid #ddd;border-radius:8px;padding:.8rem;margin:.8rem 0}
 input,button{font:inherit;padding:.6rem;margin:.2rem 0;max-width:100%}button{cursor:pointer}
 @media(prefers-color-scheme:dark){body{background:#161618;color:#eee}td,th,.etape{border-color:#444}a{color:#8ab4ff}}
 """
@@ -77,27 +78,47 @@ def _liens(livrables: list[dict]) -> str:
                    for l in livrables if l.get("type") == "lien")
 
 
-def _actions(etape: dict, jeton: str) -> str:
-    rang, h, iban = etape["rang"], "", etape["iban"]
+def _bouton(jeton: str, chemin: str, texte: str) -> str:
+    return f'<form method="post" action="/c/{e(jeton)}/{chemin}"><button>{texte}</button></form>'
+
+
+def _payer(etape: dict, jeton: str, emetteur: dict, mandat: bool) -> str:
+    rang = etape["rang"]
+    if etapes.en_cours(etape):
+        return "<p>Prélèvement en cours : la banque le confirme sous quelques jours.</p>"
+    if mandat and carte.sepa() and not etape["prelevement"]:
+        return "<p>Sera prélevé sur votre compte : ne la réglez pas par virement.</p>"
+    h = ""
+    if etape["iban"]:
+        h += (f"<p>Virement : IBAN <strong>{e(etape['iban'])}</strong>, référence "
+              f"<strong>{e(etape['facture_numero'])}</strong></p>")
+    if carte.configuree():
+        h += _bouton(jeton, f"etapes/{rang}/carte", "Payer par carte")
+    if carte.sepa():
+        h += _bouton(jeton, f"etapes/{rang}/sepa", "Payer par prélèvement SEPA")
+        h += (f"<p><small>En payant par prélèvement, vous autorisez {e(emetteur.get('raison_sociale'))} "
+              "à prélever aussi les étapes suivantes de ce devis. Vous pouvez retirer cette "
+              "autorisation sur cette page.</small></p>")
+    return h
+
+
+def _actions(etape: dict, jeton: str, emetteur: dict, mandat: bool) -> str:
+    rang, h = etape["rang"], ""
     if etape["etat"] == "livree":
-        h += (f'<form method="post" action="/c/{e(jeton)}/etapes/{rang}/valider">'
-              "<button>Valider ce livrable</button></form>")
-    if etape["etat"] == "facturee" and iban:
-        h += f"<p>Virement : IBAN <strong>{e(iban)}</strong>, référence <strong>{e(etape['facture_numero'])}</strong></p>"
-    if etape["etat"] == "facturee" and carte.configuree():
-        h += (f'<form method="post" action="/c/{e(jeton)}/etapes/{rang}/carte">'
-              "<button>Payer par carte</button></form>")
+        h += _bouton(jeton, f"etapes/{rang}/valider", "Valider ce livrable")
+    if etape["etat"] == "facturee":
+        h += _payer(etape, jeton, emetteur, mandat)
     if etape["etat"] in ("facturee", "payee"):
         h += f'<p><a href="/c/{e(jeton)}/factures/{rang}.pdf">Facture {e(etape["facture_numero"])} (PDF)</a></p>'
     return h
 
 
-def _etape(etape: dict, jeton: str) -> str:
+def _etape(etape: dict, jeton: str, emetteur: dict, mandat: bool) -> str:
     condition = {"accord": "à l'accord", "validation": "après validation du livrable",
                  "date": f"le {etape['date_due']}"}[etape["condition"]]
     return (f"<div class=etape><strong>{etape['rang']}. {e(etape['libelle'])}</strong> — "
             f"{euros(etape['montant_cents'])}<br>{e(condition)} · {_ETATS[etape['etat']]}"
-            f"{_liens(etape['livrables'])}{_actions(etape, jeton)}</div>")
+            f"{_liens(etape['livrables'])}{_actions(etape, jeton, emetteur, mandat)}</div>")
 
 
 def _totaux(projet: dict) -> str:
@@ -123,12 +144,17 @@ def _decision(projet: dict, jeton: str) -> str:
     return f"<p><strong>Devis {_DECISIONS[projet['statut']]}</strong> par {e(preuve['nom'])} le {e(preuve['date'][:10])}.</p>"
 
 
-def page_projet(projet: dict, jeton: str, emetteur: dict) -> str:
+def page_projet(projet: dict, jeton: str, emetteur: dict, de_retour: bool = False) -> str:
     devis = projet["devis"]
-    corps = (f"{_emetteur(emetteur)}<h1>{e(projet['titre'])}</h1>"
+    merci = ("<p><strong>Merci. Votre paiement est en cours de confirmation.</strong></p>"
+             if de_retour else "")
+    corps = (f"{merci}{_emetteur(emetteur)}<h1>{e(projet['titre'])}</h1>"
              f"<p>Devis {e(devis.get('numero'))} pour {e(devis.get('client'))}</p>"
              f"{_lignes(devis)}{_totaux(projet)}{_conditions(devis)}<h2>Paiement par étapes</h2>"
-             + "".join(_etape(x, jeton) for x in projet["etapes"]))
+             + "".join(_etape(x, jeton, emetteur, bool(projet["mandat"])) for x in projet["etapes"]))
+    if projet["mandat"]:
+        corps += ("<h2>Prélèvement autorisé</h2>"
+                  + _bouton(jeton, "mandat/revoquer", "Retirer l'autorisation"))
     if projet["livraison_finale"] and all(x["etat"] == "payee" for x in projet["etapes"]):
         corps += ("<h2>Livraison finale</h2><p>"
                   + _liens([{"type": "lien", "url": projet["livraison_finale"]}]) + "</p>")

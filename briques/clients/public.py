@@ -68,9 +68,9 @@ def sante():
 
 
 @app.get("/c/{jeton}", response_class=HTMLResponse)
-async def voir(jeton: str, p: dict = Depends(projet_du_lien)):
+async def voir(jeton: str, retour: str = "", p: dict = Depends(projet_du_lien)):
     p = await etapes.actualiser(p)
-    return pages.page_projet(p, jeton, p["devis"].get("emetteur") or {})
+    return pages.page_projet(p, jeton, p["devis"].get("emetteur") or {}, retour == "paiement")
 
 
 @app.post("/c/{jeton}/decision")
@@ -109,12 +109,9 @@ async def facture(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
                     headers={"Content-Disposition": f'attachment; filename="facture-{rang}.pdf"'})
 
 
-@app.post("/c/{jeton}/etapes/{rang}/carte")
-async def payer_par_carte(jeton: str, rang: int, request: Request, p: dict = Depends(projet_du_lien)):
-    if not carte.configuree():
-        raise HTTPException(404)
+async def _ouvrir_stripe(jeton: str, rang: int, moyen: str, request: Request, p: dict):
     e = await etapes.rafraichir(p, etapes.trouver(p, rang))  # jamais de paiement sur une facture soldée
-    if e["etat"] != "facturee":
+    if e["etat"] != "facturee" or etapes.en_cours(e):
         raise HTTPException(409, "Cette étape n'attend pas de paiement.")
     base = (os.environ.get("CLIENTS_PUBLIC_URL") or str(request.base_url)).rstrip("/")
     ici = f"{base}/c/{jeton}"
@@ -126,15 +123,84 @@ async def payer_par_carte(jeton: str, rang: int, request: Request, p: dict = Dep
             if s.status == "complete":  # paiement fait, confirmation en route
                 return retour(jeton)
             if s.status == "open":
-                if s.success_url == ici:
+                if s.success_url == f"{ici}?retour=paiement" and s.payment_method_types == [moyen]:
                     return RedirectResponse(s.url, status_code=303)
                 carte.expirer(e["session_id"])
-        s = carte.session(p, e, ici)
+        s = carte.session(p, e, ici, moyen)
     except stripe.StripeError as ex:
         log.warning("Stripe Checkout : %s", ex)
-        raise HTTPException(502, "Le paiement par carte est momentanément indisponible.")
+        raise HTTPException(502, "Le paiement en ligne est momentanément indisponible.")
     stockage.maj_etape(p["id"], rang, ("facturee",), session_id=s.id)
     return RedirectResponse(s.url, status_code=303)
+
+
+@app.post("/c/{jeton}/etapes/{rang}/carte")
+async def payer_par_carte(jeton: str, rang: int, request: Request, p: dict = Depends(projet_du_lien)):
+    if not carte.configuree():
+        raise HTTPException(404)
+    return await _ouvrir_stripe(jeton, rang, "card", request, p)
+
+
+@app.post("/c/{jeton}/etapes/{rang}/sepa")
+async def payer_par_prelevement(jeton: str, rang: int, request: Request,
+                                p: dict = Depends(projet_du_lien)):
+    if not carte.sepa():
+        raise HTTPException(404)
+    return await _ouvrir_stripe(jeton, rang, "sepa_debit", request, p)
+
+
+@app.post("/c/{jeton}/mandat/revoquer")
+def revoquer_mandat(jeton: str, p: dict = Depends(projet_du_lien)):
+    if p["mandat"]:
+        import stripe
+
+        try:
+            carte.detacher(p["mandat"]["moyen"])
+        except stripe.StripeError as ex:
+            log.warning("Mandat non détaché : %s", ex)
+            raise HTTPException(502, "Impossible de retirer l'autorisation pour le moment.")
+        stockage.definir_mandat(p["id"], None)
+    return retour(jeton)
+
+
+def _etape_de(meta: dict) -> tuple[dict | None, dict | None]:
+    p = stockage.lire_projet(str(meta.get("projet_id")), None)
+    e = next((x for x in p["etapes"] if str(x["rang"]) == meta.get("rang")), None) if p else None
+    return p, e
+
+
+async def _recevoir(p: dict, e: dict, ref: str, devise, montant) -> None:
+    """Un paiement confirmé par Stripe : encaissé une fois, ou signalé."""
+    e = await etapes.rafraichir(p, e)
+    if ref == e["paiement_ref"] and e["etat"] == "payee":
+        return  # rejeu
+    if (e["etat"] != "facturee" or e["paiement_ref"] not in (None, ref) or devise != "eur"
+            or montant != e["montant_cents"]):
+        log.error("Paiement Stripe %s en trop ou non rapproché (projet %s, étape %s).",
+                  ref, p["id"], e["rang"])
+        stockage.noter(p["id"], e["rang"],
+                       alerte=f"paiement en trop ou d'un autre montant ({ref}) : à rembourser dans Stripe")
+        return
+    stockage.maj_etape(p["id"], e["rang"], ("facturee",), paiement_ref=ref)
+    await etapes.encaisser(p, e["rang"])
+    stockage.noter(p["id"], e["rang"], prelevement=None)
+
+
+async def _prelevement(type_: str, pi: dict, p: dict, e: dict) -> None:
+    ref, refus = str(pi.get("id")), f"refuse:{pi.get('id')}"
+    if type_ == "payment_intent.payment_failed":
+        if e["etat"] == "facturee":
+            stockage.noter(p["id"], e["rang"], prelevement=refus, session_id=None,
+                           alerte=f"prélèvement refusé par la banque ({ref})")
+        return
+    if e["prelevement"] == refus:
+        return  # arrivé après le refus
+    if pi.get("setup_future_usage") == "off_session" and pi.get("customer") and pi.get("payment_method"):
+        stockage.definir_mandat(p["id"], {"client": pi["customer"], "moyen": pi["payment_method"]})
+    if type_ == "payment_intent.succeeded":
+        await _recevoir(p, e, ref, pi.get("currency"), pi.get("amount_received"))
+    elif e["etat"] == "facturee":
+        stockage.noter(p["id"], e["rang"], prelevement=ref)
 
 
 @app.post("/stripe/webhook")
@@ -149,27 +215,25 @@ async def webhook(request: Request):
     except (ValueError, stripe.SignatureVerificationError):
         raise HTTPException(400, "Signature invalide.")
     evenement = json.loads(corps)
-    if evenement.get("type") != "checkout.session.completed":
-        return {"ok": True}
+    type_ = str(evenement.get("type"))
     s = (evenement.get("data") or {}).get("object") or {}
     meta = s.get("metadata") or {}
-    p = stockage.lire_projet(str(meta.get("projet_id")), None)
-    e = next((x for x in p["etapes"] if str(x["rang"]) == meta.get("rang")), None) if p else None
-    if e is None or s.get("payment_status") != "paid":
-        return {"ok": True}  # pas à nous (le compte Stripe sert aussi ailleurs), ou pas payé
-    ref = str(s.get("id"))
     try:
-        e = await etapes.rafraichir(p, e)
-        if ref == e["paiement_ref"] and e["etat"] == "payee":
-            return {"ok": True}  # rejeu
-        if (e["etat"] != "facturee" or e["paiement_ref"] not in (None, ref) or s.get("currency") != "eur"
-                or s.get("amount_total") != e["montant_cents"]):
-            log.error("Paiement Stripe %s en trop ou non rapproché (projet %s, étape %s).",
-                      ref, p["id"], e["rang"])
-            stockage.noter(p["id"], e["rang"], alerte=ref)
-            return {"ok": True}
-        stockage.maj_etape(p["id"], e["rang"], ("facturee",), paiement_ref=ref)
-        await etapes.encaisser(p, e["rang"])
+        if type_ == "charge.dispute.created":
+            trouve = stockage.par_paiement(str(s.get("payment_intent")))
+            if trouve:
+                stockage.noter(*trouve, alerte=f"prélèvement contesté ({s.get('payment_intent')}) : "
+                                               "la banque du client a repris la somme")
+        elif type_ == "checkout.session.completed":
+            p, e = _etape_de(meta)
+            # Le prélèvement se suit par son PaymentIntent ; pas à nous ou pas payé : rien.
+            if e and meta.get("moyen") != "sepa" and s.get("payment_status") == "paid":
+                await _recevoir(p, e, str(s.get("id")), s.get("currency"), s.get("amount_total"))
+        elif type_.startswith("payment_intent.") and meta.get("moyen") == "sepa":
+            p, e = _etape_de(meta)
+            if e and type_ in ("payment_intent.processing", "payment_intent.succeeded",
+                               "payment_intent.payment_failed"):
+                await _prelevement(type_, s, p, e)
     except HTTPException as ex:
         log.error("Encaissement non enregistré, Stripe réessaiera : %s", ex.detail)
         raise HTTPException(500, "Enregistrement impossible.")

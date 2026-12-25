@@ -94,8 +94,8 @@ def test_bouton_ouvre_stripe_au_bon_montant(c, p, cles, monkeypatch):
     r = c.post(f"/c/{p['jeton']}/etapes/1/carte")
     assert r.status_code == 303 and r.headers["location"] == "https://checkout.stripe.test/s"
     assert vu["line_items"][0]["price_data"]["unit_amount"] == 40000
-    assert vu["metadata"] == {"projet_id": p["id"], "rang": "1"}
-    assert vu["success_url"] == f"https://clients.example.org/c/{p['jeton']}"
+    assert vu["metadata"] == {"projet_id": p["id"], "rang": "1", "moyen": "carte"}
+    assert vu["success_url"] == f"https://clients.example.org/c/{p['jeton']}?retour=paiement"
     assert vu["idempotency_key"]
     assert c.post(f"/c/{p['jeton']}/etapes/2/carte").status_code == 409
 

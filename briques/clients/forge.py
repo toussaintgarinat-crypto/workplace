@@ -1,6 +1,7 @@
 """Appels à l'adaptateur Forge : devis, factures et encaissements vivent là-bas."""
 from __future__ import annotations
 
+import json
 import os
 
 import httpx
@@ -69,6 +70,20 @@ async def emetteur(venture_id: str) -> dict:
 
 async def tva(venture_id: str) -> dict:
     return (await _appel("GET", "/gestion/tva/suivi", params={"ventureId": venture_id})).json()
+
+
+async def brouillon(venture_id: str, client: str, ttc_cents: int, libelle: str) -> dict | None:
+    """Le brouillon déjà créé pour ce libellé, si la réponse de sa création s'est perdue."""
+    r = await _appel("GET", "/facturation",
+                     params={"type": "facture", "statut": "brouillon", "venture_id": venture_id})
+    for d in r.json().get("documents", []):
+        if d.get("client") != client or round((d.get("montant_ttc") or 0) * 100) != ttc_cents:
+            continue
+        lignes = (await document(d["id"])).get("lignes") or []
+        lignes = json.loads(lignes) if isinstance(lignes, str) else lignes
+        if any(str(l.get("description", "")).startswith(libelle) for l in lignes):
+            return {"id": d["id"], "numero": d["numero"], "ttc_cents": ttc_cents}
+    return None
 
 
 async def devis_de(venture_id: str) -> list[dict]:

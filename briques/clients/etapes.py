@@ -17,6 +17,11 @@ def trouver(p: dict, rang: int) -> dict:
     raise HTTPException(404, "Étape introuvable.")
 
 
+def en_cours(e: dict) -> bool:
+    """Un prélèvement est parti et la banque n'a pas encore répondu."""
+    return bool(e["prelevement"]) and not e["prelevement"].startswith("refuse:")
+
+
 def attendu(e: dict) -> str:
     """L'état d'une étape dont on peut demander le paiement."""
     return "validee" if e["condition"] == "validation" else "a_venir"
@@ -54,7 +59,22 @@ async def actualiser(p: dict) -> dict:
             await rafraichir(p, e)
         except HTTPException:
             break
+    await _suivre_iban(p)
     return stockage.lire_projet(p["id"], None)
+
+
+async def _suivre_iban(p: dict) -> None:
+    """L'IBAN affiché sur une étape à payer suit celui de Forge (le PDF déjà émis garde le sien)."""
+    a_payer = [e for e in p["etapes"] if e["etat"] == "facturee"]
+    if not a_payer:
+        return
+    try:
+        iban = ((await forge.emetteur(p["venture_id"])).get("emetteur") or {}).get("iban")
+    except HTTPException:
+        return
+    for e in a_payer:
+        if iban and iban != e["iban"]:
+            stockage.noter(p["id"], e["rang"], iban=iban)
 
 
 def fermer_session(e: dict) -> None:

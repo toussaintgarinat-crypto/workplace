@@ -50,6 +50,10 @@ def monde(monkeypatch):
         m["payes"].append(fid)
         m["factures"][fid]["statut"] = "payée"
 
+    async def brouillon(vid, client, ttc_cents, libelle):
+        return None
+
+    monkeypatch.setattr(forge, "brouillon", brouillon, raising=False)
     for nom, f in (("devis", lire), ("document", document), ("emetteur", emetteur), ("tva", tva),
                    ("creer_facture", creer_facture), ("emettre", emettre), ("envoyer", envoyer),
                    ("payer", payer)):
@@ -160,7 +164,7 @@ def test_second_paiement_signale(g, c, monde, monkeypatch):
     signaler(c, p, id="cs_1")
     assert etape(p)["alerte"] is None
     signaler(c, p, id="cs_2")
-    assert etape(p)["alerte"] == "cs_2" and monde["payes"] == ["f1"]
+    assert "cs_2" in etape(p)["alerte"] and monde["payes"] == ["f1"]
     assert "rembourser" in g.get(f"/projets/{p['id']}", headers=CLE).json()["a_faire"]
     assert g.delete(f"/projets/{p['id']}/etapes/1/alerte", headers=CLE).status_code == 200
     assert etape(p)["alerte"] is None
@@ -173,7 +177,7 @@ def test_carte_apres_virement_signale(g, c, monde, monkeypatch):
     demander(g, p)
     g.post(f"/projets/{p['id']}/etapes/1/paye", headers=CLE)
     signaler(c, p, id="cs_9")
-    assert etape(p)["alerte"] == "cs_9"
+    assert "cs_9" in etape(p)["alerte"]
 
 
 def test_session_stripe_reutilisee_puis_expiree(g, c, monde, monkeypatch):
@@ -187,7 +191,8 @@ def test_session_stripe_reutilisee_puis_expiree(g, c, monde, monkeypatch):
         sid = f"cs_{len(creees) + 1}"
         creees.append(kw)
         sessions[sid] = type("S", (), {"id": sid, "status": "open", "url": f"https://pay/{sid}",
-                                       "success_url": kw["success_url"]})()
+                                       "success_url": kw["success_url"],
+                                       "payment_method_types": kw["payment_method_types"]})()
         return sessions[sid]
 
     monkeypatch.setattr(stripe.checkout.Session, "create", creer_s)

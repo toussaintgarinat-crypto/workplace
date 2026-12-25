@@ -66,3 +66,6 @@ core/docker-compose.override.yml
 core/docker-compose.override.yml.bak*
 briques/*/docker-compose.override.yml
 *.tmp
+
+# Réglages de la page publique des clients (S288) : secrets Stripe.
+**/public.env

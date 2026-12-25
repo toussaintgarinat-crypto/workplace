@@ -122,7 +122,8 @@ function carte(p) {
   p.etapes.forEach(e => {
     const l = el('div', undefined, 'ligne');
     l.appendChild(el('span', e.rang + '. ' + e.libelle + ' — ' + euros(e.montant_cents) + ' · ' + ETATS[e.etat] +
-      (e.facture_numero ? ' (' + e.facture_numero + ')' : '')));
+      (e.facture_numero ? ' (' + e.facture_numero + ')' : '') +
+      (e.prelevement && !e.prelevement.startsWith('refuse:') ? ' · prélèvement en cours' : '')));
     e.livrables.forEach(x => { const a = el('a', x.note || x.url); a.href = x.url; a.target = '_blank';
       a.rel = 'noopener noreferrer'; l.appendChild(a); });
     if (p.statut === 'accepte') {
@@ -137,13 +138,22 @@ function carte(p) {
           if (!confirm('Émettre la facture de ' + euros(e.montant_cents) + ' et l’envoyer au client ? Elle sera définitive.')) return;
           const d = await api(e_url + '/paiement', 'POST'); dire(d.message); await charger();
         }));
-      if (e.etat === 'facturee')
+      const enCours = e.prelevement && !e.prelevement.startsWith('refuse:');
+      if (e.etat === 'facturee') l.appendChild(bouton('Renvoyer l’e-mail', async () => {
+        const d = await api(e_url + '/renvoyer', 'POST'); dire(d.message);
+      }));
+      if (e.etat === 'facturee' && p.mandat && !enCours)
+        l.appendChild(bouton('Prélever', async () => {
+          if (!confirm('Prélever ' + euros(e.montant_cents) + ' sur le compte du client ? Il doit avoir reçu la facture.')) return;
+          const d = await api(e_url + '/prelever', 'POST'); dire(d.message); await charger();
+        }));
+      if (e.etat === 'facturee' && !enCours)
         l.appendChild(bouton('Paiement reçu', async () => {
           if (!confirm('Enregistrer le paiement de ' + euros(e.montant_cents) + ' ?')) return;
           await api(e_url + '/paye', 'POST'); dire('Paiement enregistré.'); await charger();
         }));
     }
-    if (e.alerte) l.appendChild(bouton('Paiement en trop traité', async () => {
+    if (e.alerte) l.appendChild(bouton('Alerte traitée', async () => {
       await api(url + '/etapes/' + e.rang + '/alerte', 'DELETE'); await charger();
     }));
     c.appendChild(l);
@@ -180,6 +190,7 @@ $('creer').addEventListener('click', async () => {
   } catch (x) { dire(x.message); }
   $('creer').disabled = false;
 });
-Promise.all([chargerDevis(), charger()]).catch(x => dire(x.message));
+if (window.CLIENTS_API_BASE) Promise.all([chargerDevis(), charger()]).catch(x => dire(x.message));
+else dire('Cette page s’ouvre depuis l’onglet « Clients » d’une entreprise, dans le Cœur.');
 </script></body></html>
 """
