@@ -1,10 +1,12 @@
 """S292 — soirées à thème entre tables."""
 import json
+import pathlib
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 import carte_ia
@@ -288,3 +290,32 @@ def test_pages_servies():
         r = client.get(url)
         assert r.status_code == 200, url
         assert r.headers["content-type"].startswith(type_), url
+
+
+# ── Pilotage par l'assistant ─────────────────────────────────────
+def test_capacites_soiree(monkeypatch):
+    manifeste = json.loads((pathlib.Path(main.__file__).parent / "manifest.json").read_text())
+    assert manifeste["version"] == "0.35.0"
+    caps = {c["nom"]: c for c in manifeste["capacites"] if c["nom"].startswith("restaurant_soiree_")}
+    assert set(caps) == {f"restaurant_soiree_{a}" for a in
+                         ("lister", "creer", "proposer", "lancer", "suivante", "reveler", "terminer")}
+    routes = {(m, r.path) for r in main.app.routes if isinstance(r, APIRoute) for m in r.methods}
+    for nom, c in caps.items():
+        assert (c["methode"], c["chemin"]) in routes, nom
+        assert c["action"] is (nom != "restaurant_soiree_lister"), nom
+
+
+def test_assistant_prepare_et_anime(monkeypatch):
+    monkeypatch.setenv("RESTAURANT_KEY", "cle-service")
+    k = {"X-API-Key": "cle-service"}
+    _, rid = _resto()
+    base = f"/service/restaurants/{rid}/soirees"
+    s = client.post(base, headers=k, json={"titre": "Quiz", "theme": "culture", "mode": "table"}).json()
+    _ia(monkeypatch, json.dumps([{"texte": "Q ?", "choix": ["a", "b", "c", "d"], "bonne": 0}]))
+    assert client.post(f"{base}/{s['id']}/proposer", headers=k, json={"nombre": 1}).json()["nb_questions"] == 1
+    assert client.post(f"{base}/{s['id']}/proposer", headers=k, json={"nombre": 1}).json()["nb_questions"] == 2
+    for action, phase in (("lancer", "salle"), ("suivante", "ouverte"), ("reveler", "revelee")):
+        assert client.post(f"{base}/{s['id']}/{action}", headers=k).json()["phase"] == phase, action
+    assert client.post(f"{base}/{s['id']}/terminer", headers=k).json()["statut"] == "terminee"
+    assert client.get(base, headers=k).json()["soirees"][0]["titre"] == "Quiz"
+    assert client.get(base).status_code == 401

@@ -1826,7 +1826,8 @@ async def _diffuser_soiree(restaurant_id: str) -> None:
 app.include_router(soiree_api.creer_routeur(
     compte_actuel=compte_actuel, exige_resto=_exige_resto, table_par_code=_table_par_code,
     exige_adhesion=_exige_adhesion, cle_convive=_cle_convive,
-    limiter=lambda *a: _limiter_vente(*a), diffuser=_diffuser_soiree))
+    limiter=lambda *a: _limiter_vente(*a), diffuser=_diffuser_soiree,
+    service_garde=service_garde, resoudre_compte_resto=resoudre_compte_resto))
 
 
 @app.get("/hygiene", response_class=HTMLResponse)

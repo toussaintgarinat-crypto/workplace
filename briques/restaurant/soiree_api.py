@@ -124,7 +124,7 @@ def _nom_tablee(table: dict, actuel: str = "") -> str:
 
 
 def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion, cle_convive,
-                  limiter, diffuser) -> APIRouter:
+                  limiter, diffuser, service_garde, resoudre_compte_resto) -> APIRouter:
     r = APIRouter()
 
     def mien(compte_id: str, restaurant_id: str) -> str:
@@ -185,6 +185,42 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
     async def terminer(sid: str, restaurant_id: str, compte_id: str = Depends(compte_actuel)):
         rid = mien(compte_id, restaurant_id)
         return await animer(rid, sid, "terminer", None, diffuser)
+
+    # ── Assistant (surface de service) ───────────────────────────
+    service = "/service/restaurants/{restaurant_id}/soirees"
+
+    def vise(restaurant_id: str, ctx=Depends(service_garde)) -> str:
+        resoudre_compte_resto(ctx, restaurant_id)
+        return restaurant_id
+
+    # `service_garde` est déclaré sur CHAQUE route (filet test_durcissement).
+    @r.get(service, dependencies=[Depends(service_garde)])
+    def service_lister(rid: str = Depends(vise)):
+        return {"soirees": ss.lister(rid)}
+
+    @r.post(service, status_code=201, dependencies=[Depends(service_garde)])
+    def service_creer(corps: SoireeIn, rid: str = Depends(vise)):
+        return creer_soiree(rid, corps)
+
+    @r.post(service + "/{sid}/proposer", dependencies=[Depends(service_garde)])
+    async def service_proposer(sid: str, corps: ProposerIn, rid: str = Depends(vise)):
+        """L'assistant AJOUTE au brouillon : le restaurateur relit avant de lancer."""
+        s = lire_soiree(rid, sid)
+        if s["statut"] != "brouillon":
+            raise HTTPException(409, "Cette soirée a déjà été lancée.")
+        prop = await soiree_ia.proposer(s["theme"], s["blindtest"], corps.nombre)
+        if prop["questions"]:
+            s = enregistrer_questions(rid, sid, (s["questions"] + prop["questions"])[:50])
+        return {"nb_questions": len(s["questions"]), "questions": s["questions"], "note": prop["note"]}
+
+    def _route_animer(action: str):
+        async def f(sid: str, rid: str = Depends(vise)):
+            return await animer(rid, sid, action, None, diffuser)
+        r.add_api_route(service + "/{sid}/" + action, f, methods=["POST"], name=f"service_{action}",
+                        dependencies=[Depends(service_garde)])
+
+    for action in ("lancer", "suivante", "reveler", "terminer"):
+        _route_animer(action)
 
     # ── Joueurs ──────────────────────────────────────────────────
     def _courante(rid: str) -> dict:
