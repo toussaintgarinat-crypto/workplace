@@ -1934,7 +1934,7 @@
     {
       "container": "workplace_restaurant",
       "running": true,
-      "image": "workplace/restaurant:0.34.0",
+      "image": "workplace/restaurant:0.35.0",
       "mounts": [
         {
           "type": "volume",
