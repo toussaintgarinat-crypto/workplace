@@ -14,6 +14,7 @@ d'outil, fin. La boucle s'arrête dès que le modèle répond sans demander d'ou
 import json
 import logging
 import os
+import re
 import uuid
 from datetime import datetime
 from typing import AsyncIterator
@@ -61,6 +62,15 @@ def _est_erreur_outil(resultat: str) -> bool:
 # ChatGPT, utile en mobilité). Kill-switch d'env : STREAM_ACTIF=0 rétablit la réponse
 # en bloc (chemin `completer`), utile pour le debug.
 STREAM_ACTIF = os.getenv("STREAM_ACTIF", "1").lower() not in ("0", "false", "no")
+
+# S289 — dans une entreprise, le modèle a recopié « j'ai envoyé la demande » sans appeler l'outil :
+# aucun bouton n'arrivait. Une telle annonce est retenue, et le modèle relancé une fois.
+_ANNONCE = re.compile(r"demande[^.]{0,40}(envoyée|sur Telegram)|envoyé[^.]{0,30}demande|"
+                      r"valid\w+ le bouton", re.IGNORECASE)
+_RAPPEL = ("Aucune demande n'a été créée : tu n'as appelé aucun outil. Appelle l'outil "
+           "maintenant, ou dis ce qui manque. N'annonce jamais un envoi sans appel.")
+_RIEN_ENVOYE = ("Je n'ai rien envoyé : aucune demande d'approbation n'a été créée. "
+                "Redis-moi ce que tu veux faire.")
 
 PROMPT_SYSTEME = (
     "Tu es l'assistant du Cœur de Workplace : un « Jarvis » de TOUTE la solution. "
@@ -338,6 +348,7 @@ async def converser(messages: list[dict], registre,
             except Exception:  # noqa: BLE001 — MOA jamais bloquant
                 pass
 
+        demande_tentee = relance = False
         for iteration in range(MAX_ITERATIONS):
             # Pipeline unifié (S138) : trimming + bascule de modèles + comptage
             # tokens/coût + journal. La logique d'outils reste ici, côté agent.
@@ -351,7 +362,8 @@ async def converser(messages: list[dict], registre,
                         tool_choice="auto", temperature=0.2, etiquette="chat",
                         fil=fil_accord, conf=conf, client=client):
                     if evt["type"] == "delta":
-                        yield {"type": "texte_delta", "contenu": evt["contenu"]}
+                        if not entreprise:  # en entreprise : vérifié avant d'être montré
+                            yield {"type": "texte_delta", "contenu": evt["contenu"]}
                     elif evt["type"] == "fin":
                         message = evt["message"]
                     elif evt["type"] == "erreur":
@@ -371,6 +383,18 @@ async def converser(messages: list[dict], registre,
                 message = res.message
 
             tool_calls = message.get("tool_calls") or []
+            if entreprise and STREAM_ACTIF:
+                texte = message.get("content") or ""
+                if not tool_calls and not demande_tentee and _ANNONCE.search(texte):
+                    if not relance:
+                        relance = True
+                        historique += [{"role": "assistant", "content": texte},
+                                       {"role": "system", "content": _RAPPEL}]
+                        continue
+                    texte = _RIEN_ENVOYE
+                    message = {**message, "content": texte}
+                if texte:
+                    yield {"type": "texte_delta", "contenu": texte}
             if not tool_calls:
                 # En streaming le texte a déjà été émis en deltas ; sinon on l'émet en bloc.
                 if not STREAM_ACTIF:
@@ -413,6 +437,7 @@ async def converser(messages: list[dict], registre,
                 # S245 — une capacité SENSIBLE est gardée dans outils.executer par une
                 # approbation Telegram : le « oui » conversationnel ne la concerne plus.
                 sensible = outils.est_sensible(nom, registre) is not None
+                demande_tentee = demande_tentee or sensible
                 refus_accord = None
                 if est_une_action and not sensible:
                     if args.get("confirme"):

@@ -149,7 +149,7 @@ def test_la_verification_passe_avant_l_approbation(monkeypatch):
     import approbations
     import outils
 
-    async def refuser(args, _registre):
+    async def refuser(args, _registre, **k):
         raise ValueError("Pôle inconnu")
 
     monkeypatch.setattr(entreprises, "verifier_pole", refuser)
@@ -232,3 +232,80 @@ def test_les_consignes_interdisent_de_redemander():
     finally:
         entreprises.ACTIVE.reset(jeton)
     assert "Je confirme ?" in texte and "appelle l'outil tout de suite" in texte
+
+
+VRAI_CONVERSER = assistant.converser  # conftest le remplace pendant les tests
+ANNONCE = "J'ai envoyé la demande d'approbation sur Telegram. Dès que tu valides le bouton…"
+
+
+def jouer(monkeypatch, reponses, entreprise={"id": "vA", "nom": "A"}):
+    """Fait parler un faux modèle et rend (textes reçus, nombre d'appels au modèle)."""
+    import asyncio
+
+    import llm_pipeline
+
+    recus = []
+
+    async def flux(historique, **k):
+        message = reponses[min(len(recus), len(reponses) - 1)]
+        recus.append(list(historique))
+        if message.get("content"):
+            yield {"type": "delta", "contenu": message["content"]}
+        yield {"type": "fin", "message": message}
+
+    monkeypatch.setattr(llm_pipeline, "completer_flux", flux)
+    monkeypatch.setattr(assistant, "STREAM_ACTIF", True)
+
+    async def aller():
+        entreprises.ACTIVE.set(entreprise)
+        return [e async for e in VRAI_CONVERSER(
+            [{"role": "user", "content": "ajoute une dépense de 12 € en boulangerie"}], registre)]
+
+    evts = asyncio.run(aller())
+    print("EVTS", evts, len(recus), assistant.converser)
+    return "".join(e.get("contenu", "") for e in evts if e["type"].startswith("texte")), recus
+
+
+def test_annonce_sans_appel_relancee_et_jamais_montree(monkeypatch):
+    registre.charger()
+    texte, recus = jouer(monkeypatch, [{"content": ANNONCE}, {"content": "Quel montant ?"}])
+    assert texte == "Quel montant ?" and len(recus) == 2
+    assert "Aucune demande n'a été créée" in recus[1][-1]["content"]
+
+
+def test_annonce_repetee_remplacee_par_la_verite(monkeypatch):
+    registre.charger()
+    texte, recus = jouer(monkeypatch, [{"content": ANNONCE}])
+    assert len(recus) == 2 and "rien envoyé" in texte and "valides le bouton" not in texte
+
+
+def test_reponse_ordinaire_inchangee(monkeypatch):
+    registre.charger()
+    texte, recus = jouer(monkeypatch, [{"content": "Bonjour."}])
+    assert texte == "Bonjour." and len(recus) == 1
+
+
+@pytest.mark.parametrize("paroles,attendu", [
+    ("ajoute une dépense de 12 € en boulangerie", "Finance"),
+    ("note 12 € dans le pôle operations", "Opérations"),
+    (None, "Opérations"),           # reprise après approbation : on garde ce qui a été approuvé
+])
+def test_un_pole_non_nomme_n_est_pas_choisi_par_le_modele(monkeypatch, paroles, attendu):
+    import asyncio
+
+    import httpx
+
+    async def get(self, url, **kw):
+        return httpx.Response(200, request=httpx.Request("GET", str(url)), json={"poles": [
+            {"id": "ops", "nom": "Opérations", "type": "ops"},
+            {"id": "fin", "nom": "Finance", "type": "finance"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+
+    async def verifier():
+        entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+        entreprises.PAROLES.set(paroles)
+        await entreprises.verifier_pole({"pole_id": "ops"}, registre, libre=True)
+        return entreprises.NOM_POLE.get()
+
+    assert asyncio.run(verifier()) == attendu

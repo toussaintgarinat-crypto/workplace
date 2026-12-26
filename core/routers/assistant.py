@@ -303,8 +303,8 @@ async def assistant_chat(corps: dict, request: Request):
     fil_accord = accord_action.cle(fil, utilisateur)
     # S289 — quand le message porte un fichier, `paroles` dit ce que l'utilisateur a écrit
     # lui-même : le contenu d'un fichier ne vaut ni accord ni refus.
-    accord_action.REGISTRE.tour_utilisateur(
-        fil_accord, str(corps.get("paroles") or "") if "paroles" in corps else (dernier_user or ""))
+    paroles = str(corps.get("paroles") or "") if "paroles" in corps else (dernier_user or "")
+    accord_action.REGISTRE.tour_utilisateur(fil_accord, paroles)
 
     # S228 — routage structurel : tant qu'un entretien Forge est actif pour CE fil ET cette
     # personne, et que le dernier message n'est pas une pause explicite, on route directement
@@ -342,6 +342,7 @@ async def assistant_chat(corps: dict, request: Request):
         final = ""
         droits.ADMIN_CERVEAU.set(admin_tour)  # contexte propre au flux : pas de reset à faire
         entreprises.ACTIVE.set(entreprise)
+        entreprises.PAROLES.set(paroles)
         try:
             async for evt in assistant.converser(messages, registre,
                                                   instructions_projet=instructions_projet,

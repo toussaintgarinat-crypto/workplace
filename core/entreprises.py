@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import unicodedata
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -94,6 +95,8 @@ def outils_autorises(registre) -> set:
 
 # Le pôle peut être omis : « ajoute une dépense de 12 € en boulangerie » doit suffire.
 SANS_POLE = frozenset({"forge_budget_ajouter"})
+# Ce que l'utilisateur vient d'écrire : un pôle qu'il n'a pas nommé n'est pas laissé au modèle.
+PAROLES: ContextVar[str | None] = ContextVar("paroles", default=None)
 NOM_POLE: ContextVar[str | None] = ContextVar("nom_pole", default=None)  # pour la demande affichée
 
 
@@ -287,7 +290,12 @@ async def outil_document(registre, nom: str, document_id: str) -> str:
                        "message": "Le fichier est joint à ta réponse."}, ensure_ascii=False)
 
 
-async def verifier_pole(args: dict, registre) -> dict:
+def _simple(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte.casefold())
+                   if not unicodedata.combining(c))
+
+
+async def verifier_pole(args: dict, registre, libre: bool = False) -> dict:
     """Le pôle visé existe dans l'entreprise, AVANT de demander une approbation. Le modèle ne
     garde d'un tour à l'autre que son propre texte : il lui est arrivé d'inventer la fin d'un
     identifiant, et l'action approuvée échouait ensuite."""
@@ -308,6 +316,10 @@ async def verifier_pole(args: dict, registre) -> dict:
     trouves = [p for p in poles if p["id"] == donne]
     if not trouves and donne:
         trouves = [p for p in poles if str(p["nom"]).casefold() == donne.casefold()]
+    dit = PAROLES.get()
+    if libre and dit is not None and not any(
+            _simple(str(p["nom"])) in _simple(dit) for p in trouves):
+        trouves, donne = [], ""
     if not donne:  # pôle non dit : les finances, à défaut les opérations, à défaut le premier
         trouves = sorted(poles, key=lambda p: {"finance": 0, "ops": 1}.get(p.get("type"), 2))[:1]
     if len(trouves) == 1:
