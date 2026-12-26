@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import pytest  # noqa: E402
 
 import approbations  # noqa: E402
+import approbations_reprise  # noqa: E402
 import assistant  # noqa: E402
 import entreprises  # noqa: E402
 import outils  # noqa: E402
@@ -171,3 +172,12 @@ def test_en_entreprise_une_action_passe_par_un_bouton(sorties):
 def test_un_devis_sans_ligne_est_refuse_avant_tout_bouton(sorties):
     assert "ligne" in _creer_devis(A, [])
     assert sorties == [] and approbations.en_attente() == []
+
+
+def test_le_bouton_approuve_cree_vraiment_le_devis(sorties):
+    """Essai réel : bouton approuvé, puis « capacité plus sensible/introuvable, abandon »."""
+    _creer_devis(A, [{"description": "x", "prix": 100}])
+    demande = approbations.en_attente()[0]
+    approbations.approuver(demande["id"], "h", "test", utilisateur=demande["utilisateur"])
+    assert asyncio.run(approbations_reprise.reprendre(_registre_devis(), demande["id"])) == "executee"
+    assert [a["nom"] for a in sorties] == ["forge_facture_creer"]

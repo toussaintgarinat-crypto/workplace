@@ -635,6 +635,15 @@ def est_sensible(nom: str, registre) -> str | None:
     return "destructif"
 
 
+def niveau_requis(nom: str, registre, en_entreprise: bool | None = None) -> str | None:
+    """Le niveau du bouton qui garde `nom`. S289 — en entreprise, toute action en a un : un
+    « oui » écrit, le modèle le prenait pour un bouton."""
+    if en_entreprise is None:
+        en_entreprise = bool(entreprises.ACTIVE.get())
+    return est_sensible(nom, registre) or (
+        "reversible" if en_entreprise and est_action(nom, registre) else None)
+
+
 def est_prerequis(nom: str, registre) -> tuple[str, ...]:
     """Prérequis déclarés par le manifeste d'une capacité gardée (S247). Une valeur qui n'est ni
     une liste ni un texte est ignorée : la garde `sensibilite` reste seule en vigueur."""
@@ -788,10 +797,7 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
                     args = await entreprises.cadrer_agenda(nom, args, registre)
             except (ValueError, entreprises.Indisponible) as e:
                 return f"Impossible : {e}"
-        niveau = est_sensible(nom, registre)
-        if not niveau and active and est_action(nom, registre):
-            # S289 — un « oui » écrit, le modèle le prend pour un bouton : en entreprise, un vrai bouton.
-            niveau = "reversible"
+        niveau = niveau_requis(nom, registre)
         id_appr = None
         if niveau:
             resume = _resume_action(nom, args)

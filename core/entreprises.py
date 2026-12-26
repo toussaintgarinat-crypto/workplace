@@ -106,7 +106,7 @@ def adapter_spec(spec: dict, registre) -> dict:
     import outils
 
     nom = spec["function"]["name"]
-    if not outils.est_sensible(nom, registre):
+    if not outils.niveau_requis(nom, registre, True):
         return spec
     f = spec["function"]
     props = {k: v for k, v in f["parameters"]["properties"].items() if k != "confirme"}

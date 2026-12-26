@@ -58,18 +58,19 @@ async def reprendre(registre, id_: str) -> str:
         demande = approbations.lire(id_)
         if not demande or demande["statut"] != "approuvee":
             return "ignoree"
-        niveau = outils.est_sensible(demande["capacite"], registre)
+        args = approbations.args_de(id_)
+        if args is None:
+            log.warning("approbation %s : reprise impossible (arguments absents)", id_[:8])
+            await _abandonner(registre, id_, "arguments absents")
+            return "sans_args"
+        niveau = outils.niveau_requis(
+            demande["capacite"], registre, bool(args.get("_entreprise")))
         if not niveau or niveau != demande.get("sensibilite"):
             # Sans garde, `outils.executer` n'appellerait pas `exiger` : la demande ne serait
             # jamais consommée et l'action pourrait être rejouée sans contrôle. On n'exécute pas.
             log.warning("approbation %s : capacité plus sensible/introuvable, abandon", id_[:8])
             await _abandonner(registre, id_, "capacité plus sensible/introuvable")
             return "ignoree"
-        args = approbations.args_de(id_)
-        if args is None:
-            log.warning("approbation %s : reprise impossible (arguments absents)", id_[:8])
-            await _abandonner(registre, id_, "arguments absents")
-            return "sans_args"
         entreprise = args.get("_entreprise")  # lu AVANT : `executer` le retire
         jetons = contexte_tenant.definir_contexte(utilisateur=demande["utilisateur"],
                                                   org_id=demande.get("org_id"))

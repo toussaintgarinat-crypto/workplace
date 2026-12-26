@@ -185,7 +185,7 @@ def test_une_depense_se_dit_en_une_phrase():
     assert "pole_id" not in budget["parameters"]["required"] and "pole_id" not in schema["required"]
     assert "confirme" not in budget["parameters"]["properties"]
     assert "bouton" in budget["description"]
-    assert "confirme" in specs["clients_projet_creer"]["parameters"]["properties"]  # sans bouton
+    assert "confirme" not in specs["clients_projet_creer"]["parameters"]["properties"]  # bouton aussi
 
 
 def test_hors_entreprise_le_pole_reste_obligatoire():

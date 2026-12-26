@@ -450,7 +450,7 @@ async def converser(messages: list[dict], registre,
                 est_une_action = outils.est_action(nom, registre)
                 # S245 — une capacité SENSIBLE est gardée dans outils.executer par une
                 # approbation Telegram : le « oui » conversationnel ne la concerne plus.
-                sensible = outils.est_sensible(nom, registre) is not None
+                sensible = outils.niveau_requis(nom, registre) is not None
                 demande_tentee = demande_tentee or sensible
                 refus_accord = None
                 if est_une_action and not sensible:
