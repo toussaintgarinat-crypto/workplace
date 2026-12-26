@@ -53,6 +53,10 @@
   /* Panier */
   .conv { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px; margin-bottom:12px; }
   .conv.moi { border-color:var(--accent); }
+  #badge .btn { background:var(--carte); color:var(--txt, inherit); border:1px solid var(--bord); border-radius:10px; padding:7px 12px; font:inherit; font-size:.85rem; }
+  #badge input[type=checkbox], #badge-corps input[type=checkbox] { width:auto; margin:0 6px 0 0; }
+  #badge-corps .gros.secondaire { background:transparent; border:1px solid var(--bord); color:inherit; margin-top:8px; }
+  #badge-corps input:not([type=checkbox]) { width:100%; box-sizing:border-box; padding:11px; border-radius:10px; border:1px solid var(--bord); background:var(--bg); color:inherit; font:inherit; }
   .conv .tete { display:flex; justify-content:space-between; align-items:center; font-weight:700; margin-bottom:8px; }
   .conv .tete .actions { display:flex; gap:6px; }
   .conv .tete .actions button { background:transparent; border:1px solid var(--bord); color:var(--doux); border-radius:8px; padding:4px 8px; font-size:.75rem; cursor:pointer; }
@@ -145,6 +149,7 @@
 <header>
   <div class="resto" id="resto">…</div>
   <div class="sous" id="sous"></div>
+  <div id="badge" style="margin-top:6px"></div>
 </header>
 <main id="vue"></main>
 
@@ -159,6 +164,9 @@
   <button data-t="panier"><span class="ic">🛒</span><span class="lib">Panier</span><span class="pastille" id="pastille" style="display:none">0</span></button>
   <button data-t="addition"><span class="ic">🧾</span><span class="lib">Addition</span></button>
 </nav>
+
+<!-- Badge (S291) -->
+<div class="modal centre" id="modal-badge" style="display:none"><div class="boite" id="badge-corps"></div></div>
 
 <!-- Fiche plat -->
 <div class="modal" id="modal-fiche" style="display:none"><div class="boite" id="fiche-corps"></div></div>
@@ -217,7 +225,7 @@ nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         tournee:"Je paye ma tournée", tournee_msg:"Tournée offerte ! 🍻 Toute la table est réglée. Quelle générosité !",
         resume_titre:"Souvenir de la soirée", resume_btn:"✨ Générer notre souvenir",
         resume_gen:"On écrit votre souvenir…", resume_local:"Récap de la soirée (assistant festif hors ligne).",
-        porte_demarrer:"Démarrer la table", porte_demarrer_sous:"Vous êtes le premier ici. Démarrez la table : vous obtiendrez un code à partager avec votre tablée.",
+        porte_demarrer:"Démarrer la table", bg_btn:"🪪 J'ai un badge / en créer un", bg_titre:"Mon badge", bg_sous:"Votre prénom est retrouvé à chaque visite. Un code vous est envoyé par e-mail.", bg_nom:"Prénom ou surnom", bg_mail:"E-mail", bg_accepte:"J'accepte que mon prénom, mon e-mail et mes passages soient conservés (12 mois pour les passages).", bg_envoyer:"Recevoir le code", bg_code:"Code reçu par e-mail", bg_valider:"Valider", bg_bonjour:"Badge reconnu", bg_fid:"Cumuler mes points ici", bg_oublier:"Oublier ce téléphone", bg_erreur:"Le badge n'est pas disponible. Continuez avec votre prénom.", porte_demarrer_sous:"Vous êtes le premier ici. Démarrez la table : vous obtiendrez un code à partager avec votre tablée.",
         porte_rejoindre:"Rejoindre la table", porte_rejoindre_sous:"Entrez le code à 4 chiffres affiché sur le téléphone qui a démarré la table.",
         porte_partage:"Partagez ce code avec votre tablée :", porte_continuer:"Continuer", porte_code_faux:"Code incorrect.", porte_code:"Code à 4 chiffres" },
   en: { carte:"Menu", panier:"Cart", addition:"Bill", devise:"en-GB",
@@ -248,7 +256,7 @@ nommer_tablee:"Name your table", nommer_court:"Name it",
         tournee:"My treat — I'll pay for everyone", tournee_msg:"Round's on you! 🍻 The whole table is settled. How generous!",
         resume_titre:"Evening memory", resume_btn:"✨ Create our memory",
         resume_gen:"Writing your memory…", resume_local:"Evening recap (festive assistant offline).",
-        porte_demarrer:"Start the table", porte_demarrer_sous:"You are the first here. Start the table: you'll get a code to share with your party.",
+        porte_demarrer:"Start the table", bg_btn:"🪪 I have a badge / create one", bg_titre:"My badge", bg_sous:"Your name is recognised on every visit. We e-mail you a code.", bg_nom:"First name or nickname", bg_mail:"E-mail", bg_accepte:"I agree that my name, e-mail and visits are kept (visits for 12 months).", bg_envoyer:"Send me the code", bg_code:"Code received by e-mail", bg_valider:"Confirm", bg_bonjour:"Badge recognised", bg_fid:"Collect my points here", bg_oublier:"Forget this phone", bg_erreur:"The badge is unavailable. Carry on with your name.", porte_demarrer_sous:"You are the first here. Start the table: you'll get a code to share with your party.",
         porte_rejoindre:"Join the table", porte_rejoindre_sous:"Enter the 4-digit code shown on the phone that started the table.",
         porte_partage:"Share this code with your party:", porte_continuer:"Continue", porte_code_faux:"Wrong code.", porte_code:"4-digit code" }
 };
@@ -293,6 +301,7 @@ function appliquerLangue(){
   document.documentElement.lang = lang;
   document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on', b.dataset.l===lang));
   document.querySelectorAll('.nav button').forEach(b=> b.querySelector('.lib').textContent = t(b.dataset.t));
+  rendreBadge();
   rendre();
 }
 document.querySelectorAll('.lang button').forEach(b=> b.onclick = ()=>{ lang=b.dataset.l; localStorage.setItem('resto_lang',lang); appliquerLangue(); });
@@ -307,6 +316,79 @@ async function charger(){
   $('#sous').textContent = 'Table '+ (data.table.numero||'');
   appliquerLangue();
   gererPorte();
+  initBadge();
+}
+
+// ── Badge (S291) : facultatif. Absent ou en panne, rien ne change. ─────────
+let bg = null, bgNom = '', bgFid = null;
+const bgJeton = () => localStorage.getItem('badge_jeton') || '';
+const cleFid = () => 'resto_fid_' + data.restaurant.id;
+async function initBadge(){
+  try{ const r = await fetch('/t/'+code+'/badge'); bg = r.ok ? await r.json() : null; }catch(e){ bg = null; }
+  if(bg && bg.disponible && bgJeton() && !porteNecessaire()) await passerBadge(false);
+  rendreBadge();
+}
+async function passerBadge(accepte){
+  if(!bg || !bg.disponible || !bgJeton()) return;
+  const r = await fetch('/t/'+code+'/badge/passage', {method:'POST',
+    headers:{...entetes(true), 'X-Badge':bgJeton()},
+    body:JSON.stringify({miens:convives.filter(c=>c!==bgNom).slice(0,20), accepte_fidelite:!!accepte})});
+  if(r.status===401){ localStorage.removeItem('badge_jeton'); bgNom=''; rendreBadge(); return; }
+  if(!r.ok) return;
+  const d = await r.json();
+  bgNom = d.convive; bgFid = d.fidelite_jeton;
+  convives = [bgNom, ...convives.filter(c=>c!==bgNom)]; conviveCourant = bgNom; sauverConvives();
+  if(bgFid) localStorage.setItem(cleFid(), bgFid);
+  rendreBadge(); rendre();
+}
+function rendreBadge(){
+  const z = $('#badge');
+  if(!bg || !bg.disponible){ z.innerHTML=''; return; }
+  if(!bgJeton()){ z.innerHTML = `<button class="btn" style="width:100%" onclick="ouvrirBadge()">${t('bg_btn')}</button>`; return; }
+  z.innerHTML = `<div class="sous">🪪 ${t('bg_bonjour')}${bgNom ? ' : <b>'+esc(bgNom)+'</b>' : ''}
+    ${bg.fidelite && bgNom && !bgFid ? `<label style="display:block;margin-top:4px"><input type="checkbox" onchange="passerBadge(this.checked)"> ${t('bg_fid')}</label>` : ''}
+    <button class="btn" style="margin-left:8px" onclick="oublierBadge()">${t('bg_oublier')}</button></div>`;
+}
+const fermerBadge = () => { $('#modal-badge').style.display='none'; };
+function ouvrirBadge(){
+  $('#badge-corps').innerHTML = `<h3>${t('bg_titre')}</h3><p class="pdesc">${t('bg_sous')}</p>
+    <div class="sous" id="bg-err" style="color:#fbbf24;min-height:18px"></div>
+    <input id="bg-nom" maxlength="24" autocomplete="given-name" placeholder="${t('bg_nom')}">
+    <input id="bg-mail" type="email" autocomplete="email" placeholder="${t('bg_mail')}" style="margin-top:8px">
+    <label class="sous" style="display:block;margin-top:8px"><input type="checkbox" id="bg-ok"> ${t('bg_accepte')}</label>
+    <button class="gros" id="bg-suite" style="margin-top:12px">${t('bg_envoyer')}</button>
+    <button class="gros secondaire" onclick="fermerBadge()">${t('annuler')}</button>`;
+  $('#modal-badge').style.display='flex';
+  $('#bg-suite').onclick = demanderCodeBadge;
+}
+async function erreurBadge(r){
+  const d = await r.json().catch(()=>({}));
+  $('#bg-err').textContent = r.status===503 || typeof d.detail!=='string' ? t('bg_erreur') : d.detail;
+}
+async function demanderCodeBadge(){
+  const email = $('#bg-mail').value.trim();
+  const r = await fetch('/t/'+code+'/badge/code', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email, nom:$('#bg-nom').value.trim(), accepte:$('#bg-ok').checked})});
+  if(!r.ok) return erreurBadge(r);
+  $('#badge-corps').innerHTML = `<h3>${t('bg_titre')}</h3><div class="sous" id="bg-err" style="color:#fbbf24;min-height:18px"></div>
+    <input id="bg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="${t('bg_code')}">
+    <button class="gros" id="bg-suite" style="margin-top:12px">${t('bg_valider')}</button>
+    <button class="gros secondaire" onclick="fermerBadge()">${t('annuler')}</button>`;
+  $('#bg-suite').onclick = async ()=>{
+    const v = await fetch('/t/'+code+'/badge/verifier', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({email, code:$('#bg-code').value.trim()})});
+    if(!v.ok) return erreurBadge(v);
+    localStorage.setItem('badge_jeton', (await v.json()).badge);
+    fermerBadge();
+    if(!porteNecessaire()) await passerBadge(false);
+    rendreBadge();
+  };
+}
+async function oublierBadge(){
+  try{ await fetch('/t/'+code+'/badge', {method:'DELETE', headers:{'X-Badge':bgJeton()}}); }catch(e){}
+  localStorage.removeItem('badge_jeton'); localStorage.removeItem(cleFid());
+  convives = convives.filter(c=>c!==bgNom); conviveCourant = convives[0]||''; sauverConvives();
+  bgNom=''; bgFid=null; rendreBadge(); rendre();
 }
 
 // ── Porte de session (S82) ────────────────────────────────────────────────
@@ -321,6 +403,8 @@ function fermerPorte(){ $('#modal-porte').style.display='none'; }
 function memoriserJeton(j, sessionId){
   jeton = j; localStorage.setItem('resto_jeton_'+code, j);
   localStorage.setItem('resto_sess_'+code, String(sessionId));
+  if(data && data.session) data.session.session_id = sessionId;
+  passerBadge(false);
 }
 function gererPorte(){
   if(!data || !data.session) return;

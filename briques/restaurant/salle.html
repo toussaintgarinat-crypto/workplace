@@ -49,6 +49,9 @@
   @keyframes pulse { 50% { transform:scale(1.2); } }
   #detail { margin-top:14px; background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:14px 16px; display:none; gap:10px; align-items:center; flex-wrap:wrap; }
   #detail input, #detail select { background:var(--bg); color:var(--texte); border:1px solid var(--bord); border-radius:8px; padding:7px 10px; width:90px; }
+  .qui { flex-basis:100%; max-width:520px; border-collapse:collapse; }
+  .qui th, .qui td { text-align:right; padding:4px 10px; border-bottom:1px solid var(--bord); }
+  .qui td:first-child { text-align:left; font-weight:700; }
   .vide { color:var(--doux); text-align:center; padding:60px 20px; }
   .err { color:#ef4444; min-height:1.2em; }
   .tb.fantome { background:transparent; border:3px dashed #fbbf24; color:#fbbf24; pointer-events:none; opacity:.9; }
@@ -67,7 +70,7 @@
 <script>
 const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fin:"Terminer",
   libre:"Libre", commande:"Commandé", en_repas:"En repas", a_encaisser:"À encaisser", a_cloturer:"À clôturer",
-  places:"places", reste:"Reste", appel_serveur:"appelle le serveur", appel_addition:"demande l'addition",
+  places:"places", q_commande:"Commandé", q_paye:"Payé", reste:"Reste", appel_serveur:"appelle le serveur", appel_addition:"demande l'addition",
   acquitter:"Appel traité", forme:"Forme", carree:"Carrée", ronde:"Ronde", rect:"Rectangle", ovale:"Ovale", longue:"Longue (banquet)", comptoir:"Comptoir / bar", nb_places:"Places", num:"N°",
   nom_table:"Nom", interne:"N° interne", interne_aide:"fixe : ne change jamais", ajouter:"+ Ajouter la table", nom_ph:"Nom (facultatif)", supprimer:"Supprimer la table", conf_suppr:"Supprimer cette table ? Son QR code ne fonctionnera plus. Le numéro interne ne sera jamais réattribué.", ajout_titre:"Nouvelle table",
   pas_session:"Ouvrez la salle depuis le back-office ou connectez-vous.",
@@ -75,7 +78,7 @@ const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fi
   video:"🎥 Depuis une vidéo", analyse:"Analyse de la vidéo…", appliquer:"Appliquer ce plan", annuler:"Annuler", propose:"tables repérées (positions APPROXIMATIVES : ajustez ensuite en les glissant). Les tables déjà placées ne bougent pas.",
   consent:"Filmez la salle VIDE (sans clients ni visages) en la parcourant lentement. Environ 12 images seront envoyées à un modèle d'IA pour repérer les tables. Continuer ?", vidlu:"Vidéo illisible dans ce navigateur." },
  en:{ titre:"Floor — live tables", edit:"Edit plan", fin:"Done", libre:"Free", commande:"Ordered", en_repas:"Dining",
-  a_encaisser:"To pay", a_cloturer:"To close", places:"seats", reste:"Due", appel_serveur:"is calling a waiter", appel_addition:"asks for the bill",
+  a_encaisser:"To pay", a_cloturer:"To close", places:"seats", q_commande:"Ordered", q_paye:"Paid", reste:"Due", appel_serveur:"is calling a waiter", appel_addition:"asks for the bill",
   acquitter:"Call handled", forme:"Shape", carree:"Square", ronde:"Round", rect:"Rectangle", ovale:"Oval", longue:"Long (banquet)", comptoir:"Counter / bar", nb_places:"Seats", num:"No.",
   nom_table:"Name", interne:"Internal no.", interne_aide:"fixed: never changes", ajouter:"+ Add table", nom_ph:"Name (optional)", supprimer:"Delete table", conf_suppr:"Delete this table? Its QR code will stop working. The internal number will never be reused.", ajout_titre:"New table",
   pas_session:"Open the floor from the back-office or sign in.",
@@ -174,6 +177,16 @@ function detail(){
     <label>${t('nb_places')} <input type="number" min="1" max="30" value="${tb.places}" onchange="patch('${tb.id}',{places:+this.value})"></label>
     <button class="btn" style="color:#ef4444" onclick="supprimerTable('${tb.id}')">${t('supprimer')}</button>`;
   d.innerHTML = h;
+  if(tb.total_cents>0 || tb.statut!=='libre') quiDoitQuoi(tb.id);
+}
+// Qui doit quoi à cette table (S291) : une ligne par convive.
+async function quiDoitQuoi(id){
+  const r = await fetch(`/restaurants/${resto}/tables/${id}/addition`, {headers:H()});
+  if(!r.ok || selection!==id) return;
+  const e = await r.json(), d = $('#detail'); if(!e.convives.length) return;
+  d.querySelector('.qui')?.remove();
+  d.insertAdjacentHTML('beforeend', `<table class="qui"><tr><th></th><th>${t('q_commande')}</th><th>${t('q_paye')}</th><th>${t('reste')}</th></tr>`
+    + e.convives.map(c=>`<tr><td>${esc(c.convive)}</td><td>${euro(c.du_cents)}</td><td>${euro(c.paye_cents)}</td><td>${euro(c.reste_cents)}</td></tr>`).join('') + `</table>`);
 }
 window.patch = patch;
 
