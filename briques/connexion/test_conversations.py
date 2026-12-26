@@ -34,3 +34,24 @@ def test_effacer():
     C.ajouter("telegram", "z", "user", "x")
     C.effacer("telegram", "z")
     assert C.charger("telegram", "z") == []
+
+
+def test_dans_une_entreprise_seuls_les_derniers_echanges_sont_relus(monkeypatch):
+    for i in range(10):
+        C.ajouter("telegram-e", "u", "user", str(i))
+    fil = C.charger_recent("telegram-e", "u")
+    assert [m["content"] for m in fil] == ["4", "5", "6", "7", "8", "9"]
+    assert set(fil[0]) == {"role", "content"} == set(C.charger("telegram-e", "u")[0])
+
+
+def test_apres_une_pause_rien_n_est_relu(monkeypatch):
+    C.ajouter("telegram-p", "u", "assistant", "il n'y a pas de pôle Finance")
+    plus_tard = C.time.time() + C.PAUSE_S + 1
+    monkeypatch.setattr(C.time, "time", lambda: plus_tard)
+    assert C.charger_recent("telegram-p", "u") == []
+    assert len(C.charger("telegram-p", "u")) == 1  # conservé, seulement plus relu
+
+
+def test_les_anciens_messages_sans_date_ne_sont_plus_relus():
+    C.stockage.ecrire_json(C._nom("telegram-v", "u"), {"messages": [{"role": "user", "content": "vieux"}]})
+    assert C.charger_recent("telegram-v", "u") == []
