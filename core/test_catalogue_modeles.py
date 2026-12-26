@@ -20,6 +20,7 @@ import modeles_gateway as mg  # noqa: E402
 @pytest.fixture(autouse=True)
 def _propre(monkeypatch):
     cm._cache.clear()
+    cm._cache_dispo = None
     cles = {"MISTRAL_API_KEY": "mk-123", "ZAI_API_KEY": "zk-123", "GEMINI_API_KEY": "gk-123"}
     monkeypatch.setattr(config_assistant, "_lire_cle_env", lambda n: cles.get(n, ""))
 
@@ -124,3 +125,38 @@ def test_erreur_apres_succes_renvoie_la_liste_en_cache():
 def test_reponse_mal_formee_ne_plante_pas():
     respx.get("https://api.z.ai/api/paas/v4/models").mock(return_value=httpx.Response(200, json="oops"))
     assert run(cm.lister("zai"))["etat"] == "erreur"
+
+
+def _or(ident, jour, entree, sortie, **kw):
+    return {"id": ident, "created": 1_700_000_000 + jour * 86400,
+            "pricing": {"prompt": str(entree / 1e6), "completion": str(sortie / 1e6)},
+            "supported_parameters": ["tools"], **kw}
+
+
+@respx.mock
+def test_disponibles_recents_d_abord_et_depasses_marques():
+    respx.get("https://openrouter.ai/api/v1/models").mock(return_value=httpx.Response(200, json={"data": [
+        _or("a/vieux", 1, 1, 2), _or("a/neuf", 9, 1, 2), _or("a/cher", 2, 0.5, 9),
+        _or("a/libre:free", 20, 0, 0), _or("b/seul", 1, 5, 5),
+        _or("a/lot:batch", 30, 0, 0), _or("~a/latest", 30, 1, 1), _or("a/routeur", 30, -1e6, -1e6),
+        _or("a/sans-outils", 30, 0.1, 0.1) | {"supported_parameters": []}]}))
+    r = run(cm.disponibles())
+    assert r["etat"] == "ok"
+    vus = {m["id"]: m for m in r["modeles"]}
+    assert list(vus) == ["a/libre:free", "a/neuf", "a/cher", "a/vieux", "b/seul"]
+    # dépassé = un modèle plus récent de la même marque, pas plus cher ; un gratuit n'en dépasse aucun payant
+    assert [i for i, m in vus.items() if m["depasse"]] == ["a/vieux"]
+    assert vus["a/neuf"]["entree"] == 1 and vus["a/neuf"]["sortie"] == 2
+
+
+@respx.mock
+def test_disponibles_cache_puis_rafraichir():
+    route = respx.get("https://openrouter.ai/api/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [_or("a/x", 1, 1, 1)]}))
+    run(cm.disponibles()); run(cm.disponibles())
+    assert route.call_count == 1
+    run(cm.disponibles(actualiser=True))
+    assert route.call_count == 2
+    route.mock(return_value=httpx.Response(500))
+    r = run(cm.disponibles(actualiser=True))
+    assert r["etat"] == "ok" and r["modeles"] and r["detail"]

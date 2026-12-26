@@ -599,6 +599,16 @@
         </div>
         <button class="btn" id="btn-forge" onclick="enregistrerForge()">Choisir pour la Forge</button>
       </div>
+      <div style="margin-top:14px">
+        <div class="cerveau-row" style="gap:8px;align-items:center">
+          <label style="flex:1">Modèles disponibles (OpenRouter)</label>
+          <label class="liv-sub"><input type="checkbox" id="dispo-tout" onchange="afficherDisponibles()"> tout montrer</label>
+          <button class="btn ghost" type="button" onclick="chargerDisponibles(true)">↻ Rafraîchir</button>
+        </div>
+        <input type="text" id="dispo-filtre" placeholder="chercher (deepseek, mistral…)" oninput="afficherDisponibles()" autocomplete="off" spellcheck="false">
+        <div class="liv-sub" id="dispo-statut" style="margin-top:4px">—</div>
+        <div id="dispo-liste" style="max-height:260px;overflow:auto"></div>
+      </div>
       <div class="cerveau-row" style="margin-top:14px">
         <div class="field" style="flex:1">
           <label>Ajouter un modèle</label>
@@ -2770,7 +2780,7 @@ let CERVEAU_CHARGE = false;
 function toggleCerveau() {
   const p = document.getElementById('panel-cerveau');
   p.style.display = p.style.display === 'none' ? 'block' : 'none';
-  if (p.style.display === 'block') { chargerCerveau(true); chargerBudget(); chargerModeles(); }
+  if (p.style.display === 'block') { chargerCerveau(true); chargerBudget(); chargerModeles(); chargerDisponibles(false); }
 }
 function pill(el, ok, texte) {
   el.textContent = texte;
@@ -3012,6 +3022,46 @@ async function chargerModeles() {
       + '</div>').join('');
     return `<details class="modeles-groupe"${cle === 'perso' ? ' open' : ''}><summary>${titre} (${ms.length})</summary>${lignes}</details>`;
   }).join('');
+}
+let _dispo = [];
+async function chargerDisponibles(actualiser) {
+  const st = document.getElementById('dispo-statut');
+  st.textContent = 'Lecture des modèles…';
+  try {
+    const r = await fetch('/assistant/modeles-disponibles' + (actualiser ? '?actualiser=true' : ''));
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    _dispo = d.modeles || [];
+    afficherDisponibles();
+    if (d.detail) st.textContent = d.detail;
+  } catch(e) { st.textContent = 'Liste indisponible : ' + e.message; }
+}
+function afficherDisponibles() {
+  const tout = document.getElementById('dispo-tout').checked;
+  const q = document.getElementById('dispo-filtre').value.trim().toLowerCase();
+  const vus = _dispo.filter(m => (tout || !m.depasse) && m.id.toLowerCase().includes(q));
+  document.getElementById('dispo-statut').textContent =
+    vus.length + ' modèles, les plus récents d\'abord · prix en $ par million de tokens (entrée / sortie)';
+  document.getElementById('dispo-liste').innerHTML = vus.map(m =>
+    `<div class="cerveau-row" style="gap:8px;align-items:center;margin-top:4px">
+       <span style="flex:1;overflow-wrap:anywhere">${escHtml(m.id)}</span>
+       <span class="liv-sub">${escHtml(new Date(m.cree * 1000).toLocaleDateString('fr-FR'))} · ${escHtml(m.entree)} / ${escHtml(m.sortie)}</span>
+       <button class="btn ghost" type="button" onclick="utiliserModele(${escJs(m.id)})">Utiliser</button>
+     </div>`).join('');
+}
+async function utiliserModele(id) {
+  const nom = 'perso/openrouter/' + id;
+  cerveauMsg('Test de « ' + id + ' » (jusqu\'à 20 s)…', 'info');
+  try {
+    const servis = await (await fetch('/assistant/modeles')).json();
+    if (!(servis.modeles || []).some(m => m.nom === nom)) {
+      const r = await envoyerCerveau('/assistant/modeles', { fournisseur: 'openrouter', modele: id });
+      if (!r.ok) { cerveauMsg('⚠ « ' + id + ' » ne répond pas, il n\'a pas été gardé : ' + r.detail, 'ko'); return; }
+    }
+    await envoyerCerveau('/assistant/config', { model: nom });
+    cerveauMsg('✔ L\'assistant utilise maintenant « ' + id + ' ».', 'ok');
+    await chargerModeles(); await chargerCerveau(true);
+  } catch(e) { cerveauMsg('Échec : ' + e.message, 'ko'); }
 }
 let _catSeq = 0;
 async function chargerCatalogue(actualiser) {

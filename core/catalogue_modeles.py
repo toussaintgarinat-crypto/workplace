@@ -166,3 +166,54 @@ async def lister(fournisseur: str, actualiser: bool = False) -> dict:
                           + (f", HTTP {statut}" if statut else "") + ").", "age_s": 0}
     _cache[fournisseur] = (maintenant, ids)
     return {"fournisseur": fournisseur, "etat": "ok", "modeles": ids, "detail": "", "age_s": 0}
+
+
+_cache_dispo: tuple[float, list[dict]] | None = None
+
+
+def _detailler(j) -> list[dict]:
+    """OpenRouter : les modèles de chat à outils, datés et tarifés ($ par million), récents d'abord."""
+    sortie = []
+    for m in j.get("data", []):
+        ident, prix = m.get("id"), m.get("pricing") or {}
+        mods = (m.get("architecture") or {}).get("output_modalities") or ["text"]
+        # `~x/latest` = alias, `:batch` = différé : ni l'un ni l'autre ne se choisit ici.
+        if (not isinstance(ident, str) or ident.startswith("~") or ident.endswith(":batch")
+                or mods != ["text"] or "tools" not in (m.get("supported_parameters") or [])
+                or not _nettoyer([ident])):
+            continue
+        entree, sorti = float(prix.get("prompt", -1)) * 1e6, float(prix.get("completion", -1)) * 1e6
+        if entree < 0 or sorti < 0:  # routeurs : prix variable
+            continue
+        sortie.append({"id": ident, "cree": int(m.get("created") or 0),
+                       "entree": round(entree, 3), "sortie": round(sorti, 3)})
+    sortie.sort(key=lambda m: (-m["cree"], m["id"]))
+    # Dépassé : un plus récent de la même marque, pas plus cher. Gratuits et payants à part,
+    # sinon le dernier gratuit d'une marque masquerait tous ses payants.
+    vus: dict[tuple[str, bool], list[dict]] = {}
+    for m in sortie:
+        cle = (m["id"].split("/")[0], m["entree"] + m["sortie"] == 0)
+        plus_recents = vus.setdefault(cle, [])
+        m["depasse"] = any(r["cree"] > m["cree"] and r["entree"] <= m["entree"]
+                           and r["sortie"] <= m["sortie"] for r in plus_recents)
+        plus_recents.append(m)
+    return sortie
+
+
+async def disponibles(actualiser: bool = False) -> dict:
+    """{etat: ok|erreur, modeles: [{id, cree, entree, sortie, depasse}], detail}."""
+    global _cache_dispo
+    if _cache_dispo and not actualiser and time.monotonic() - _cache_dispo[0] < TTL_S:
+        return {"etat": "ok", "modeles": _cache_dispo[1], "detail": ""}
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT_S, follow_redirects=False) as c:
+            r = await c.get(SOURCES["openrouter"]["url"])
+            r.raise_for_status()
+            modeles = _detailler(r.json())
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as e:
+        if _cache_dispo:
+            return {"etat": "ok", "modeles": _cache_dispo[1],
+                    "detail": f"Actualisation impossible ({type(e).__name__}) : liste en cache."}
+        return {"etat": "erreur", "modeles": [], "detail": f"Catalogue indisponible ({type(e).__name__})."}
+    _cache_dispo = (time.monotonic(), modeles)
+    return {"etat": "ok", "modeles": modeles, "detail": ""}

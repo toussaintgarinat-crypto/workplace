@@ -777,6 +777,12 @@ async def assistant_catalogue_get(fournisseur: str, actualiser: bool = False):
     return await _traduire_erreurs_modeles(catalogue_modeles.lister(fournisseur, actualiser))
 
 
+@router.get("/assistant/modeles-disponibles", tags=["assistant"], dependencies=_ADMIN_CERVEAU)
+async def assistant_modeles_disponibles(actualiser: bool = False):
+    """Les modèles d'OpenRouter avec date et prix ; `actualiser=true` relit chez lui."""
+    return await catalogue_modeles.disponibles(actualiser)
+
+
 @router.post("/assistant/modeles", tags=["assistant"], dependencies=_ADMIN_CERVEAU)
 async def assistant_modeles_post(corps: dict):
     """Ajoute `perso/<fournisseur>/<modele>` en base LiteLLM, le teste, le retire si le test
