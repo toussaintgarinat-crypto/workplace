@@ -284,6 +284,57 @@
       ]
     },
     {
+      "id": "diriger",
+      "label": "Diriger l'entreprise",
+      "icone": "🏢",
+      "sous_domaines": [
+        {
+          "id": "piloter",
+          "label": "Piloter",
+          "icone": "🎯",
+          "cartes": [
+            {
+              "id": "structures",
+              "label": "Gérer mes structures",
+              "description": "Entreprises (ventures), pôles et identité d'émetteur."
+            },
+            {
+              "id": "projets",
+              "label": "Piloter objectifs et projets",
+              "description": "OKR, sprints, tâches et graphes d'exécution."
+            },
+            {
+              "id": "equipe-ia",
+              "label": "Gérer l'équipe et les agents IA",
+              "description": "Membres, agents IA, compétences, personnalités et orchestrations."
+            }
+          ]
+        },
+        {
+          "id": "conseiller-et-developper",
+          "label": "Sécuriser et développer",
+          "icone": "📈",
+          "cartes": [
+            {
+              "id": "juridique",
+              "label": "Contrats et juridique",
+              "description": "Suivre les contrats, générer et analyser des textes juridiques."
+            },
+            {
+              "id": "audit-entreprise",
+              "label": "Auditer une entreprise",
+              "description": "Entretien guidé, audit, rapport et déploiement des recommandations."
+            },
+            {
+              "id": "marketing",
+              "label": "Communication et marketing",
+              "description": "Réseaux sociaux, référencement et contenus."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "exploiter",
       "label": "Exploiter la plateforme",
       "icone": "⚙️",

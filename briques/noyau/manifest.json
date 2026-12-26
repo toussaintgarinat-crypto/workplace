@@ -54,6 +54,7 @@
   "capacites": [
     {
       "nom": "sauvegarde_usb_lancer",
+      "carte": "livrer",
       "description": "Sauvegarde un instantané de toutes les bases du stack (Postgres et SQLite, découvertes dynamiquement) sur la clé USB actuellement branchée sur le HP. Écrase l'instantané précédent — un seul à la fois. Sert « sauvegarde sur la clé », « fais une sauvegarde ». Nécessite que la clé soit déjà branchée et préparée (fichier sentinelle posé).",
       "methode": "POST",
       "chemin": "/sauvegarde-usb/lancer",
@@ -64,6 +65,7 @@
     },
     {
       "nom": "sauvegarde_usb_restaurer",
+      "carte": "livrer",
       "description": "Restaure toutes les bases depuis l'instantané présent sur la clé USB actuellement branchée, dans les conteneurs déjà démarrés du stack local. Sert « restaure depuis la clé », après avoir cloné le dépôt et démarré le Cœur sur une machine neuve.",
       "methode": "POST",
       "chemin": "/sauvegarde-usb/restaurer",
