@@ -59,7 +59,7 @@ def test_consignes_nomment_l_adresse():
     entreprises.definir("vA", mail=PRO)
     avec = dans("vA", assistant.consignes_entreprise)
     assert PRO not in sans and "le mail" in sans.split("en « Général »")[0].split("Ouvert ici")[1]
-    assert PRO in avec and "les documents, la mémoire" in avec
+    assert PRO in avec and "la base de connaissances, la mémoire" in avec
 
 
 @pytest.fixture

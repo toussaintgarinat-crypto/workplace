@@ -34,6 +34,11 @@ def deposer(nom: str, contenu: bytes) -> str:
     return f"{base}/assistant/fichier-temporaire/{jeton}/{nom}"
 
 
+def lien_web(url: str) -> str:
+    """La même adresse, relative : celle qu'un navigateur peut ouvrir."""
+    return url[url.index("/assistant/"):]
+
+
 def prendre(jeton: str) -> tuple[str, bytes] | None:
     _purger()
     trouve = _FICHIERS.pop(jeton, None)

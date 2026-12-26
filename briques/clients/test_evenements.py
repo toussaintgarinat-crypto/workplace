@@ -113,3 +113,16 @@ def test_marquer_envoye_et_cloisonner(monkeypatch):
     http.post(f"/evenements/{e['id']}/envoye", headers=CLE)
     assert lus() == []
     assert TestClient(public.app).get("/evenements").status_code == 404
+
+
+def test_paiement_dont_la_reponse_s_est_perdue(monkeypatch):
+    """Forge encaisse mais répond trop tard : au rejeu, la notification part quand même."""
+    monkeypatch.setenv("CLIENTS_KEY", "k")
+    p = facturee(monkeypatch)
+    stockage.maj_etape(p["id"], 1, ("facturee",), paiement_ref="cs1", etat="payee")
+    stripe_dit(monkeypatch, "checkout.session.completed",
+               {"id": "cs1", "payment_status": "paid", "currency": "eur",
+                "amount_total": p["etapes"][0]["montant_cents"],
+                "metadata": {"projet_id": p["id"], "rang": "1"}})
+    (e,) = lus()
+    assert "payé" in e["texte"]

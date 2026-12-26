@@ -132,6 +132,8 @@ def _extraire_html(contenu: bytes) -> str:
 
 def extraire_texte(contenu: bytes, nom_fichier: str, type_mime: str | None = None) -> str:
     """Point d'entrée principal — extrait le texte d'un fichier quel que soit son format."""
+    if type_mime == "application/octet-stream":  # « inconnu » : le nom en dit plus
+        type_mime = None
     mime = type_mime or mimetypes.guess_type(nom_fichier)[0] or ""
 
     # Images : OCR

@@ -210,3 +210,8 @@ def test_depense_avec_centimes_refusee_sans_arrondi(http, faux_core):
 def test_venture_modifier_reste_ferme(http, faux_core):
     assert "forge_venture_modifier" not in OUVERTES
     assert http.post("/gestion/ventures/vA/modifier", headers=EN_A, json={"nom": "x"}).status_code == 403
+
+
+def test_montant_annonce_en_euros_entiers():
+    cap = CAPS["forge_budget_ajouter"]
+    assert cap["relayer_erreurs"] is True and "n'arrondis jamais" in cap["description"]

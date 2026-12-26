@@ -43,3 +43,12 @@ def test_identifiant_importe_piege(client, tmp_path):
     (tmp_path / "secret").write_text("s")
     stockage.importer({"id": "../secret", "nom": "n", "texte_extrait": "t"})
     assert stockage.chemin_original("../secret") is None
+
+
+def test_type_inconnu_devine_par_le_nom(monkeypatch):
+    """Une photo annoncée « octet-stream » doit quand même être lue par l'OCR."""
+    import extraction
+    vus = []
+    monkeypatch.setattr(extraction, "_extraire_image_ocr", lambda c: vus.append(c) or "TOTAL")
+    texte = extraction.extraire_texte(b"\xff\xd8\xff", "photo-7.jpg", "application/octet-stream")
+    assert "JFIF" not in texte and vus

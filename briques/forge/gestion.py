@@ -52,6 +52,7 @@ class Spec:
     timeout: float = 20
     entreprise: str | bool = False   # S287 : ouverte dans une entreprise (cf. portee.py)
     modif: bool = False          # exige au moins un champ (PATCH/PUT partiel)
+    relayer: bool = False        # le motif d'un refus est rendu à l'assistant
     ids: dict = field(default_factory=dict)       # description des placeholders
 
     def champs_parses(self) -> dict:
@@ -88,6 +89,8 @@ class Spec:
         c["niveau"] = 1
         if self.entreprise:
             c["entreprise"] = self.entreprise
+        if self.relayer:
+            c["relayer_erreurs"] = True
         return c
 
 
@@ -293,7 +296,9 @@ SPECS: list[Spec] = [
     # ── Suivi de pôle : budget, prévisions, incidents, social ─────────────────────
     lire("forge_budget_lister", "/poles/{pole_id}/budget", "/poles/{pole_id}/budget", "Lignes de budget d'un pôle avec totaux (recettes, dépenses).", ids=ID_POLE, entreprise=True),
     creer("forge_budget_ajouter", "/poles/{pole_id}/budget", "/poles/{pole_id}/budget", "label*:s montant*:i type*:s categorie:s date:s",
-          "Ajoute une ligne de budget à un pôle (type : 'recette' ou 'depense').", enums={"type": ["recette", "depense"]}, ids=ID_POLE, entreprise=True),
+          "Ajoute une ligne de budget à un pôle (type : 'recette' ou 'depense'). Montant en euros ENTIERS : "
+          "s'il y a des centimes, demande quoi noter, n'arrondis jamais toi-même.",
+          enums={"type": ["recette", "depense"]}, ids=ID_POLE, entreprise=True, relayer=True),
     supprimer("forge_budget_supprimer", "/budget/{id}", "/budget/{id}", "Supprime une ligne de budget.", ids={"id": "Id de la ligne (via forge_budget_lister)."}, entreprise=True),
     lire("forge_previsions_lister", "/poles/{pole_id}/previsions", "/poles/{pole_id}/forecast", "Prévisions financières d'un pôle.", ids=ID_POLE, entreprise=True),
     creer("forge_prevision_ajouter", "/poles/{pole_id}/previsions", "/poles/{pole_id}/forecast", "anneeMois*:s montant*:f categorie:s type:s source:s",

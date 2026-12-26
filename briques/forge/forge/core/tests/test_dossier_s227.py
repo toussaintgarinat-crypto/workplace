@@ -293,3 +293,19 @@ async def test_dossier_404_venture_inexistante(client, app, monkeypatch):
     r = await client.get(f"/api/ventures/{vid}/dossier")
     app.dependency_overrides.clear()
     assert r.status_code == 404
+
+
+async def test_dossier_ouvert_au_compte_de_service(client, app, monkeypatch):
+    """S289 : depuis Telegram l'adaptateur parle en compte de service (comme les pôles, S230)."""
+    app.dependency_overrides[get_current_user] = lambda: UserContext(
+        sub="service", nom="s", avatar_emoji="🤖", org_id=None, est_service=True)
+    v = _mk_venture(geo_object_id=None, audit_id=None)
+    monkeypatch.setattr(ventures_mod, "SessionLocal", lambda: _FakeSession(rows_by_call=[[v], [], []]))
+
+    async def sans_documents(_vid):
+        return {"statut": "indisponible"}
+
+    monkeypatch.setattr(ventures_mod, "_lister_documents", sans_documents)
+    r = await client.get(f"/api/ventures/{v.id}/dossier")
+    app.dependency_overrides.clear()
+    assert r.status_code == 200, r.text

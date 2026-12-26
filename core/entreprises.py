@@ -196,6 +196,7 @@ async def envoyer_pdf(registre, document_id: str) -> str:
     trouve = re.search(r'filename="?([^";]+)', r.headers.get("content-disposition", ""))
     url = fichiers_temporaires.deposer(trouve.group(1) if trouve else "document.pdf", r.content)
     return json.dumps({"ok": True, "nom": url.rsplit("/", 1)[1], "url_interne": url,
+                       "url": fichiers_temporaires.lien_web(url),
                        "message": "Le fichier est joint à ta réponse."}, ensure_ascii=False)
 
 
@@ -257,6 +258,7 @@ async def outil_document(registre, nom: str, document_id: str) -> str:
         raise Indisponible(f"documents injoignables : {type(e).__name__}") from e
     url = fichiers_temporaires.deposer(doc.get("nom") or "fichier", f.content)
     return json.dumps({"ok": True, "nom": url.rsplit("/", 1)[1], "url_interne": url,
+                       "url": fichiers_temporaires.lien_web(url),
                        "message": "Le fichier est joint à ta réponse."}, ensure_ascii=False)
 
 

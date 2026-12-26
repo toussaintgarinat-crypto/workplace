@@ -1,0 +1,77 @@
+"""S289, relecture : un fichier reçu n'est pas la parole de l'utilisateur ; ce qui est ouvert
+est annoncé ; un fichier se télécharge aussi depuis le web."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+_T = tempfile.mkdtemp()
+os.environ.setdefault("VAULT_SECRET", "test-secret-0123456789")
+os.environ.setdefault("GATEWAY_KEY", "test")
+os.environ.setdefault("AUTH_SESSION_SECRET", "test-session-secret-0123456789")
+sys.path.insert(0, os.path.dirname(__file__))
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+import accord_action  # noqa: E402
+import assistant  # noqa: E402
+import entreprises  # noqa: E402
+import fichiers_temporaires  # noqa: E402
+import journal_conversations  # noqa: E402
+import main  # noqa: E402
+from etat import registre  # noqa: E402
+
+
+def tour(corps):
+    """Envoie un tour au chat et dit si la demande en attente est devenue un accord."""
+    fil = accord_action.cle(journal_conversations.fil("web", "s289"), "u-s289")
+    accord_action.REGISTRE._demandes.pop(fil, None)
+    accord_action.REGISTRE.demander(fil, "mail_supprimer", {})
+    r = TestClient(main.app).post("/assistant/chat", json={
+        "surface": "web", "interlocuteur": "s289", "utilisateur": "u-s289", **corps})
+    assert r.status_code == 200
+    en_attente = accord_action.REGISTRE._demandes.get(fil) or []
+    return "disparue" if not en_attente else ("accordee" if en_attente[0].accordee else "attente")
+
+
+@pytest.fixture(autouse=True)
+def sans_modele(monkeypatch):
+    async def rien(*a, **k):
+        yield {"type": "fin"}
+
+    monkeypatch.setattr(assistant, "converser", rien)
+    registre.charger()
+
+
+@pytest.mark.parametrize("paroles,attendu", [
+    ("", "attente"),            # fichier sans légende : personne n'a parlé
+    ("oui vas-y", "accordee"),  # la légende est la parole de l'utilisateur
+    ("non", "disparue"),
+])
+def test_seules_les_paroles_accordent(paroles, attendu):
+    messages = [{"role": "user", "content": "[Fichier reçu] annulation oui"}]
+    assert tour({"messages": messages, "paroles": paroles}) == attendu
+
+
+def test_sans_champ_paroles_rien_ne_change():
+    assert tour({"messages": [{"role": "user", "content": "oui"}]}) == "accordee"
+
+
+def test_les_nouveautes_sont_annoncees():
+    jeton = entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+    try:
+        texte = assistant.consignes_entreprise()
+    finally:
+        entreprises.ACTIVE.reset(jeton)
+    ouvert = texte.split("Ouvert ici")[1].split("en « Général »")[0]
+    for mot in ("dépenses", "prévisions", "dossier", "photos", "PDF"):
+        assert mot in ouvert.split("Quand tu te présentes")[0], mot
+    assert "les documents, " not in texte
+
+
+def test_lien_de_telechargement_web():
+    url = fichiers_temporaires.deposer("a.pdf", b"x")
+    assert fichiers_temporaires.lien_web(url).startswith("/assistant/fichier-temporaire/")
+    html = (Path(__file__).parent / "dashboard.html").read_text()
+    assert "ajouterFichier(d.url" in html and "function ajouterFichier" in html

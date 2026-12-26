@@ -301,7 +301,10 @@ async def assistant_chat(corps: dict, request: Request):
     # connectées partageraient alors le même registre d'accords, et le « oui » de l'une
     # validerait l'action en attente de l'autre.
     fil_accord = accord_action.cle(fil, utilisateur)
-    accord_action.REGISTRE.tour_utilisateur(fil_accord, dernier_user or "")
+    # S289 — quand le message porte un fichier, `paroles` dit ce que l'utilisateur a écrit
+    # lui-même : le contenu d'un fichier ne vaut ni accord ni refus.
+    accord_action.REGISTRE.tour_utilisateur(
+        fil_accord, str(corps.get("paroles") or "") if "paroles" in corps else (dernier_user or ""))
 
     # S228 — routage structurel : tant qu'un entretien Forge est actif pour CE fil ET cette
     # personne, et que le dernier message n'est pas une pause explicite, on route directement

@@ -3427,6 +3427,15 @@ function ajouterImage(url, alt) {
   const img = d.querySelector('img'); img.src = urlSure(url); img.alt = alt || 'Image générée';
   fil.appendChild(d); chatEcho();
 }
+function ajouterFichier(url, nom) {   // S289 : lien à usage unique, dix minutes
+  const fil = document.getElementById('chat-fil');
+  const d = document.createElement('div');
+  d.className = 'msg assistant';
+  d.innerHTML = '<div class="bulle"><a></a></div>';
+  const a = d.querySelector('a');
+  a.href = urlSure(url); a.download = nom || 'fichier'; a.textContent = '📎 ' + (nom || 'fichier');
+  fil.appendChild(d); chatEcho();
+}
 function ajouterOutil(nom, action, confirmation) {
   const fil = document.getElementById('chat-fil');
   const d = document.createElement('div');
@@ -3670,7 +3679,9 @@ async function envoyerMessage(e, visionImage = null) {
           traceResultat(evt);
           try {
             const d = JSON.parse(evt.resultat);
-            if (d && typeof d.url === 'string' && /\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(d.url)) {
+            if (d && typeof d.url === 'string' && d.url.startsWith('/assistant/fichier-temporaire/')) {
+              ajouterFichier(d.url, d.nom);
+            } else if (d && typeof d.url === 'string' && /\.(png|jpe?g|webp|gif|svg)(\?|$)/i.test(d.url)) {
               ajouterImage(d.url, d.prompt || '');
             }
           } catch (_) {}

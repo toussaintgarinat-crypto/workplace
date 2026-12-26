@@ -374,7 +374,8 @@ async def get_venture_dossier(vid: str, user: UserContext = Depends(get_current_
         # (cf. S223 dans organizations.py, et get_venture/delete_request plus
         # haut dans ce même fichier) : ne jamais révéler l'existence d'une
         # ressource via un code de retour différent (décision utilisateur, Fix 6).
-        if v is None or (v.owner_id != user.sub and vid not in user.venture_scopes):
+        if v is None or (v.owner_id != user.sub and vid not in user.venture_scopes
+                         and not getattr(user, "est_service", False)):
             raise HTTPException(status_code=404, detail="Not found")
 
         poles_rows = (await s.execute(select(Poles).where(Poles.venture_id == vid))).scalars().all()

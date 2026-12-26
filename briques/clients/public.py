@@ -95,7 +95,7 @@ def valider(jeton: str, rang: int, p: dict = Depends(projet_du_lien)):
     if not deja and (p["statut"] != "accepte"
                      or not stockage.maj_etape(p["id"], rang, ("livree",), etat="validee")):
         raise HTTPException(409, "Il n'y a rien à valider sur cette étape.")
-    if not deja:
+    if e["condition"] == "validation":  # la clé unique évite le doublon
         stockage.evenement(p, f"valide:{p['id']}:{rang}", f"le client a validé l'étape {rang} ({e['libelle']}).")
     return retour(jeton)
 
@@ -173,11 +173,17 @@ def _etape_de(meta: dict) -> tuple[dict | None, dict | None]:
     return p, e
 
 
+def _signaler_paiement(p: dict, e: dict) -> None:
+    stockage.evenement(p, f"paye:{p['id']}:{e['rang']}",
+                       f"💶 étape {e['rang']} payée en ligne : {pages.euros(e['montant_cents'])}.")
+
+
 async def _recevoir(p: dict, e: dict, ref: str, devise, montant) -> None:
     """Un paiement confirmé par Stripe : encaissé une fois, ou signalé."""
     e = await etapes.rafraichir(p, e)
     if ref == e["paiement_ref"] and e["etat"] == "payee":
-        return  # rejeu
+        _signaler_paiement(p, e)  # rejeu : l'événement a pu manquer (réponse de Forge perdue)
+        return
     if (e["etat"] != "facturee" or e["paiement_ref"] not in (None, ref) or devise != "eur"
             or montant != e["montant_cents"]):
         log.error("Paiement Stripe %s en trop ou non rapproché (projet %s, étape %s).",
@@ -189,8 +195,7 @@ async def _recevoir(p: dict, e: dict, ref: str, devise, montant) -> None:
     stockage.maj_etape(p["id"], e["rang"], ("facturee",), paiement_ref=ref)
     await etapes.encaisser(p, e["rang"])
     stockage.noter(p["id"], e["rang"], prelevement=None)
-    stockage.evenement(p, f"paye:{p['id']}:{e['rang']}",
-                       f"💶 étape {e['rang']} payée en ligne : {pages.euros(e['montant_cents'])}.")
+    _signaler_paiement(p, e)
 
 
 async def _prelevement(type_: str, pi: dict, p: dict, e: dict) -> None:

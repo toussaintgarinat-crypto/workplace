@@ -13,6 +13,7 @@ relaie en pièce jointe (`envoyer_photo`/`envoyer_document`). Sans `medias`, com
 inchangé (rétrocompatible).
 """
 import json
+import mimetypes
 import os
 
 import httpx
@@ -70,7 +71,7 @@ def accumuler(evenements: list, *, verbeux: bool = False, medias: list | None = 
 async def converser(messages: list, *, verbeux: bool = False, timeout: float = 120.0,
                     surface: str | None = None, interlocuteur: str | None = None,
                     utilisateur: str | None = None, medias: list | None = None,
-                    entreprise: str | None = None) -> str:
+                    entreprise: str | None = None, paroles: str | None = None) -> str:
     """Envoie l'historique à l'assistant et renvoie sa réponse texte (flux SSE consommé).
 
     `surface`/`interlocuteur`/`utilisateur` alimentent la TRACE unifiée du Cœur (S78) : la
@@ -85,6 +86,8 @@ async def converser(messages: list, *, verbeux: bool = False, timeout: float = 1
         corps["utilisateur"] = utilisateur
     if entreprise:
         corps["entreprise"] = entreprise
+    if paroles is not None:  # S289 : le message porte un fichier ; voici ce qui a été DIT
+        corps["paroles"] = paroles
     morceaux = []
     async with httpx.AsyncClient(timeout=timeout) as c:
         async with c.stream("POST", url_chat(), json=corps) as r:
@@ -137,6 +140,7 @@ async def deposer_document(entreprise: str, nom: str, contenu: bytes,
     """S289 — range un fichier reçu dans l'entreprise. Lève en cas d'échec."""
     base = os.getenv("NOYAU_ASSISTANT_URL", "http://host.docker.internal:5100").rstrip("/")
     async with httpx.AsyncClient(timeout=200) as c:  # OCR côté ingestion
+        type_mime = type_mime or mimetypes.guess_type(nom)[0]
         r = await c.post(f"{base}/entreprises/{entreprise}/documents",
                          headers={"X-API-Key": os.getenv("APPROBATIONS_CLE", "")},
                          files={"fichier": (nom, contenu, type_mime or "application/octet-stream")})
