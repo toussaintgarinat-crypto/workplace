@@ -10,6 +10,8 @@ services:
       context: ..
     image: workplace/restaurant-instance:local
     env_file: ./instance.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # badgeuse ou mail sur la même machine
     environment:
       - PORT=6010
       - RESTAURANT_DB=/data/restaurant.db
