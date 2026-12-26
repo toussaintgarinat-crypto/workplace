@@ -109,4 +109,4 @@
 - [ ] **Step 3:** `curl :6260/sante` et `:6010/sante` → 200 ; inscription réelle avec un e-mail de l'utilisateur.
 - [ ] **Step 4:** ajouter la brique à l'inventaire de sauvegarde (`~/s236-tools` sur le HP) et vérifier que `badgeuse_data` y figure.
 
-L'instance Nami Dragon (:6011) n'est pas touchée : sans `BADGEUSE_URL`, le badge n'apparaît pas.
+- [ ] **Step 5:** instance Nami Dragon (:6011) : clé propre (`BADGEUSE_KEYS=restaurant:…,nami:…`), `BADGEUSE_URL` et `BADGEUSE_API_KEY` dans `briques/restaurant/deploy/instance.env` du HP (et `instance.env.example`), puis `./instance.sh up` ; `:6011/sante` → 200. Sa clé d'application distincte garde ses passages séparés de ceux des autres restaurants.
