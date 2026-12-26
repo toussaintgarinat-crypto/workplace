@@ -107,3 +107,58 @@ def test_la_memoire_n_est_pas_proposee():
         assert "ne propose jamais de retenir" in assistant.consignes_entreprise()
     finally:
         entreprises.ACTIVE.reset(jeton)
+
+
+VRAI = "07d450c1-5769-4a76-8e36-fd835ff06169"
+INVENTE = "07d450c1-2e0c-4c3a-8e7e-4e7f2e4b1c3d"  # relevé à l'essai réel
+
+
+def _pole(monkeypatch, pole_id):
+    import asyncio
+
+    import httpx
+
+    async def get(self, url, **kw):
+        assert str(url).endswith("/poles") and kw["params"] == {"venture_id": "vA"}
+        return httpx.Response(200, request=httpx.Request("GET", str(url)),
+                              json={"poles": [{"id": VRAI, "nom": "Opérations"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+
+    async def verifier():
+        entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+        return await entreprises.verifier_pole({"pole_id": pole_id, "montant": 12}, registre)
+
+    return asyncio.run(verifier())
+
+
+@pytest.mark.parametrize("donne", [VRAI, "opérations"])
+def test_pole_reconnu_par_son_id_ou_son_nom(monkeypatch, donne):
+    assert _pole(monkeypatch, donne) == {"pole_id": VRAI, "montant": 12}
+
+
+def test_pole_invente_refuse_avant_toute_approbation(monkeypatch):
+    with pytest.raises(ValueError) as e:
+        _pole(monkeypatch, INVENTE)
+    assert f"Opérations = {VRAI}" in str(e.value)
+
+
+def test_la_verification_passe_avant_l_approbation(monkeypatch):
+    import asyncio
+
+    import approbations
+    import outils
+
+    async def refuser(args, _registre):
+        raise ValueError("Pôle inconnu")
+
+    monkeypatch.setattr(entreprises, "verifier_pole", refuser)
+    monkeypatch.setattr(approbations, "exiger", lambda *a, **k: pytest.fail("approbation demandée"))
+
+    async def executer():
+        entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+        return await outils.executer("forge_budget_ajouter",
+                                     {"pole_id": INVENTE, "label": "l", "montant": 12,
+                                      "type": "depense"}, registre)
+
+    assert "Pôle inconnu" in asyncio.run(executer())

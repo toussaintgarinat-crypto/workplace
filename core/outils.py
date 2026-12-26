@@ -770,6 +770,8 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
         if active:
             try:
                 args = entreprises.cadrer(nom, args, registre)
+                if args.get("pole_id"):
+                    args = await entreprises.verifier_pole(args, registre)
                 if nom == "agenda_consulter":  # filtré ici : la brique ne connaît pas l'entreprise
                     return await entreprises.agenda_consulter(registre, args.get("debut"), args.get("fin"))
                 if nom == "entreprise_envoyer_pdf":

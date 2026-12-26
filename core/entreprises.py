@@ -262,6 +262,34 @@ async def outil_document(registre, nom: str, document_id: str) -> str:
                        "message": "Le fichier est joint à ta réponse."}, ensure_ascii=False)
 
 
+async def verifier_pole(args: dict, registre) -> dict:
+    """Le pôle visé existe dans l'entreprise, AVANT de demander une approbation. Le modèle ne
+    garde d'un tour à l'autre que son propre texte : il lui est arrivé d'inventer la fin d'un
+    identifiant, et l'action approuvée échouait ensuite."""
+    import catalogue
+    import outils_communs
+
+    base, donne = catalogue.base_brique(registre, "forge"), str(args.get("pole_id") or "")
+    if not base:
+        raise Indisponible("Forge n'est pas disponible.")
+    try:
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get(f"{base}/poles", params={"venture_id": ACTIVE.get()["id"]},
+                            headers=outils_communs.entetes_forge_sortants())
+            r.raise_for_status()
+            poles = r.json()["poles"]
+    except httpx.HTTPError as e:
+        raise Indisponible(f"Forge injoignable : {type(e).__name__}") from e
+    if any(p["id"] == donne for p in poles):
+        return args
+    par_nom = [p["id"] for p in poles if str(p["nom"]).casefold() == donne.casefold()]
+    if len(par_nom) == 1:
+        return {**args, "pole_id": par_nom[0]}
+    liste = " ; ".join(f"{p['nom']} = {p['id']}" for p in poles)
+    raise ValueError("pôle inconnu dans cette entreprise. Reprends un identifiant EXACT, sans "
+                     f"l'abréger ni l'inventer : {liste}")
+
+
 def cadrer(nom: str, args: dict, registre) -> dict:
     """Refuse ce qui sort de l'entreprise active et impose son identifiant. ValueError = refus."""
     import outils
