@@ -328,10 +328,12 @@ function deconnexion(){ session=''; localStorage.removeItem('resto_session'); lo
   restoActif=''; if(wsAdmin) wsAdmin.close(); ecran(); }
 
 // ── Démarrage / restaurants ──────────────────────────────────
+let urlClient = location.origin;
 async function demarrer(){
   const r = await fetch('/restaurants', {headers:H()});
   if(r.status===401){ deconnexion(); return; }
-  restos = (await r.json()).restaurants;
+  const liste = await r.json(); restos = liste.restaurants;
+  urlClient = liste.url_publique || location.origin;   // adresse que le client peut joindre
   if(!restos.length){ await fetch('/restaurants', {method:'POST', headers:H(), body:JSON.stringify({nom:'Mon restaurant'})});
     restos = (await (await fetch('/restaurants',{headers:H()})).json()).restaurants; }
   if(!restos.find(x=>x.id===restoActif)) restoActif = restos[0].id;
@@ -907,7 +909,7 @@ async function vueLivraison(){
   const [c, v] = await Promise.all([
     fetch(`/restaurants/${restoActif}/vente/config`, {headers:H()}).then(r=>r.json()),
     fetch(`/restaurants/${restoActif}/ventes`, {headers:H()}).then(r=>r.json())]);
-  const cfg = c.config, lien = `${location.origin}/commander/${restoActif}`;
+  const cfg = c.config, lien = `${urlClient}/commander/${restoActif}`;
   const carte = v => `<div class="plat" style="display:grid;gap:6px">
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>${v.mode==='livraison'?'🛵':'🥡'} #${v.numero} · ${esc(v.client_nom)}</b>
       <span style="color:#94a3b8">${t('lv_pour')} ${esc((v.pret_pour||'').slice(11,16))}</span>
@@ -1038,7 +1040,7 @@ window.testWebhook = async ()=>{
 async function vueFidelite(){
   const cfg = (await (await fetch(`/restaurants/${restoActif}/fidelite/config`, {headers:H()})).json()).config;
   const cl = (await (await fetch(`/restaurants/${restoActif}/fidelite/clients`, {headers:H()})).json()).clients;
-  const lien = `${location.origin}/fidelite/${restoActif}`;
+  const lien = `${urlClient}/fidelite/${restoActif}`;
   const lignes = cl.length ? cl.map(c=>`<div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <b>${esc(c.nom||'—')}</b><span style="flex:1">${esc(c.identifiant)} · ${c.points} ${t('fi_pts')} · ${c.visites} ${t('fi_visites')}</span>
       ${cfg.recompense && c.points>=cfg.seuil_recompense ? `<button class="btn or" onclick="recompenseFid('${c.id}')">${t('fi_remettre')}</button>` : ''}
@@ -1076,7 +1078,7 @@ async function vueResa(){
   const cfg = (await (await fetch(`/restaurants/${restoActif}/reservations/config`, {headers:H()})).json()).config;
   const d = await (await fetch(`/restaurants/${restoActif}/reservations${jourResa?'?date='+jourResa:''}`, {headers:H()})).json();
   jourResa = d.date;
-  const lien = `${location.origin}/reserver/${restoActif}`;
+  const lien = `${urlClient}/reserver/${restoActif}`;
   const svc = cfg.services.map(s=>s.debut+'-'+s.fin).join(', ');
   const euroC = c=>euro(c);
   const lignes = d.reservations.filter(r=>r.statut!=='expiree').length ? d.reservations.filter(r=>r.statut!=='expiree').map(r=>`<div class="plat" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">

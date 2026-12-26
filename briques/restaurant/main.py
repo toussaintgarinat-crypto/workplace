@@ -21,6 +21,7 @@ import io
 import logging
 import os
 import sqlite3
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -68,6 +69,15 @@ app = FastAPI(title="Restaurant — commande & paiement à table", version=VERSI
 # Origines navigateur autorisées (CSV via CORS_ORIGINS). Défaut "*" = dev/démo.
 _cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 app.add_middleware(CORSMiddleware, allow_origins=_cors, allow_methods=["*"], allow_headers=["*"])
+
+# Requête arrivée d'internet : le tunnel Cloudflare pose CF-Connecting-IP (absent en local).
+_INTERNET: ContextVar[bool] = ContextVar("internet", default=False)
+
+
+@app.middleware("http")
+async def _marquer_internet(request: Request, call_next):
+    _INTERNET.set("cf-connecting-ip" in request.headers)
+    return await call_next(request)
 
 _ICI = Path(__file__).parent
 
@@ -651,7 +661,8 @@ def maj_restaurant(restaurant_id: str, corps: MajRestaurant, compte_id: str = De
 
 @app.get("/restaurants")
 def lister_restaurants(compte_id: str = Depends(compte_actuel)):
-    return {"restaurants": stockage.lister_restaurants(compte_id)}
+    return {"restaurants": stockage.lister_restaurants(compte_id),
+            "url_publique": os.getenv("RESTAURANT_PUBLIC_URL", "").strip().rstrip("/")}
 
 
 def _exige_resto(compte_id: str, restaurant_id: str) -> dict:
@@ -1450,6 +1461,8 @@ async def payer(code: str, corps: PayerPart, x_table_session: Optional[str] = He
                         "paiement": {"client_secret": paiement["client_secret"],
                                      "cle_publique": paiement["cle_publique"]}}
 
+    if not via_rail and not _mock_autorise():
+        raise HTTPException(503, "Le paiement en ligne n'est pas disponible. Réglez au comptoir.")
     res = stockage.enregistrer_paiement(rid, t["id"], corps.convive,
                                         "rail" if via_rail else "mock",
                                         corps.pourboire_cents, corps.mode, corps.parts,
@@ -1921,7 +1934,7 @@ _LIMITES_VENTE: dict[str, deque] = {}
 
 def _limiter_vente(request: Request, action: str, maxi: int, fenetre: int = 600):
     """Anti-abus minimal par IP (le géocodage et la commande sont des routes PUBLIQUES)."""
-    ip = request.client.host if request.client else "?"
+    ip = request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "?")
     cle, maintenant = f"{action}:{ip}", _time.time()
     d = _LIMITES_VENTE.setdefault(cle, deque())
     while d and d[0] < maintenant - fenetre:
@@ -1941,8 +1954,9 @@ def _maintenant_local(cfg: dict) -> datetime:
 
 def _mock_autorise() -> bool:
     """Le paiement MOCK n'est toléré qu'en dev/démo. En prod, sans rail utilisable, la vente en
-    ligne est REFUSÉE : jamais de commande « payée » par un faux encaissement avec de vrais clients."""
-    return os.getenv("RESTAURANT_ENV", "").lower() != "prod"
+    ligne est REFUSÉE : jamais de commande « payée » par un faux encaissement avec de vrais clients.
+    Même refus pour toute requête venue d'internet."""
+    return not _INTERNET.get() and os.getenv("RESTAURANT_ENV", "").lower() != "prod"
 
 
 def _paiement_en_ligne(restaurant_id: str, cfg: dict | None = None) -> str | None:
