@@ -42,7 +42,7 @@ services:
       # ci-dessus (l'interpolation ${VAR:-défaut} ne lit pas env_file, donc un GATEWAY_URL
       # posé au .env racine serait ignoré). Vient du .env racine via env_file ; défaut
       # http://host.docker.internal:4001 porté par le code (carte_ia.py, souvenir.py) si absente.
-      - GATEWAY_MODEL=${GATEWAY_MODEL:-free/google/gemma-4-31b-it}
+      - GATEWAY_MODEL=${GATEWAY_MODEL:-gratuit/auto}
     volumes:
       - restaurant_data:/data   # comptes, restaurants, menus, commandes, paiements
     restart: unless-stopped

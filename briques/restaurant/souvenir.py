@@ -17,7 +17,7 @@ import httpx
 
 GATEWAY_URL = os.getenv("GATEWAY_URL", "http://host.docker.internal:4001")
 GATEWAY_KEY = os.getenv("GATEWAY_KEY", "")
-GATEWAY_MODEL = os.getenv("GATEWAY_MODEL", "free/google/gemma-4-31b-it")
+GATEWAY_MODEL = os.getenv("GATEWAY_MODEL", "gratuit/auto")
 
 PROMPT_SOUVENIR = (
     "Tu écris un petit SOUVENIR chaleureux et festif de fin de repas pour une tablée de "

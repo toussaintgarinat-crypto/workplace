@@ -23,7 +23,7 @@ VISION_KEY = os.getenv("VISION_KEY", "")
 
 GATEWAY_URL = os.getenv("GATEWAY_URL", "http://host.docker.internal:4001")
 GATEWAY_KEY = os.getenv("GATEWAY_KEY", "")
-GATEWAY_MODEL = os.getenv("GATEWAY_MODEL", "free/google/gemma-4-31b-it")
+GATEWAY_MODEL = os.getenv("GATEWAY_MODEL", "gratuit/auto")
 
 PROMPT_CARTE = (
     "Tu es un assistant qui NUMÉRISE la carte d'un restaurant. On te donne le TEXTE BRUT "
