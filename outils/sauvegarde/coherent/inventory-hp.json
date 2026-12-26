@@ -496,6 +496,18 @@
       "exclude": []
     },
     {
+      "id": "badgeuse_badgeuse_data",
+      "kind": "volume",
+      "source": "badgeuse_badgeuse_data",
+      "owners": [
+        {
+          "container": "workplace_badgeuse",
+          "destination": "/data"
+        }
+      ],
+      "exclude": []
+    },
+    {
       "id": "restaurant_restaurant_data",
       "kind": "volume",
       "source": "restaurant_restaurant_data",
@@ -1907,9 +1919,22 @@
       ]
     },
     {
+      "container": "workplace_badgeuse",
+      "running": true,
+      "image": "workplace/badgeuse:0.1.0",
+      "mounts": [
+        {
+          "type": "volume",
+          "source": "/var/lib/docker/volumes/badgeuse_badgeuse_data/_data",
+          "destination": "/data",
+          "name": "badgeuse_badgeuse_data"
+        }
+      ]
+    },
+    {
       "container": "workplace_restaurant",
       "running": true,
-      "image": "workplace/restaurant:0.13.0",
+      "image": "workplace/restaurant:0.34.0",
       "mounts": [
         {
           "type": "volume",
