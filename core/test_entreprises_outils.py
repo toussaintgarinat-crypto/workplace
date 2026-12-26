@@ -181,3 +181,11 @@ def test_le_bouton_approuve_cree_vraiment_le_devis(sorties):
     approbations.approuver(demande["id"], "h", "test", utilisateur=demande["utilisateur"])
     assert asyncio.run(approbations_reprise.reprendre(_registre_devis(), demande["id"])) == "executee"
     assert [a["nom"] for a in sorties] == ["forge_facture_creer"]
+
+
+def test_le_journal_des_actions_precede_la_demande():
+    """Placé en tête, le modèle l'ignorait et redemandait un bouton déjà approuvé."""
+    historique = [{"role": "system", "content": "s"}, {"role": "user", "content": "1"},
+                  {"role": "assistant", "content": "r"}, {"role": "user", "content": "envoie le PDF"}]
+    assistant.placer_journal(historique, "journal")
+    assert [m["content"] for m in historique[-2:]] == ["journal", "envoie le PDF"]

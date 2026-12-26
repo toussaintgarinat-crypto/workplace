@@ -193,6 +193,12 @@ def consignes_journal(entreprise: dict) -> str:
             + actions) if actions else ""
 
 
+def placer_journal(historique: list[dict], actions: str) -> None:
+    """Juste avant la demande : en tête de conversation, le modèle ne le suivait pas (S289)."""
+    fin = len(historique) - (historique[-1].get("role") == "user")
+    historique.insert(fin, {"role": "system", "content": actions})
+
+
 async def converser(messages: list[dict], registre,
                     instructions_projet: str | None = None,
                     fil: str | None = None) -> AsyncIterator[dict]:
@@ -307,13 +313,13 @@ async def converser(messages: list[dict], registre,
 
     if entreprise:
         amorce.append({"role": "system", "content": consignes_entreprise()})
-        if actions := consignes_journal(entreprise):
-            amorce.append({"role": "system", "content": actions})
 
     # VOLATIL en dernier (S90a) : la date ferme le préfixe stable sans le casser.
     amorce.append({"role": "system", "content": contexte_date})
 
     historique = amorce + list(messages)
+    if entreprise and (actions := consignes_journal(entreprise)):
+        placer_journal(historique, actions)
     # Ordre effectif : cascade auto (gratuits → repli payant) ou chaîne manuelle.
     modeles = await config_assistant.chaine_modeles(conf)
     if not modeles:  # garde-fou : ne jamais partir sans modèle
