@@ -229,6 +229,49 @@ def test_selectionner_est_pur_et_borne_au_top_k():
         r.reinitialiser()
 
 
+# ── S290 : consigne de requête (qwen3) et muscle déporté ──────────────────────
+def test_consigne_seulement_pour_qwen3():
+    assert r.consigne("embedding/qwen3-0.6b").startswith("Instruct:")
+    assert r.consigne("embedding/all-minilm") == ""
+
+
+def _muscle(panne: bool):
+    """Indexe en local + muscle, puis filtre avec le muscle prêt. Renvoie les modèles interrogés."""
+    specs, vus = _outils(), []
+
+    async def faux(client, textes, modele=None):
+        vus.append(modele)
+        return None if (panne and modele and len(textes) == 1) else [_vecteur(t) for t in textes]
+
+    ancien, r._embed_lot, r.MODELE_MUSCLE = r._embed_lot, faux, "embedding/muscle"
+
+    async def scenario():
+        assert await r.indexer(specs, client=object())
+        premier = await r.filtrer_outils("relance la facture", specs, client=object(), top_k=1, muscle=True)
+        if r._tache_muscle:
+            await r._tache_muscle
+        vus.clear()
+        second = await r.filtrer_outils("relance la facture", specs, client=object(), top_k=1, muscle=True)
+        return premier, second
+
+    try:
+        r.ACTIF = True
+        premier, second = asyncio.run(scenario())
+    finally:
+        r._embed_lot, r.MODELE_MUSCLE = ancien, ""
+        r.reinitialiser()
+    assert [r._nom(s) for s in premier] == [r._nom(s) for s in second] == ["relancer_factures"]
+    return vus
+
+
+def test_muscle_pret_et_indexe_sert_la_requete():
+    assert _muscle(panne=False) == ["embedding/muscle"]
+
+
+def test_muscle_en_panne_repli_local():
+    assert _muscle(panne=True) == ["embedding/muscle", None]
+
+
 if __name__ == "__main__":
     for nom, fn in list(globals().items()):
         if nom.startswith("test_") and callable(fn):

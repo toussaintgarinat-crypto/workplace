@@ -483,6 +483,22 @@ model_list:
       model: ollama/all-minilm
       api_base: os.environ/OLLAMA_URL
 
+  # S290 — routage d'outils : multilingue, `keep_alive: -1` le garde en mémoire (sinon la
+  # première demande après une pause attend son rechargement).
+  - model_name: embedding/qwen3-0.6b
+    litellm_params:
+      model: ollama/qwen3-embedding:0.6b
+      api_base: os.environ/OLLAMA_URL
+      keep_alive: -1
+  # S290 — le même en plus gros sur le muscle déporté (Mac). Inerte tant que le Cœur n'a pas
+  # ROUTAGE_EMBEDDING_MODEL_MUSCLE=embedding/muscle. Sur le Mac : `ollama pull qwen3-embedding:4b`,
+  # puis MUSCLE_OLLAMA_URL=http://<ip du Mac>:11434 dans briques/gateway/.env.
+  - model_name: embedding/muscle
+    litellm_params:
+      model: ollama/qwen3-embedding:4b
+      api_base: os.environ/MUSCLE_OLLAMA_URL
+      keep_alive: -1
+
 virtual_keys:
   - key: sk-forge
     key_alias: forge

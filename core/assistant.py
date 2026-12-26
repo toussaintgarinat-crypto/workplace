@@ -152,8 +152,10 @@ async def trier_outils(messages: list, specs: list, registre, *, client) -> list
     outil écarté (lister les pôles avant de noter une dépense) rend la demande impossible."""
     if entreprises.ACTIVE.get():
         return specs
+    pret = bool(routage_outils.MODELE_MUSCLE and config_assistant.charger().get("muscle_actif")
+                and await muscle.tete_de_cascade(client))
     return await routage_outils.filtrer_outils(
-        routage_outils.requete_depuis_messages(messages), specs, client=client,
+        routage_outils.requete_depuis_messages(messages), specs, client=client, muscle=pret,
         toujours=outils.noms_socle(registre) | routage_outils.outils_recents(messages))
 
 

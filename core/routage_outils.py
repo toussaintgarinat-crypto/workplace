@@ -46,7 +46,17 @@ GATEWAY_URL = os.getenv("GATEWAY_URL", "http://host.docker.internal:4001")
 GATEWAY_KEY = os.getenv("GATEWAY_KEY", "")
 EMBEDDING_MODEL = os.getenv("ROUTAGE_EMBEDDING_MODEL", "text-embedding-3-small")
 ACTIF = os.getenv("ROUTAGE_OUTILS", "0").lower() in ("1", "true", "yes", "on")
-TOP_K = int(os.getenv("ROUTAGE_TOP_K", "12"))
+TOP_K = int(os.getenv("ROUTAGE_TOP_K", "24"))
+# S290 — modèle d'embeddings plus gros sur le muscle déporté (vide = pas de muscle). Ses vecteurs
+# ne sont PAS comparables à ceux du modèle local : il a son propre index, et le local reste prêt.
+MODELE_MUSCLE = os.getenv("ROUTAGE_EMBEDDING_MODEL_MUSCLE", "")
+
+
+def consigne(modele: str) -> str:
+    """Les modèles qwen3 attendent une consigne devant la REQUÊTE (pas devant les outils)."""
+    if "qwen3" in modele or (modele and modele == MODELE_MUSCLE):
+        return "Instruct: Given a user request in French, retrieve the tool that fulfils it\nQuery:"
+    return ""
 # Poids du boost lexical (graphe d'apprentissage S145). 0 = désactivé (rétrocompat parfaite).
 ALPHA_BOOST = float(os.getenv("GRAPHE_ALPHA", "0.3"))
 
@@ -58,6 +68,8 @@ except ImportError:  # pragma: no cover — dépend de l'environnement
 # État construit au démarrage (`indexer`) : nom d'outil → vecteur NORMALISÉ (np.ndarray ou liste).
 _index: dict = {}
 _pret: bool = False
+_index_muscle: dict = {}
+_tache_muscle: asyncio.Task | None = None
 
 
 def _nom(spec: dict) -> str:
@@ -70,13 +82,13 @@ def _texte(spec: dict) -> str:
     return f"{f.get('name', '')}: {f.get('description', '') or ''}".strip()
 
 
-async def _embed_lot(client: httpx.AsyncClient, textes: list) -> list | None:
+async def _embed_lot(client: httpx.AsyncClient, textes: list, modele: str | None = None) -> list | None:
     """Embeddings d'un LOT de textes via la Gateway (un seul appel). None si indisponible."""
     try:
         r = await client.post(
             f"{GATEWAY_URL}/v1/embeddings",
             headers={"Authorization": f"Bearer {GATEWAY_KEY}"},
-            json={"model": EMBEDDING_MODEL, "input": [t[:8000] for t in textes]},
+            json={"model": modele or EMBEDDING_MODEL, "input": [t[:8000] for t in textes]},
         )
         if r.status_code >= 400:
             logger.warning("Routage : embeddings Gateway %s", r.status_code)
@@ -116,6 +128,7 @@ def reinitialiser() -> None:
     """Vide l'index (tests / rechargement des briques)."""
     global _pret
     _index.clear()
+    _index_muscle.clear()
     _pret = False
 
 
@@ -160,7 +173,7 @@ async def indexer(specs: list, client: httpx.AsyncClient | None = None) -> bool:
 # garde le repli « tous les outils » sans réessayer indéfiniment.
 DELAIS_REESSAI_S = (15, 30, 60, 120, 300)
 # Taille des lots d'embeddings à l'indexation (≈5 s par lot sur Ollama CPU, sous le délai de 30 s).
-TAILLE_LOT_EMBED = int(os.getenv("ROUTAGE_TAILLE_LOT", "32"))
+TAILLE_LOT_EMBED = int(os.getenv("ROUTAGE_TAILLE_LOT", "16"))
 
 
 async def reessayer_indexation(specs: list, *, delais=DELAIS_REESSAI_S, dormir=asyncio.sleep,
@@ -179,6 +192,23 @@ async def reessayer_indexation(specs: list, *, delais=DELAIS_REESSAI_S, dormir=a
         if await indexer(specs, client=client):
             return True
     return _pret
+
+
+async def _indexer_muscle(specs: list) -> None:
+    """Index du muscle, en tâche de fond : la demande en cours est servie par le modèle local."""
+    async with httpx.AsyncClient(timeout=120) as client:
+        for i in range(0, len(specs), TAILLE_LOT_EMBED):
+            lot = specs[i:i + TAILLE_LOT_EMBED]
+            v = await _embed_lot(client, [_texte(s) for s in lot], MODELE_MUSCLE)
+            if not v or len(v) != len(lot):
+                return
+            _index_muscle.update({_nom(s): _normaliser(x) for s, x in zip(lot, v)})
+
+
+def _planifier_index_muscle(specs: list) -> None:
+    global _tache_muscle
+    if _tache_muscle is None or _tache_muscle.done():
+        _tache_muscle = asyncio.create_task(_indexer_muscle(list(specs)))
 
 
 def _classer(vec_requete, noms: list) -> list:
@@ -234,7 +264,7 @@ def outils_recents(messages: list, profondeur: int = 10) -> set:
 
 
 def selectionner(vec_requete, toutes_capacites: list, *, top_k: int = TOP_K,
-                 toujours=None, requete: str = "") -> list:
+                 toujours=None, requete: str = "", index: dict | None = None) -> list:
     """Cœur PUR (testable sans Gateway) : garde le socle `toujours` + les `top_k` outils les plus
     proches de `vec_requete`, en PRÉSERVANT l'ordre d'origine (préfixe stable → cacheable S90).
 
@@ -242,11 +272,12 @@ def selectionner(vec_requete, toutes_capacites: list, *, top_k: int = TOP_K,
     du graphe d'apprentissage (S145) : score_final = score_cos + ALPHA_BOOST * boost_lexical.
     """
     toujours = set(toujours or ())
+    index = _index if index is None else index
 
     # Scores cosinus de base
     q = _normaliser(vec_requete)
     noms = [_nom(s) for s in toutes_capacites]
-    scores: dict[str, float] = {n: _cos(q, _index[n]) for n in noms if n in _index}
+    scores: dict[str, float] = {n: _cos(q, index[n]) for n in noms if n in index}
 
     # Boost lexical du graphe d'apprentissage (opt-in via GRAPHE_ALPHA)
     if requete and ALPHA_BOOST > 0:
@@ -288,18 +319,29 @@ def requete_depuis_messages(messages: list) -> str:
 
 async def filtrer_outils(requete: str, toutes_capacites: list, *,
                          client: httpx.AsyncClient | None = None,
-                         top_k: int = TOP_K, toujours=None) -> list:
+                         top_k: int = TOP_K, toujours=None, muscle: bool = False) -> list:
     """Réduit la liste d'outils présentée au LLM aux plus pertinents pour `requete`.
 
     Renvoie `toutes_capacites` INCHANGÉ (repli honnête) si le routage n'est pas prêt (désactivé /
     non indexé / Gateway KO au démarrage) ou si l'embedding de la requête échoue. Sinon : socle
-    `toujours` + les `top_k` outils les plus proches (similarité cosinus)."""
+    `toujours` + les `top_k` outils les plus proches (similarité cosinus).
+
+    `muscle` = le muscle déporté est prêt : on classe avec son modèle, et au moindre défaut
+    (pas encore indexé, muet) on retombe sur le modèle local."""
     if not _pret or not (requete or "").strip():
         return toutes_capacites
     proprietaire = client is None
     client = client or httpx.AsyncClient(timeout=30)
     try:
-        vec = await _embed(client, requete)
+        if muscle and MODELE_MUSCLE:
+            if all(_nom(s) in _index_muscle for s in toutes_capacites):
+                v = await _embed_lot(client, [consigne(MODELE_MUSCLE) + requete], MODELE_MUSCLE)
+                if v:
+                    return selectionner(v[0], toutes_capacites, top_k=top_k, toujours=toujours,
+                                        requete=requete, index=_index_muscle)
+            else:
+                _planifier_index_muscle(toutes_capacites)
+        vec = await _embed(client, consigne(EMBEDDING_MODEL) + requete)
     finally:
         if proprietaire:
             await client.aclose()
