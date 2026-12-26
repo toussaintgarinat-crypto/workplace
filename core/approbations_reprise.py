@@ -23,6 +23,7 @@ du DEMANDEUR (utilisateur, organisation, origine) avec les arguments exacts pers
   la reprendra ; après 3 échecs elle est abandonnée (`expiree`).
 - Tout abandon édite au mieux le message du canal (« ⌛ Expirée »)."""
 import asyncio
+import json
 import logging
 
 import approbations
@@ -52,7 +53,7 @@ async def reprendre(registre, id_: str) -> str:
     Renvoie `executee` | `ignoree` | `sans_args` | `non_consommee` (la garde a refusé sans
     lever : rien n'a été exécuté, demande abandonnée) | `echec` (exception).
     Une capacité devenue non sensible (ou de niveau différent) n'est PAS exécutée : abandon."""
-    jetons = None
+    jetons = entreprise = None
     try:
         demande = approbations.lire(id_)
         if not demande or demande["statut"] != "approuvee":
@@ -69,6 +70,7 @@ async def reprendre(registre, id_: str) -> str:
             log.warning("approbation %s : reprise impossible (arguments absents)", id_[:8])
             await _abandonner(registre, id_, "arguments absents")
             return "sans_args"
+        entreprise = args.get("_entreprise")  # lu AVANT : `executer` le retire
         jetons = contexte_tenant.definir_contexte(utilisateur=demande["utilisateur"],
                                                   org_id=demande.get("org_id"))
         with approbations.avec_origine(demande["origine"]), approbations.avec_reprise(id_):
@@ -99,8 +101,31 @@ async def reprendre(registre, id_: str) -> str:
                         type(exc2).__name__)
         return "echec"
     finally:
+        if entreprise:
+            await _annoncer(registre, id_, entreprise)
         if jetons is not None:
             contexte_tenant.reinitialiser(jetons)
+
+
+async def _annoncer(registre, id_: str, entreprise: dict) -> None:
+    """Dit sur le bot de l'entreprise ce que le bouton a donné (au mieux)."""
+    try:
+        demande = approbations.lire(id_)
+        if demande["statut"] not in ("executee", "echec"):
+            return
+        texte = approbations.action_lisible(demande["resume"])
+        if demande["statut"] == "executee":
+            texte = f"✅ Fait — {texte}"
+        else:
+            try:
+                raison = json.loads(demande.get("resultat") or "")["message"]
+            except (ValueError, KeyError, TypeError):
+                raison = demande.get("resultat") or "raison inconnue"
+            texte = f"❌ Échec — {texte}\n{raison}"
+        await approbations_canal._poster(registre, "/entreprise/notifier",
+                                         {"entreprise": entreprise["id"], "texte": texte})
+    except Exception as exc:  # noqa: BLE001 — l'annonce ne change rien à ce qui est fait
+        log.warning("approbation %s : résultat non annoncé (%s)", id_[:8], type(exc).__name__)
 
 
 def lancer(registre, id_: str) -> None:

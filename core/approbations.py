@@ -26,6 +26,9 @@ import os
 import secrets
 import sqlite3
 import time
+from zoneinfo import ZoneInfo
+from datetime import datetime
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -198,6 +201,29 @@ def lire(id_: str) -> dict | None:
     with _conn() as c:
         r = c.execute("SELECT * FROM approbations WHERE id=?", (id_,)).fetchone()
     return _vue(r) if r else None
+
+
+_ETATS_LISIBLES = {"en_attente": "en attente du bouton", "approuvee": "approuvée, en cours",
+                   "executee": "exécutée", "echec": "ÉCHEC", "refusee": "refusée", "expiree": "expirée"}
+
+
+def action_lisible(resume: str) -> str:
+    """« [E] forge_budget_ajouter(a=1) » -> « budget ajouter : a=1 »."""
+    corps = re.sub(r"^\[[^\]]*\] ", "", resume)
+    m = re.match(r"(\w+)\((.*)\)$", corps, re.DOTALL)
+    return f"{m[1].removeprefix('forge_').replace('_', ' ')} : {m[2]}" if m else corps
+
+
+def journal_entreprise(nom: str, limite: int = 30) -> str:
+    """Les dernières actions à approbation d'UNE entreprise et leur sort réel (S289)."""
+    prefixe = f"[{nom}] "
+    with _conn() as c:
+        rows = c.execute("SELECT cree_a, statut, resume FROM approbations WHERE substr(resume, 1, ?)=? "
+                         "ORDER BY cree_a DESC LIMIT ?", (len(prefixe), prefixe, limite)).fetchall()
+    return "\n".join(
+        f"- {datetime.fromtimestamp(r['cree_a'], ZoneInfo('Europe/Paris')):%d/%m %H:%M} "
+        f"{action_lisible(r['resume'])} — {_ETATS_LISIBLES.get(r['statut'], r['statut'])}"
+        for r in reversed(rows))
 
 
 def journal(id_: str) -> list[dict]:

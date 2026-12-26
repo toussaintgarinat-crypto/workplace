@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import uuid
 from datetime import datetime
 from typing import AsyncIterator
@@ -181,6 +182,17 @@ def consignes_entreprise() -> str:
             "catégorie Boulangerie, ni pôle ni date).")
 
 
+def consignes_journal(entreprise: dict) -> str:
+    """Ce qui a réellement été fait : sans lui, le modèle le devine d'après les demandes."""
+    try:
+        actions = approbations.journal_entreprise(entreprise["nom"])
+    except sqlite3.Error:  # le journal illisible ne coupe jamais une conversation
+        return ""
+    return ("Journal des actions à bouton et de leur résultat RÉEL (il fait foi sur ce que la "
+            "conversation laisse croire ; une demande absente d'ici n'a pas été exécutée par bouton) :\n"
+            + actions) if actions else ""
+
+
 async def converser(messages: list[dict], registre,
                     instructions_projet: str | None = None,
                     fil: str | None = None) -> AsyncIterator[dict]:
@@ -295,6 +307,8 @@ async def converser(messages: list[dict], registre,
 
     if entreprise:
         amorce.append({"role": "system", "content": consignes_entreprise()})
+        if actions := consignes_journal(entreprise):
+            amorce.append({"role": "system", "content": actions})
 
     # VOLATIL en dernier (S90a) : la date ferme le préfixe stable sans le casser.
     amorce.append({"role": "system", "content": contexte_date})
