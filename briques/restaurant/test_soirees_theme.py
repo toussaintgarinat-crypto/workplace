@@ -278,3 +278,13 @@ def test_ia_en_panne(monkeypatch, reponse):
     _ia(monkeypatch, reponse)
     r = _proposer(h, rid, sid)
     assert r.status_code == 200 and r.json()["questions"] == [] and r.json()["note"]
+
+
+# ── Les écrans ───────────────────────────────────────────────────
+def test_pages_servies():
+    _h_, _rid, _sid, (c1, _), _t = _soiree(lancer=False)
+    for url, type_ in (("/soirees", "text/html"), (f"/t/{c1}/ecran", "text/html"),
+                       (f"/t/{c1}/soiree.js", "application/javascript")):
+        r = client.get(url)
+        assert r.status_code == 200, url
+        assert r.headers["content-type"].startswith(type_), url

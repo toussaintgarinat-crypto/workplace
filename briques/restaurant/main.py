@@ -2730,6 +2730,24 @@ def front_salle():
     return _page("salle.html")
 
 
+@app.get("/soirees", response_class=HTMLResponse)
+def front_soirees():
+    """Préparation et animation des soirées à thème (patron ; serveur pour animer)."""
+    return _page("soiree.html")
+
+
+@app.get("/t/{code}/ecran", response_class=HTMLResponse)
+def front_soiree_ecran(code: str):
+    """Grand écran d'une soirée (télé) : le code de table fait capability, côté JS."""
+    return _page("soiree_ecran.html")
+
+
+@app.get("/t/{code}/soiree.js")
+def front_soiree_joueur(code: str):
+    """Écran de jeu chargé par client.html ; sous /t/ pour rester ouvert par le tunnel public."""
+    return Response(_page("soiree_joueur.js"), media_type="application/javascript")
+
+
 @app.get("/bar", response_class=HTMLResponse)
 def front_bar():
     """Écran bar plein écran : même page que la cuisine, filtrée sur la station « bar »."""
