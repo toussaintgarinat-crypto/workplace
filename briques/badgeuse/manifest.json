@@ -1,14 +1,14 @@
 {
   "nom": "badgeuse",
-  "famille": "service",
+  "famille": "metier",
   "version": "0.1.0",
   "description": "Badgeuse : qui est là. Profil réutilisable (prénom ou surnom, e-mail vérifié), téléphone reconnu comme badge, passages cloisonnés par application et effacés après 12 mois.",
   "role": "badgeuse",
   "couche": "backend",
   "statut": "a_tester",
   "chemin_source": "~/Desktop/Workplace/briques/badgeuse",
-  "port": 6270,
-  "url_sante": "http://host.docker.internal:6270/sante",
+  "port": 6350,
+  "url_sante": "http://host.docker.internal:6350/sante",
   "depends_on": ["mail"],
   "offre": ["profil_badge", "passages"],
   "besoins": []

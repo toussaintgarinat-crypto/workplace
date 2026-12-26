@@ -35,7 +35,7 @@
 - Create: `briques/badgeuse/{main.py,stockage.py,conftest.py,test_badgeuse.py,requirements.txt,Dockerfile,docker-compose.yml,manifest.json,.dockerignore}` (modèle : `briques/restaurant`)
 
 **Interfaces — Produces:**
-- Port 6270 (vérifier libre), `GET /sante`.
+- Port 6350 (vérifier libre), `GET /sante`.
 - `X-API-Key` pris dans `BADGEUSE_KEYS="restaurant:<clé>,…"` ; le nom avant `:` est l'application. Vide → 503. Fausse clé → 401.
 - `POST /api/codes {email, nom, accepte}` → 202 `{envoye:true}` ; `accepte` faux → 409 ; e-mail invalide ou nom vide → 422 ; envoi impossible ou simulé → 503.
 - `POST /api/codes/verifier {email, code}` → `{badge, profil:{id,nom,email}}` ; faux/expiré → 403.
@@ -105,8 +105,8 @@
 - Modify: `briques/restaurant/manifest.json`, `main.py` (version 0.34.0), README des deux briques ; `.env` racine du HP (hors git)
 
 - [ ] **Step 1:** version, documentation ; `python3.11 -m pytest -q` dans les deux briques → PASS ; commit ; push sur main.
-- [ ] **Step 2:** HP : ajouter `BADGEUSE_KEYS`, `BADGEUSE_API_KEY`, `BADGEUSE_URL=http://host.docker.internal:6270`, `BADGEUSE_SECRET` (générés, jamais affichés) ; `git pull --ff-only` ; `docker compose up -d --build` dans les deux briques (construction impossible par DNS → construire sur le Mac, voir mémoire).
-- [ ] **Step 3:** `curl :6270/sante` et `:6010/sante` → 200 ; inscription réelle avec un e-mail de l'utilisateur.
+- [ ] **Step 2:** HP : ajouter `BADGEUSE_KEYS`, `BADGEUSE_API_KEY`, `BADGEUSE_URL=http://host.docker.internal:6350`, `BADGEUSE_SECRET` (générés, jamais affichés) ; `git pull --ff-only` ; `docker compose up -d --build` dans les deux briques (construction impossible par DNS → construire sur le Mac, voir mémoire).
+- [ ] **Step 3:** `curl :6350/sante` et `:6010/sante` → 200 ; inscription réelle avec un e-mail de l'utilisateur.
 - [ ] **Step 4:** ajouter la brique à l'inventaire de sauvegarde (`~/s236-tools` sur le HP) et vérifier que `badgeuse_data` y figure.
 
 - [ ] **Step 5:** instance Nami Dragon (:6011) : clé propre (`BADGEUSE_KEYS=restaurant:…,nami:…`), `BADGEUSE_URL` et `BADGEUSE_API_KEY` dans `briques/restaurant/deploy/instance.env` du HP (et `instance.env.example`), puis `./instance.sh up` ; `:6011/sante` → 200. Sa clé d'application distincte garde ses passages séparés de ceux des autres restaurants.
