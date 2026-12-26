@@ -1,6 +1,6 @@
 # S292 — Soirées à thème entre tables
 
-État : en attente d'approbation.
+État : approuvé le 2026-12-26.
 
 ## Intention
 Faire jouer les tables d'un restaurant entre elles : blind test (musique, cinéma), culture générale,
