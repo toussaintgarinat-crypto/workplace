@@ -1360,6 +1360,21 @@ async def _badgeuse(fonction, *args):
         raise HTTPException(503, "Le badge n'est pas disponible. Continuez avec votre prénom.")
 
 
+def _cle_convive(table_id: str, session: int, convive: str) -> str:
+    """Preuve que ce téléphone est celui qui a badgé sous ce nom, pour cette session de table."""
+    return auth._signer(f"c.{table_id}.{session}.{convive.lower()}".encode())
+
+
+def _exige_noms_libres(table_id: str, corps, cle: Optional[str]) -> None:
+    session, reserves = stockage.convives_badges(table_id)
+    for ligne in corps.plats:
+        brut = ligne.get("convive") if isinstance(ligne, dict) else None
+        nom = domaine.Convive.normaliser(brut, domaine.Convive.normaliser(corps.convive))
+        if nom.lower() in reserves and cle != _cle_convive(table_id, session, nom):
+            raise HTTPException(409, f"« {nom} » est déjà pris par un badge à cette table : "
+                                     "choisissez un autre prénom.")
+
+
 def _fidelite_active(restaurant_id: str) -> bool:
     c = stockage.config_fidelite_publique(restaurant_id)
     return bool(c and c["cfg"]["actif"])
@@ -1374,7 +1389,7 @@ def badge_disponible(code: str):
 @app.post("/t/{code}/badge/code", status_code=202)
 async def badge_code(code: str, corps: CorpsBadgeCode, request: Request):
     _table_par_code(code)
-    _limiter_vente(request, "badge", 8)
+    _limiter_vente(request, "badge", 30)     # toute la salle partage l'IP du Wi-Fi
     await _badgeuse(badge.demander_code, corps.email, corps.nom, corps.accepte)
     return {"envoye": True}
 
@@ -1402,7 +1417,28 @@ async def badge_passage(code: str, corps: CorpsBadgePassage, x_badge: Optional[s
     if _fidelite_active(rid):
         cid = stockage.fid_lier_badge(rid, profil["email"], profil["nom"], corps.accepte_fidelite)
         jeton = auth.creer_jeton_fidelite(cid) if cid else None
-    return {"convive": convive, "fidelite_jeton": jeton}
+    return {"convive": convive, "fidelite_jeton": jeton,
+            "cle_convive": _cle_convive(t["id"], stockage.convives_badges(t["id"])[0], convive)}
+
+
+@app.get("/t/{code}/badge/moi")
+async def badge_moi(code: str, x_badge: Optional[str] = Header(None)):
+    _table_par_code(code)
+    if not x_badge:
+        raise HTTPException(401, "Badge inconnu.")
+    return await _badgeuse(badge.moi, x_badge)
+
+
+@app.delete("/t/{code}/badge/moi")
+async def badge_effacer(code: str, x_badge: Optional[str] = Header(None)):
+    """Droit à l'effacement : profil, téléphones reconnus et passages."""
+    _table_par_code(code)
+    if not x_badge:
+        raise HTTPException(401, "Badge inconnu.")
+    profil = (await _badgeuse(badge.moi, x_badge))["profil"]
+    await _badgeuse(badge.effacer_profil, x_badge)
+    stockage.oublier_profil_badge(profil.get("id", ""))
+    return {"efface": True}
 
 
 @app.delete("/t/{code}/badge")
@@ -1449,10 +1485,11 @@ def rejoindre_table(code: str, corps: Rejoindre):
 
 
 @app.post("/t/{code}/commander")
-async def commander(code: str, corps: Commander,
-                    x_table_session: Optional[str] = Header(None)):
+async def commander(code: str, corps: Commander, x_table_session: Optional[str] = Header(None),
+                    x_badge_convive: Optional[str] = Header(None)):
     t = _table_par_code(code)
     _exige_adhesion(t, x_table_session)
+    _exige_noms_libres(t["id"], corps, x_badge_convive)
     # Un panier peut désormais mêler plusieurs convives (« pour qui » par ligne) → une
     # commande par convive (groupage délégué au domaine pur).
     res = stockage.creer_commandes(t["restaurant_id"], t["id"], corps.plats, corps.convive)

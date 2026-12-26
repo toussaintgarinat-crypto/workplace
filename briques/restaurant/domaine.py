@@ -69,7 +69,8 @@ class Convive:
     @classmethod
     def normaliser(cls, brut: str | None, defaut: str = "Convive") -> str:
         """Nettoie un nom de convive. Source unique de la règle (back + front s'alignent)."""
-        return (brut or "").strip() or defaut
+        # Ni apostrophe droite ni antislash : le nom est recopié dans des attributs de page.
+        return (brut or "").replace("'", "’").replace("\\", "").strip() or defaut
 
 
 # ── Agrégat racine : SessionDeTable ──────────────────────────────

@@ -123,3 +123,28 @@ def test_cles(monkeypatch):
     monkeypatch.setenv("BADGEUSE_KEYS", "")
     assert c.get("/api/moi", headers=A).status_code == 503
     assert c.get("/sante").status_code == 200
+
+
+def test_envoi_simule_par_la_brique_mail_est_refuse(monkeypatch):
+    class R:
+        def __init__(self, mode): self.mode = mode
+        def raise_for_status(self): pass
+        def json(self): return {"envoye": True, "mode": self.mode}
+    monkeypatch.undo()
+    monkeypatch.setenv("MAIL_URL", "http://mail")
+    for mode, attendu in (("simule", False), ("reel", True)):
+        monkeypatch.setattr(main.httpx, "post", lambda *a, _m=mode, **k: R(_m))
+        assert main.envoyer_mail("a@ex.fr", "s", "c") is attendu
+
+
+def test_adresse_a_plusieurs_destinataires_refusee(mail):
+    for e in ("x1,victime@ex.fr", "x;victime@ex.fr", "<victime@ex.fr>"):
+        assert c.post("/api/codes", json={"email": e, "nom": "S", "accepte": True}, headers=A).status_code == 422
+
+
+def test_plafond_global_d_envois(mail):
+    main._DEMANDES.clear()
+    for _ in range(main.PLAFOND_ENVOIS):
+        _code(mail, _adresse())
+    assert c.post("/api/codes", json={"email": _adresse(), "nom": "S", "accepte": True}, headers=A).status_code == 429
+    main._DEMANDES.clear()

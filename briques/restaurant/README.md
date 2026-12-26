@@ -397,3 +397,9 @@ Doc : `/api/caisse/v1/docs` ; spec : `/api/caisse/v1/openapi.json` ; exemple : `
 - **Webhook sortant signé** (`X-Resto-Signature: t=…,v1=HMAC_SHA256(secret, t.corps)`, anti-rejeu 5 min), événements `addition.payee` (table soldée, écrit dans la MÊME transaction que le paiement : jamais l'un sans l'autre), `addition.cloturee`, `ping`. Livraison au moins une fois, reprises 1 min → 12 h puis `echoue` visible. Garde SSRF à la création ET à chaque envoi (pas d'IP privée/locale, pas de redirection) ; `RESTAURANT_WEBHOOK_PRIVE=1` ne se met qu'au labo.
 - **Journal des appels** (500 derniers par restaurant) dans le back-office.
 - Limite : `addition.payee` part quand la **table entière** est soldée (si des commandes QR coexistent avec l'addition de la caisse).
+
+## Badge à la table (S291)
+
+Facultatif : avec `BADGEUSE_URL` et `BADGEUSE_API_KEY`, la page de table propose un badge (brique
+`briques/badgeuse`). Le surnom devient le convive, la salle montre qui doit quoi, la fidélité suit avec
+l’accord de la personne. Sans ces réglages ou si la badgeuse est en panne, rien ne change.

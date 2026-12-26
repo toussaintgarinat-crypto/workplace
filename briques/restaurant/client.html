@@ -225,7 +225,7 @@ nommer_tablee:"Donnez un nom à votre tablée", nommer_court:"Nommer",
         tournee:"Je paye ma tournée", tournee_msg:"Tournée offerte ! 🍻 Toute la table est réglée. Quelle générosité !",
         resume_titre:"Souvenir de la soirée", resume_btn:"✨ Générer notre souvenir",
         resume_gen:"On écrit votre souvenir…", resume_local:"Récap de la soirée (assistant festif hors ligne).",
-        porte_demarrer:"Démarrer la table", bg_btn:"🪪 J'ai un badge / en créer un", bg_titre:"Mon badge", bg_sous:"Votre prénom est retrouvé à chaque visite. Un code vous est envoyé par e-mail.", bg_nom:"Prénom ou surnom", bg_mail:"E-mail", bg_accepte:"J'accepte que mon prénom, mon e-mail et mes passages soient conservés (12 mois pour les passages).", bg_envoyer:"Recevoir le code", bg_code:"Code reçu par e-mail", bg_valider:"Valider", bg_bonjour:"Badge reconnu", bg_fid:"Cumuler mes points ici", bg_oublier:"Oublier ce téléphone", bg_erreur:"Le badge n'est pas disponible. Continuez avec votre prénom.", porte_demarrer_sous:"Vous êtes le premier ici. Démarrez la table : vous obtiendrez un code à partager avec votre tablée.",
+        porte_demarrer:"Démarrer la table", bg_btn:"🪪 J'ai un badge / en créer un", bg_titre:"Mon badge", bg_sous:"Votre prénom est retrouvé à chaque visite. Un code vous est envoyé par e-mail.", bg_nom:"Prénom ou surnom", bg_mail:"E-mail", bg_accepte:"J'accepte que mon prénom, mon e-mail et mes passages soient conservés (12 mois pour les passages).", bg_envoyer:"Recevoir le code", bg_code:"Code reçu par e-mail", bg_valider:"Valider", bg_bonjour:"Badge reconnu", bg_fid:"Cumuler mes points ici (ce restaurant conservera mon e-mail)", bg_donnees:"Mes données", bg_effacer:"Effacer mon profil", bg_effacer_sur:"Effacer définitivement votre profil et vos passages ?", bg_oublier:"Oublier ce téléphone", bg_erreur:"Le badge n'est pas disponible. Continuez avec votre prénom.", porte_demarrer_sous:"Vous êtes le premier ici. Démarrez la table : vous obtiendrez un code à partager avec votre tablée.",
         porte_rejoindre:"Rejoindre la table", porte_rejoindre_sous:"Entrez le code à 4 chiffres affiché sur le téléphone qui a démarré la table.",
         porte_partage:"Partagez ce code avec votre tablée :", porte_continuer:"Continuer", porte_code_faux:"Code incorrect.", porte_code:"Code à 4 chiffres" },
   en: { carte:"Menu", panier:"Cart", addition:"Bill", devise:"en-GB",
@@ -256,7 +256,7 @@ nommer_tablee:"Name your table", nommer_court:"Name it",
         tournee:"My treat — I'll pay for everyone", tournee_msg:"Round's on you! 🍻 The whole table is settled. How generous!",
         resume_titre:"Evening memory", resume_btn:"✨ Create our memory",
         resume_gen:"Writing your memory…", resume_local:"Evening recap (festive assistant offline).",
-        porte_demarrer:"Start the table", bg_btn:"🪪 I have a badge / create one", bg_titre:"My badge", bg_sous:"Your name is recognised on every visit. We e-mail you a code.", bg_nom:"First name or nickname", bg_mail:"E-mail", bg_accepte:"I agree that my name, e-mail and visits are kept (visits for 12 months).", bg_envoyer:"Send me the code", bg_code:"Code received by e-mail", bg_valider:"Confirm", bg_bonjour:"Badge recognised", bg_fid:"Collect my points here", bg_oublier:"Forget this phone", bg_erreur:"The badge is unavailable. Carry on with your name.", porte_demarrer_sous:"You are the first here. Start the table: you'll get a code to share with your party.",
+        porte_demarrer:"Start the table", bg_btn:"🪪 I have a badge / create one", bg_titre:"My badge", bg_sous:"Your name is recognised on every visit. We e-mail you a code.", bg_nom:"First name or nickname", bg_mail:"E-mail", bg_accepte:"I agree that my name, e-mail and visits are kept (visits for 12 months).", bg_envoyer:"Send me the code", bg_code:"Code received by e-mail", bg_valider:"Confirm", bg_bonjour:"Badge recognised", bg_fid:"Collect my points here (this restaurant will keep my e-mail)", bg_donnees:"My data", bg_effacer:"Erase my profile", bg_effacer_sur:"Permanently erase your profile and visits?", bg_oublier:"Forget this phone", bg_erreur:"The badge is unavailable. Carry on with your name.", porte_demarrer_sous:"You are the first here. Start the table: you'll get a code to share with your party.",
         porte_rejoindre:"Join the table", porte_rejoindre_sous:"Enter the 4-digit code shown on the phone that started the table.",
         porte_partage:"Share this code with your party:", porte_continuer:"Continue", porte_code_faux:"Wrong code.", porte_code:"4-digit code" }
 };
@@ -290,10 +290,21 @@ const t = k => T[lang][k];
 function entetes(json){
   const h = json ? {'Content-Type':'application/json'} : {};
   if(jeton) h['X-Table-Session'] = jeton;
+  const cle = localStorage.getItem('badge_cle_'+code);
+  if(cle) h['X-Badge-Convive'] = cle;
   return h;
 }
 function euro(c){ return (c/100).toLocaleString(T[lang].devise, {style:'currency', currency:devise}); }
 function esc(s){ return (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const propre = n => (n||'').replace(/'/g,'’').replace(/\\/g,'').trim();   // même règle que le serveur
+// Prénoms avec lesquels CE téléphone a commandé pendant la session en cours.
+function mesNoms(){
+  const m = JSON.parse(localStorage.getItem('resto_miens_'+code)||'null');
+  return m && data && m.s===data.session.session_id ? m.n : [];
+}
+function noterMesNoms(noms){
+  localStorage.setItem('resto_miens_'+code, JSON.stringify({s:data.session.session_id, n:[...new Set([...mesNoms(), ...noms])]}));
+}
 function sauverConvives(){ localStorage.setItem('resto_convives_'+code, JSON.stringify(convives)); }
 
 // Langue -------------------------------------------------------------------
@@ -332,12 +343,14 @@ async function passerBadge(accepte){
   if(!bg || !bg.disponible || !bgJeton()) return;
   const r = await fetch('/t/'+code+'/badge/passage', {method:'POST',
     headers:{...entetes(true), 'X-Badge':bgJeton()},
-    body:JSON.stringify({miens:convives.filter(c=>c!==bgNom).slice(0,20), accepte_fidelite:!!accepte})});
+    body:JSON.stringify({miens:mesNoms().slice(0,20), accepte_fidelite:!!accepte})});
   if(r.status===401){ localStorage.removeItem('badge_jeton'); bgNom=''; rendreBadge(); return; }
   if(!r.ok) return;
   const d = await r.json();
+  const avant = localStorage.getItem('badge_nom_'+code);
   bgNom = d.convive; bgFid = d.fidelite_jeton;
-  convives = [bgNom, ...convives.filter(c=>c!==bgNom)]; conviveCourant = bgNom; sauverConvives();
+  localStorage.setItem('badge_nom_'+code, bgNom); localStorage.setItem('badge_cle_'+code, d.cle_convive);
+  convives = [bgNom, ...convives.filter(c=>c!==bgNom && c!==avant)]; conviveCourant = bgNom; sauverConvives();
   if(bgFid) localStorage.setItem(cleFid(), bgFid);
   rendreBadge(); rendre();
 }
@@ -347,7 +360,8 @@ function rendreBadge(){
   if(!bgJeton()){ z.innerHTML = `<button class="btn" style="width:100%" onclick="ouvrirBadge()">${t('bg_btn')}</button>`; return; }
   z.innerHTML = `<div class="sous">🪪 ${t('bg_bonjour')}${bgNom ? ' : <b>'+esc(bgNom)+'</b>' : ''}
     ${bg.fidelite && bgNom && !bgFid ? `<label style="display:block;margin-top:4px"><input type="checkbox" onchange="passerBadge(this.checked)"> ${t('bg_fid')}</label>` : ''}
-    <button class="btn" style="margin-left:8px" onclick="oublierBadge()">${t('bg_oublier')}</button></div>`;
+    <button class="btn" style="margin-left:8px" onclick="oublierBadge()">${t('bg_oublier')}</button>
+    <button class="btn" onclick="mesDonnees()">${t('bg_donnees')}</button></div>`;
 }
 const fermerBadge = () => { $('#modal-badge').style.display='none'; };
 function ouvrirBadge(){
@@ -384,9 +398,31 @@ async function demanderCodeBadge(){
     rendreBadge();
   };
 }
+async function mesDonnees(){
+  const r = await fetch('/t/'+code+'/badge/moi', {headers:{'X-Badge':bgJeton()}});
+  if(!r.ok){ alert(t('bg_erreur')); return; }
+  const d = await r.json();
+  $('#badge-corps').innerHTML = `<h3>${t('bg_donnees')}</h3><p class="pdesc">${esc(d.profil.nom)} · ${esc(d.profil.email)}</p>
+    <div class="sous" style="max-height:200px;overflow:auto">${d.passages.map(p=>`${new Date(p.le).toLocaleString(T[lang].devise)} · Table ${esc(p.repere)}`).join('<br>')}</div>
+    <button class="gros" style="margin-top:12px" onclick="effacerProfil()">${t('bg_effacer')}</button>
+    <button class="gros secondaire" onclick="fermerBadge()">${t('annuler')}</button>`;
+  $('#modal-badge').style.display='flex';
+}
+async function effacerProfil(){
+  if(!confirm(t('bg_effacer_sur'))) return;
+  const r = await fetch('/t/'+code+'/badge/moi', {method:'DELETE', headers:{'X-Badge':bgJeton()}});
+  if(!r.ok){ alert(t('bg_erreur')); return; }
+  fermerBadge(); oublierLocal();
+}
 async function oublierBadge(){
-  try{ await fetch('/t/'+code+'/badge', {method:'DELETE', headers:{'X-Badge':bgJeton()}}); }catch(e){}
+  try{ const r = await fetch('/t/'+code+'/badge', {method:'DELETE', headers:{'X-Badge':bgJeton()}});
+       if(!r.ok && r.status!==401){ alert(t('bg_erreur')); return; } }
+  catch(e){ alert(t('bg_erreur')); return; }
+  oublierLocal();
+}
+function oublierLocal(){
   localStorage.removeItem('badge_jeton'); localStorage.removeItem(cleFid());
+  localStorage.removeItem('badge_cle_'+code); localStorage.removeItem('badge_nom_'+code);
   convives = convives.filter(c=>c!==bgNom); conviveCourant = convives[0]||''; sauverConvives();
   bgNom=''; bgFid=null; rendreBadge(); rendre();
 }
@@ -603,13 +639,13 @@ window.panierMoins = uid => { const i=panier.findIndex(x=>x.uid===uid); if(i>=0)
 
 // ── Convives (gestion sur l'appareil) ────────────────────────────────────
 function ajouterConvive(nom){
-  nom = (nom||'').trim(); if(!nom) return;
+  nom = propre(nom); if(!nom) return;
   if(!convives.includes(nom)) convives.push(nom);
   conviveCourant = nom; sauverConvives();
 }
 window.nouveauConvive = () => demanderNom(t('qui'), t('qui_sous'), '', nom=>{ ajouterConvive(nom); rendre(); });
 window.renommerConvive = (ancien) => demanderNom(t('renommer'), t('qui_sous'), ancien, nv=>{
-  nv = (nv||'').trim(); if(!nv || nv===ancien) return;
+  nv = propre(nv); if(!nv || nv===ancien) return;
   const i = convives.indexOf(ancien); if(i>=0) convives[i]=nv; else convives.push(nv);
   if(conviveCourant===ancien) conviveCourant=nv;
   panier.forEach(l=>{ if(l.convive===ancien){ l.convive=nv; l.uid=`${l.plat_id}|${l.format}|${nv}|${l.notes}`; } });
@@ -622,7 +658,8 @@ $('#commander').onclick = async () => {
   const plats = panier.map(l=>({plat_id:l.plat_id, quantite:l.q, format:l.format, convive:l.convive, notes:l.notes}));
   const r = await fetch('/t/'+code+'/commander', {method:'POST', headers:entetes(true),
     body:JSON.stringify({convive:conviveCourant, plats})});
-  if(r.ok){ panier=[]; vue='addition'; alert(t('commande_envoyee')); rendre(); }
+  if(r.status===409){ alert((await r.json()).detail); return; }
+  if(r.ok){ noterMesNoms(plats.map(x=>x.convive||conviveCourant)); panier=[]; vue='addition'; alert(t('commande_envoyee')); rendre(); }
   else if(r.status===403){ await charger(); }   // session fermée/changée → re-rejoindre la table
 };
 

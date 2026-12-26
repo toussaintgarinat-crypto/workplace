@@ -1289,6 +1289,7 @@ def cloturer_table(compte_id: str, restaurant_id: str, table_id: str, force: boo
         # Nouvelle session + PIN et surnom effacés : le groupe suivant repart d'une table
         # « ouverte » et sans nom (les anciens jetons d'adhésion, liés à l'ancien numéro,
         # sont désormais invalides).
+        c.execute("DELETE FROM badges_table WHERE table_id=?", (table_id,))
         c.execute("UPDATE tables SET session_courante=session_courante+1, code_pin=NULL, "
                   "nom_session=NULL, appel=NULL, appel_le=NULL WHERE id=?", (table_id,))
     return ticket
@@ -2289,6 +2290,19 @@ def badge_convive(table_id: str, profil_id: str, nom: str, miens: list[str]) -> 
         c.execute("INSERT INTO badges_table (table_id, session_id, profil_id, convive) VALUES (?,?,?,?)",
                   (table_id, session, profil_id, convive))
     return convive
+
+
+def convives_badges(table_id: str) -> tuple[int, set[str]]:
+    """(session courante, noms en minuscules réservés par un badge à cette table)."""
+    with _conn() as c:
+        session = _session_table(c, table_id)
+        return session, {r[0].lower() for r in c.execute(
+            "SELECT convive FROM badges_table WHERE table_id=? AND session_id=?", (table_id, session))}
+
+
+def oublier_profil_badge(profil_id: str) -> None:
+    with _conn() as c:
+        c.execute("DELETE FROM badges_table WHERE profil_id=?", (profil_id,))
 
 
 def fid_annuler_inscription(client_id: str) -> None:

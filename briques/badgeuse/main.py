@@ -20,7 +20,9 @@ VERSION = "0.1.0"
 app = FastAPI(title="Badgeuse", version=VERSION)
 stockage.initialiser()
 
-_EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,20}$")
+# Une seule adresse : « , ; < > » feraient partir le message vers d'autres destinataires.
+_EMAIL = re.compile(r'^[^@\s,;<>"]{1,64}@[^@\s,;<>"]{1,120}\.[^@\s,;<>"]{2,20}$')
+PLAFOND_ENVOIS = 60   # codes par 10 min, toutes adresses confondues
 _DEMANDES: dict[str, deque] = {}
 
 
@@ -45,7 +47,8 @@ def envoyer_mail(vers: str, sujet: str, corps: str) -> bool:
         r = httpx.post(f"{url}/mail/envoyer", headers={"X-API-Key": cle},
                        json={"a": vers, "sujet": sujet, "corps": corps}, timeout=10)
         r.raise_for_status()
-        return bool(r.json().get("envoye"))
+        j = r.json()
+        return bool(j.get("envoye")) and j.get("mode") == "reel"
     except (httpx.HTTPError, ValueError):
         return False
 
@@ -85,12 +88,15 @@ def demander_code(corps: DemandeCode, _app: str = Depends(application)):
         raise HTTPException(409, "Vous devez accepter que votre profil soit conservé.")
     if not _EMAIL.match(email) or not nom:
         raise HTTPException(422, "Prénom ou e-mail invalide.")
-    maintenant, d = time.time(), _DEMANDES.setdefault(email, deque())
-    while d and d[0] < maintenant - 600:
-        d.popleft()
-    if len(d) >= 3:
-        raise HTTPException(429, "Trop de demandes. Réessayez dans quelques minutes.")
-    d.append(maintenant)
+    maintenant = time.time()
+    files = [(_DEMANDES.setdefault(email, deque()), 3), (_DEMANDES.setdefault("", deque()), PLAFOND_ENVOIS)]
+    for d, maxi in files:
+        while d and d[0] < maintenant - 600:
+            d.popleft()
+        if len(d) >= maxi:
+            raise HTTPException(429, "Trop de demandes. Réessayez dans quelques minutes.")
+    for d, _ in files:
+        d.append(maintenant)
     code = stockage.preparer_code(email, nom)
     if not envoyer_mail(email, "Votre code de badge",
                         f"Votre code de badge est {code} (valable {stockage.CODE_VALIDITE_MIN} min)."):
