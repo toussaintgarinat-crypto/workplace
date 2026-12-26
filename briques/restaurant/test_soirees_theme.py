@@ -2,6 +2,7 @@
 import json
 import pathlib
 import random
+import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -319,3 +320,71 @@ def test_assistant_prepare_et_anime(monkeypatch):
     assert client.post(f"{base}/{s['id']}/terminer", headers=k).json()["statut"] == "terminee"
     assert client.get(base, headers=k).json()["soirees"][0]["titre"] == "Quiz"
     assert client.get(base).status_code == 401
+
+
+# ── Relecture finale ─────────────────────────────────────────────
+def test_lecture_joueur_ne_rejoue_pas_le_schema(monkeypatch):
+    """40 téléphones relisent au même instant : ni schéma ni écriture à chaque lecture."""
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    _etat(c1)
+    vues, ouvrir = [], sqlite3.connect
+
+    def _espion(*a, **k):
+        c = ouvrir(*a, **k)
+        c.set_trace_callback(vues.append)
+        return c
+    monkeypatch.setattr(sqlite3, "connect", _espion)
+    assert _etat(c1).status_code == 200
+    mots = {v.split()[0].upper() for v in vues if v.strip()}
+    assert not mots & {"CREATE", "ALTER", "DELETE", "UPDATE", "INSERT"}, mots
+
+
+def test_nom_joueur_borne():
+    h, rid, sid, (c1, _), _t = _soiree("individuel")
+    a = client.post(f"/t/{c1}/soiree/rejoindre", json={"nom": "x" * 100_000}).json()
+    assert len(a["nom"]) == 40
+
+
+def test_ia_n_efface_pas_une_correction_faite_pendant_qu_elle_ecrit(monkeypatch):
+    monkeypatch.setenv("RESTAURANT_KEY", "cle-service")
+    h, rid, sid, *_ = _soiree(lancer=False)
+
+    async def _lente(*_a, **_k):
+        ss.remplacer_questions(rid, sid, [_q("Corrigée ?", 0)])
+        return json.dumps([{**_q("Neuve ?", 0), "reference": "m"}])
+    monkeypatch.setattr(carte_ia, "_completer", _lente)
+    r = client.post(f"/service/restaurants/{rid}/soirees/{sid}/proposer",
+                    headers={"X-API-Key": "cle-service"}, json={"nombre": 1})
+    assert [q["texte"] for q in r.json()["questions"]] == ["Corrigée ?", "Neuve ?"]
+
+
+def test_page_perimee_n_ecrase_pas_les_questions():
+    h, rid, sid, *_ = _soiree(lancer=False)
+    url = f"/restaurants/{rid}/soirees/{sid}"
+    vieille = client.get(url, headers=h).json()["version"]
+    assert client.put(url + "/questions", headers=h, json={"version": vieille, "questions": [_q("A ?", 0)]}
+                      ).status_code == 200
+    r = client.put(url + "/questions", headers=h, json={"version": vieille, "questions": []})
+    assert r.status_code == 409
+    assert [q["texte"] for q in client.get(url, headers=h).json()["questions"]] == ["A ?"]
+
+
+def test_soiree_oubliee_note_la_question_ouverte_et_date_sa_fin():
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    _rep(c1, 1, 1)
+    _recule(sid, "lancee_le", hours=30)
+    assert ss.en_cours(rid) is None
+    assert ss.classement(sid)[0]["score"] == 1
+    assert ss.derniere_terminee(rid) is None          # pas de « classement d'hier » au premier client
+
+
+def test_score_retrouve_pendant_la_question_suivante():
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    _rep(c1, 1, 1)
+    _anime(h, rid, sid, "reveler", 1)
+    _anime(h, rid, sid, "suivante", 1)
+    e = _etat(c1).json()["soiree"]                     # téléphone rechargé
+    assert e["moi"]["score"] == 1 and e["classement"] == []

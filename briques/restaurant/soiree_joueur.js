@@ -6,12 +6,12 @@
       prenom:"Prénom ou surnom", visible:"Ce nom sera visible de toute la salle.", rejoindre:"Rejoindre",
       attente:"La soirée va commencer…", equipe:"Vous jouez en équipe", note:"Réponse enregistrée, modifiable jusqu'à la fermeture.",
       ferme:"Réponses fermées", juste:"Bravo !", rate:"Raté", sans:"Pas de réponse", suite:"Question suivante dans un instant…",
-      fin:"Classement final", table:"Table", erreur:"Impossible d'envoyer. Réessayez." },
+      fin:"Classement final", table:"Table", points:"Points", erreur:"Impossible d'envoyer. Réessayez." },
     en:{ en_cours:"Theme night on", jouer:"Play", voir:"See the ranking", fermer:"Back to the menu",
       prenom:"First name or nickname", visible:"This name will be visible to the whole room.", rejoindre:"Join",
       attente:"The game is about to start…", equipe:"You play as a team", note:"Answer saved, you can change it until it closes.",
       ferme:"Answers closed", juste:"Well done!", rate:"Missed", sans:"No answer", suite:"Next question in a moment…",
-      fin:"Final ranking", table:"Table", erreur:"Could not send. Try again." } };
+      fin:"Final ranking", table:"Table", points:"Points", erreur:"Could not send. Try again." } };
   const T = k => (TXT[lang] || TXT.fr)[k];
   let s = null, ouvert = false, message = '';
 
@@ -76,6 +76,7 @@
         <p class="sous">${T('visible')}</p><button id="soiree-rejoindre">${T('rejoindre')}</button>`;
     }
     const qui = s.mode === 'table' ? `<div class="sous">${T('equipe')} « ${esc(s.moi.nom)} »</div>` : `<div class="sous">${esc(s.moi.nom)}</div>`;
+    const points = s.moi.score === null ? '' : `<div class="sous">${T('points')} : ${s.moi.score}</div>`;
     if(!s.question) return `${qui}<p>${T('attente')}</p>`;
     const revele = s.phase === 'revelee';
     const boutons = s.question.choix.map((c, i) => {
@@ -86,7 +87,7 @@
     const bilan = revele
       ? `<p><b>${s.moi.choix === null ? T('sans') : s.moi.choix === s.bonne ? T('juste') : T('rate')}</b> — ${T('suite')}</p>${liste()}`
       : s.moi.choix !== null ? `<p class="sous">${T('note')}</p>` : '';
-    return `${qui}<h2>${s.question_no}/${s.total} · ${esc(s.question.texte)}</h2>${boutons}${bilan}`;
+    return `${qui}${points}<h2>${s.question_no}/${s.total} · ${esc(s.question.texte)}</h2>${boutons}${bilan}`;
   }
 
   function rendre(){

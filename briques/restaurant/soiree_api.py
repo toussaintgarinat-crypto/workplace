@@ -5,7 +5,9 @@ Les JOUEURS passent par le code de table ; la bonne réponse ne sort qu'après l
 la référence du morceau jamais."""
 from __future__ import annotations
 
+import hashlib
 import hmac
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -28,6 +30,7 @@ class SoireeIn(BaseModel):
 
 class QuestionsIn(BaseModel):
     questions: list[dict] = []
+    version: Optional[str] = None      # celle lue par la page : refus si ça a changé ailleurs
 
 
 class ProposerIn(BaseModel):
@@ -61,16 +64,25 @@ def lire_soiree(rid: str, sid: str) -> dict:
     return s
 
 
+def _version(questions: list[dict]) -> str:
+    champs = [[q["texte"], q["choix"], q["bonne"], q["reference"]] for q in questions]
+    return hashlib.sha256(json.dumps(champs).encode()).hexdigest()[:16]
+
+
 def detail(rid: str, sid: str) -> dict:
     """Vue de l'ANIMATEUR : réponses et références comprises."""
     s = lire_soiree(rid, sid)
     s["nb_reponses"] = ss.nb_reponses(sid, s["question_no"])
     s["classement"] = ss.classement(sid)
+    s["version"] = _version(s["questions"])
     return s
 
 
-def enregistrer_questions(rid: str, sid: str, brutes: list) -> dict:
+def enregistrer_questions(rid: str, sid: str, brutes: list, version: Optional[str] = None) -> dict:
     s = lire_soiree(rid, sid)
+    if version is not None and version != _version(s["questions"]):
+        raise HTTPException(409, "Les questions ont changé ailleurs (assistant ou autre écran) : "
+                                 "revenez à la liste et rouvrez la soirée.")
     propres = [d.question_propre(q, s["blindtest"]) for q in brutes]
     if len(brutes) > 50 or not all(propres):
         numero = next((n for n, q in enumerate(propres, 1) if not q), 51)
@@ -78,7 +90,7 @@ def enregistrer_questions(rid: str, sid: str, brutes: list) -> dict:
                                  + (", et le morceau à lancer." if s["blindtest"] else "."))
     if not ss.remplacer_questions(rid, sid, propres):
         raise HTTPException(409, "Cette soirée a déjà été lancée.")
-    return lire_soiree(rid, sid)
+    return detail(rid, sid)
 
 
 def _lancer(rid: str, sid: str) -> None:
@@ -151,7 +163,7 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
     @r.put(base + "/{sid}/questions")
     def questions(sid: str, corps: QuestionsIn, restaurant_id: str, compte_id: str = Depends(compte_actuel)):
         rid = mien(compte_id, restaurant_id)
-        return enregistrer_questions(rid, sid, corps.questions)
+        return enregistrer_questions(rid, sid, corps.questions, corps.version)
 
     @r.post(base + "/{sid}/proposer")
     async def proposer(sid: str, corps: ProposerIn, restaurant_id: str,
@@ -209,8 +221,9 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
         if s["statut"] != "brouillon":
             raise HTTPException(409, "Cette soirée a déjà été lancée.")
         prop = await soiree_ia.proposer(s["theme"], s["blindtest"], corps.nombre)
-        if prop["questions"]:
-            s = enregistrer_questions(rid, sid, (s["questions"] + prop["questions"])[:50])
+        if prop["questions"] and not ss.ajouter_questions(rid, sid, prop["questions"]):
+            raise HTTPException(409, "Cette soirée a déjà été lancée.")
+        s = lire_soiree(rid, sid)          # relu APRÈS l'IA : une correction faite entre-temps reste
         return {"nb_questions": len(s["questions"]), "questions": s["questions"], "note": prop["note"]}
 
     def _route_animer(action: str):
@@ -242,14 +255,15 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
         q = s["questions"][no - 1] if no and not finie else None
         p = (ss.participant(s["id"], cle=t["id"]) if s["mode"] == "table"
              else _joueur(s["id"], x_joueur))
-        classement = ss.classement(s["id"]) if (revelee or finie) else []
+        scores = ss.classement(s["id"])          # seules les questions révélées sont notées
+        classement = scores if (revelee or finie) else []
         vue = {"id": s["id"], "titre": s["titre"], "mode": s["mode"], "statut": s["statut"],
                "phase": s["phase"], "question_no": no, "total": len(s["questions"]),
                "question": {"texte": q["texte"], "choix": q["choix"]} if q else None,
                "moi": {"rejoint": bool(p), "nom": p["nom"] if p else (
                            _nom_tablee(t) if s["mode"] == "table" else ""),
                        "choix": ss.reponse(p["id"], no) if p else None,
-                       "score": next((x["score"] for x in classement if p and x["id"] == p["id"]), None)},
+                       "score": next((x["score"] for x in scores if p and x["id"] == p["id"]), None)},
                "classement": [{"nom": x["nom"], "table_numero": x["table_numero"], "score": x["score"],
                                "rang": x["rang"], "moi": bool(p and x["id"] == p["id"])}
                               for x in classement]}
@@ -269,7 +283,7 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
         if not p:
             limiter(request, "soiree", 200)          # toute la salle partage l'IP du Wi-Fi
             exige_adhesion(t, x_table_session)
-            nom = domaine.Convive.normaliser(corps.nom)
+            nom = domaine.Convive.normaliser(corps.nom)[:40].strip()
             session, reserves = stockage.convives_badges(t["id"])
             if nom.lower() in reserves and x_badge_convive != cle_convive(t["id"], session, nom):
                 raise HTTPException(409, f"« {nom} » est déjà pris par un badge à cette table : "

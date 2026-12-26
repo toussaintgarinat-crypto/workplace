@@ -11,6 +11,11 @@ import stockage
 
 def _conn() -> sqlite3.Connection:
     c = stockage._conn()
+    stockage._une_fois(c, "soirees", _preparer_schema)
+    return c
+
+
+def _preparer_schema(c: sqlite3.Connection) -> None:
     c.executescript(
         """
         CREATE TABLE IF NOT EXISTS soirees (
@@ -34,7 +39,6 @@ def _conn() -> sqlite3.Connection:
             PRIMARY KEY (participant_id, question_no));
         """
     )
-    return c
 
 
 def _il_y_a(**delta) -> str:
@@ -42,12 +46,19 @@ def _il_y_a(**delta) -> str:
 
 
 def _menage(c, rid: str) -> None:
-    """Fait à la lecture : clôt les soirées oubliées, efface celles de plus de 12 mois."""
-    c.execute("UPDATE soirees SET statut='terminee', terminee_le=? "
-              "WHERE restaurant_id=? AND statut='en_cours' AND lancee_le < ?",
-              (stockage._maintenant(), rid, _il_y_a(hours=d.EXPIRATION_H)))
-    c.execute("DELETE FROM soirees WHERE restaurant_id=? AND COALESCE(terminee_le, cree_le) < ?",
-              (rid, _il_y_a(days=d.CONSERVATION_J)))
+    """Fait à la lecture : clôt les soirées oubliées, efface celles de plus de 12 mois. On LIT
+    d'abord : les téléphones passent ici en rafale et ne doivent pas écrire."""
+    for r in c.execute("SELECT * FROM soirees WHERE restaurant_id=? AND statut='en_cours' AND lancee_le < ?",
+                       (rid, _il_y_a(hours=d.EXPIRATION_H))).fetchall():
+        if r["phase"] == "ouverte":
+            _noter(c, r["id"], r["question_no"])
+        fin = datetime.fromisoformat(r["lancee_le"]) + timedelta(hours=d.EXPIRATION_H)
+        c.execute("UPDATE soirees SET statut='terminee', phase='revelee', terminee_le=? WHERE id=?",
+                  (fin.isoformat(), r["id"]))
+    vieilles = (rid, _il_y_a(days=d.CONSERVATION_J))
+    condition = "restaurant_id=? AND COALESCE(terminee_le, cree_le) < ?"
+    if c.execute(f"SELECT 1 FROM soirees WHERE {condition}", vieilles).fetchone():
+        c.execute(f"DELETE FROM soirees WHERE {condition}", vieilles)
 
 
 def _soiree(r) -> dict:
@@ -101,6 +112,22 @@ def remplacer_questions(rid: str, sid: str, questions: list[dict]) -> bool:
             "VALUES (?,?,?,?,?,?)",
             [(sid, n, q["texte"], json.dumps(q["choix"], ensure_ascii=False), q["bonne"], q["reference"])
              for n, q in enumerate(questions, 1)])
+    return True
+
+
+def ajouter_questions(rid: str, sid: str, questions: list[dict], maxi: int = 50) -> bool:
+    """Ajoute à la FIN du brouillon tel qu'il est maintenant (False s'il a été lancé)."""
+    with _conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = _une(c, rid, sid)
+        if not r or r["statut"] != "brouillon":
+            return False
+        n = c.execute("SELECT COUNT(*) FROM soiree_questions WHERE soiree_id=?", (sid,)).fetchone()[0]
+        c.executemany(
+            "INSERT INTO soiree_questions (soiree_id, numero, texte, choix, bonne, reference) "
+            "VALUES (?,?,?,?,?,?)",
+            [(sid, i, q["texte"], json.dumps(q["choix"], ensure_ascii=False), q["bonne"], q["reference"])
+             for i, q in enumerate(questions[:max(0, maxi - n)], n + 1)])
     return True
 
 

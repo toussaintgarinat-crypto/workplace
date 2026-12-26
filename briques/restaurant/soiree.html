@@ -18,7 +18,7 @@
   .carte { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:12px 14px; margin:10px 0; }
   .ligne { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
   .choix { display:flex; gap:8px; align-items:center; } .choix input[type=radio] { width:auto; flex:none; }
-  .doux { color:var(--doux); font-size:.9rem; } .err { color:#fbbf24; min-height:1.2em; }
+  .doux { color:var(--doux); font-size:.9rem; } .err { color:#fbbf24; position:sticky; top:0; z-index:5; background:var(--bg); } .err:not(:empty) { padding:10px 0; }
   .ref { font-size:1.5rem; font-weight:800; border:2px dashed #fbbf24; border-radius:12px; padding:12px; margin:10px 0; }
   .bon { border-color:#34d399; }
   li { padding:4px 0; }
@@ -34,7 +34,7 @@ const T = { fr:{ titre:"Soirées à thème", retour:"← Liste", nouvelle:"Nouve
     proposer:"✨ Proposer des questions", attente:"L'assistant écrit…", ajouter:"+ Ajouter une question", enreg:"Enregistrer", enregistre:"Enregistré.",
     question:"Question", choix:"Choix", ref:"Morceau à lancer", lancer:"▶ Lancer la soirée", suivante:"Question suivante ▶", premiere:"Première question ▶",
     reveler:"Fermer et révéler", terminer:"Terminer la soirée", conf_fin:"Terminer la soirée maintenant ?", reponses:"réponse(s)", salle:"Les joueurs rejoignent avec le QR de leur table.",
-    ecran:"🖥 Grand écran", derniere:"Afficher le classement final ▶", table:"Table", a_lancer:"Morceau à lancer", pas:"Connectez-vous.", prenom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Nom ou code incorrect.", quitte:"Des modifications ne sont pas enregistrées. Quitter ?" },
+    ecran:"🖥 Grand écran", derniere:"Afficher le classement final ▶", table:"Table", a_lancer:"Morceau à lancer", pas:"Connectez-vous.", reseau:"Réseau indisponible. Réessayez.", prenom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Nom ou code incorrect.", quitte:"Des modifications ne sont pas enregistrées. Quitter ?" },
   en:{ titre:"Theme nights", retour:"← List", nouvelle:"New night", nom:"Title (e.g. 80s night)", theme:"Theme for the assistant (e.g. 80s hits)",
     m_table:"One answer per table", m_individuel:"Everyone plays", blind:"Music quiz (you play the clips)", creer:"Create",
     sacem:"A theme night must be declared to the music rights society, separately from background music.",
@@ -42,7 +42,7 @@ const T = { fr:{ titre:"Soirées à thème", retour:"← Liste", nouvelle:"Nouve
     proposer:"✨ Suggest questions", attente:"The assistant is writing…", ajouter:"+ Add a question", enreg:"Save", enregistre:"Saved.",
     question:"Question", choix:"Choice", ref:"Track to play", lancer:"▶ Start the night", suivante:"Next question ▶", premiere:"First question ▶",
     reveler:"Close and reveal", terminer:"End the night", conf_fin:"End the night now?", reponses:"answer(s)", salle:"Players join with their table's QR code.",
-    ecran:"🖥 Big screen", derniere:"Show the final ranking ▶", table:"Table", a_lancer:"Track to play", pas:"Please sign in.", prenom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", quitte:"Unsaved changes. Leave?" } };
+    ecran:"🖥 Big screen", derniere:"Show the final ranking ▶", table:"Table", a_lancer:"Track to play", pas:"Please sign in.", reseau:"Network unavailable. Try again.", prenom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", quitte:"Unsaved changes. Leave?" } };
 const lang = localStorage.getItem('resto_lang') === 'en' ? 'en' : 'fr'; const t = k => T[lang][k];
 const resto = new URLSearchParams(location.search).get('resto') || localStorage.getItem('resto_actif') || '';
 let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
@@ -55,8 +55,10 @@ let courante = null, brouillon = null, sale = false, tableCode = '';
 
 async function api(chemin, methode='GET', corps){
   $('#err').textContent = '';
-  const r = await fetch(chemin, {method:methode, headers:{'Content-Type':'application/json', Authorization:'Bearer '+session},
-    body:corps ? JSON.stringify(corps) : undefined});
+  let r;
+  try{ r = await fetch(chemin, {method:methode, headers:{'Content-Type':'application/json', Authorization:'Bearer '+session},
+    body:corps ? JSON.stringify(corps) : undefined}); }
+  catch(e){ $('#err').textContent = t('reseau'); throw 0; }
   const d = await r.json().catch(() => ({}));
   if(r.status === 401){ localStorage.removeItem('resto_equipe'); formulaire(); throw 0; }
   if(!r.ok){ $('#err').textContent = typeof d.detail === 'string' ? d.detail : r.status; throw 0; }
@@ -128,9 +130,10 @@ function preparation(){
       brouillon.push(...r.questions); sale = sale || r.questions.length > 0; preparation(); $('#err').textContent = r.note; }
     catch(e){ b.disabled = false; b.textContent = t('proposer'); }
   };
-  const enregistrer = async () => { await api(`${base}/${s.id}/questions`, 'PUT', {questions:brouillon}); sale = false; };
+  const enregistrer = async () => { courante = await api(`${base}/${s.id}/questions`, 'PUT', {version:courante.version, questions:brouillon}); sale = false; };
   $('#p-enreg').onclick = async () => { await enregistrer(); $('#err').textContent = t('enregistre'); };
-  $('#p-lancer').onclick = async () => { await enregistrer(); courante = await api(`${base}/${s.id}/lancer`, 'POST'); brouillon = null; rendre(); };
+  $('#p-lancer').onclick = async () => { if(sale) await enregistrer();   // page non touchée : ne rien réécrire
+    courante = await api(`${base}/${s.id}/lancer`, 'POST'); brouillon = null; rendre(); };
 }
 
 // ── Animation ──
@@ -156,7 +159,8 @@ function animation(){
     if(a === 'terminer' && !confirm(t('conf_fin'))) return;
     b.disabled = true;
     try{ courante = await api(`${base}/${s.id}/${a}`, 'POST', ['suivante','reveler'].includes(a) ? {question_no:n} : undefined); rendre(); }
-    catch(e){ const m = $('#err').textContent; await ouvrir(s.id); $('#err').textContent = m; }
+    catch(e){ const m = $('#err').textContent; try{ await ouvrir(s.id); }catch(_){} $('#err').textContent = m; }
+    finally{ b.disabled = false; }
   });
 }
 
