@@ -373,7 +373,7 @@ async def traiter(reseau: str, entrant, *, envoyer: bool = True,
         return {"ok": True, "raison": "code_non_traite"}
 
     # Pas d'historique croisé dans une entreprise : seulement le fil de ce bot.
-    historique = (conversations.charger_recent(reseau, entrant.id_externe) if entreprise else
+    historique = (conversations.charger_entreprise(reseau, entrant.id_externe) if entreprise else
                   await _historique_pour(reseau, entrant.id_externe, corr.get("utilisateur")))
     messages = _construire(identite, entrant, corr, historique)
 

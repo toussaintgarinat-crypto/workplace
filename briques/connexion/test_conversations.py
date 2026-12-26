@@ -36,22 +36,26 @@ def test_effacer():
     assert C.charger("telegram", "z") == []
 
 
-def test_dans_une_entreprise_seuls_les_derniers_echanges_sont_relus(monkeypatch):
-    for i in range(10):
-        C.ajouter("telegram-e", "u", "user", str(i))
-    fil = C.charger_recent("telegram-e", "u")
-    assert [m["content"] for m in fil] == ["4", "5", "6", "7", "8", "9"]
-    assert set(fil[0]) == {"role", "content"} == set(C.charger("telegram-e", "u")[0])
+def test_en_entreprise_toutes_mes_demandes_et_les_derniers_echanges():
+    for i in range(30):
+        C.ajouter("telegram-e", "u", "user", f"demande {i}")
+        C.ajouter("telegram-e", "u", "assistant", f"reponse {i}")
+    note, *recents = C.charger_entreprise("telegram-e", "u")
+    assert [m["content"] for m in recents][-2:] == ["demande 29", "reponse 29"] and len(recents) == 6
+    assert set(recents[0]) == {"role", "content"} and note["role"] == "system"
+    assert "demande 0\n" in note["content"] and "demande 26" in note["content"]
+    assert "reponse" not in note["content"]  # mes anciennes réponses ne sont pas recopiées
+    assert len(C.charger("telegram-e", "u")) == 40  # les autres surfaces ne changent pas
 
 
-def test_apres_une_pause_rien_n_est_relu(monkeypatch):
+def test_apres_une_pause_seules_les_demandes_restent(monkeypatch):
+    C.ajouter("telegram-p", "u", "user", "le devis de Léa")
     C.ajouter("telegram-p", "u", "assistant", "il n'y a pas de pôle Finance")
     plus_tard = C.time.time() + C.PAUSE_S + 1
     monkeypatch.setattr(C.time, "time", lambda: plus_tard)
-    assert C.charger_recent("telegram-p", "u") == []
-    assert len(C.charger("telegram-p", "u")) == 1  # conservé, seulement plus relu
+    (note,) = C.charger_entreprise("telegram-p", "u")
+    assert "le devis de Léa" in note["content"] and "Finance" not in note["content"].split("\n- ")[1]
 
 
-def test_les_anciens_messages_sans_date_ne_sont_plus_relus():
-    C.stockage.ecrire_json(C._nom("telegram-v", "u"), {"messages": [{"role": "user", "content": "vieux"}]})
-    assert C.charger_recent("telegram-v", "u") == []
+def test_sans_historique_rien():
+    assert C.charger_entreprise("telegram-n", "u") == []
