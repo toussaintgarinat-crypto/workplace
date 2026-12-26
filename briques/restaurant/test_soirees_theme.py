@@ -1,9 +1,13 @@
 """S292 — soirées à thème entre tables."""
+import json
+import random
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
+import carte_ia
 import main
 import soiree_domaine as d
 import soiree_stockage as ss
@@ -233,3 +237,44 @@ def test_une_seule_en_cours():
     assert client.post(f"{base}/{s2['id']}/lancer", headers=h).status_code == 409   # une autre en cours
     assert client.put(f"{base}/{sid}/questions", headers=h,
                       json={"questions": [_q("?", 0)]}).status_code == 409
+
+
+# ── Questions proposées par l'IA ─────────────────────────────────
+def _ia(monkeypatch, reponse):
+    async def _f(*_a, **_k):
+        if isinstance(reponse, Exception):
+            raise reponse
+        return reponse
+    monkeypatch.setattr(carte_ia, "_completer", _f)
+
+
+def _proposer(h, rid, sid, nombre=20):
+    return client.post(f"/restaurants/{rid}/soirees/{sid}/proposer", headers=h, json={"nombre": nombre})
+
+
+def test_ia_choix_melanges(monkeypatch):
+    h, rid, sid, *_ = _soiree(lancer=False)
+    _ia(monkeypatch, json.dumps([{"texte": f"Q{i} ?", "choix": ["vrai", "b", "c", "d"], "bonne": 0,
+                                  "reference": "morceau"} for i in range(20)]))
+    random.seed(1)
+    qs = _proposer(h, rid, sid).json()["questions"]
+    assert len(qs) == 20 and all(q["choix"][q["bonne"]] == "vrai" for q in qs)
+    assert {q["bonne"] for q in qs} != {0}
+    # Rien n'est enregistré : le patron relit d'abord.
+    assert client.get(f"/restaurants/{rid}/soirees/{sid}", headers=h).json()["questions"][0]["texte"] == "Un ?"
+
+
+def test_ia_entrees_invalides_ecartees(monkeypatch):
+    h, rid, sid, *_ = _soiree(lancer=False)
+    bon = {"texte": "Ok ?", "choix": ["a", "b", "c", "d"], "bonne": 1, "reference": "r"}
+    _ia(monkeypatch, "Voici : " + json.dumps([bon, {**bon, "choix": ["a", "a", "c", "d"]},
+                                               {**bon, "reference": ""}]))
+    assert [q["texte"] for q in _proposer(h, rid, sid).json()["questions"]] == ["Ok ?"]
+
+
+@pytest.mark.parametrize("reponse", [RuntimeError("gateway down"), "désolé, pas de JSON"])
+def test_ia_en_panne(monkeypatch, reponse):
+    h, rid, sid, *_ = _soiree(lancer=False)
+    _ia(monkeypatch, reponse)
+    r = _proposer(h, rid, sid)
+    assert r.status_code == 200 and r.json()["questions"] == [] and r.json()["note"]

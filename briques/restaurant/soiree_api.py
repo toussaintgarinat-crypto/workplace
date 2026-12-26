@@ -14,6 +14,7 @@ from pydantic import BaseModel
 import auth
 import domaine
 import soiree_domaine as d
+import soiree_ia
 import soiree_stockage as ss
 import stockage
 
@@ -27,6 +28,10 @@ class SoireeIn(BaseModel):
 
 class QuestionsIn(BaseModel):
     questions: list[dict] = []
+
+
+class ProposerIn(BaseModel):
+    nombre: int = 10
 
 
 class NumeroIn(BaseModel):
@@ -147,6 +152,12 @@ def creer_routeur(*, compte_actuel, exige_resto, table_par_code, exige_adhesion,
     def questions(sid: str, corps: QuestionsIn, restaurant_id: str, compte_id: str = Depends(compte_actuel)):
         rid = mien(compte_id, restaurant_id)
         return enregistrer_questions(rid, sid, corps.questions)
+
+    @r.post(base + "/{sid}/proposer")
+    async def proposer(sid: str, corps: ProposerIn, restaurant_id: str,
+                       compte_id: str = Depends(compte_actuel)):
+        s = lire_soiree(mien(compte_id, restaurant_id), sid)
+        return await soiree_ia.proposer(s["theme"], s["blindtest"], corps.nombre)
 
     @r.delete(base + "/{sid}")
     def supprimer(sid: str, restaurant_id: str, compte_id: str = Depends(compte_actuel)):
