@@ -55,3 +55,181 @@ def test_soiree_oubliee_et_purge():
     assert ss.lire(rid, s["id"])["statut"] == "terminee"
     _recule(s["id"], "terminee_le", days=366)
     assert ss.lister(rid) == []
+
+
+# ── Jouer ────────────────────────────────────────────────────────
+def _h(s):
+    return {"Authorization": f"Bearer {s}"}
+
+
+def _table(h, rid, numero="1"):
+    return client.post(f"/restaurants/{rid}/tables", headers=h, json={"numero": numero}).json()
+
+
+def _q(texte, bonne, reference="Bande-originale-secrete"):
+    return {"texte": texte, "choix": ["Alpha", "Bravo", "Charlie", "Delta"], "bonne": bonne,
+            "reference": reference}
+
+
+def _soiree(mode="table", lancer=True, tables=2):
+    """(entêtes patron, restaurant, id soirée, codes des tables, tables)."""
+    session, rid = _resto()
+    h = _h(session)
+    tt = [_table(h, rid, str(n)) for n in range(1, tables + 1)]
+    base = f"/restaurants/{rid}/soirees"
+    s = client.post(base, headers=h, json={"titre": "Années 80", "theme": "années 80",
+                                           "mode": mode, "blindtest": True}).json()
+    r = client.put(f"{base}/{s['id']}/questions", headers=h,
+                   json={"questions": [_q("Un ?", 1), _q("Deux ?", 2)]})
+    assert r.status_code == 200, r.text
+    if lancer:
+        assert client.post(f"{base}/{s['id']}/lancer", headers=h).status_code == 200
+    return h, rid, s["id"], [t["code"] for t in tt], tt
+
+
+def _anime(h, rid, sid, action, no=None):
+    return client.post(f"/restaurants/{rid}/soirees/{sid}/{action}", headers=h,
+                       json=None if no is None else {"question_no": no})
+
+
+def _rep(code, no, choix, **entetes):
+    return client.post(f"/t/{code}/soiree/repondre", headers=entetes, json={"question_no": no, "choix": choix})
+
+
+def _etat(code, **entetes):
+    return client.get(f"/t/{code}/soiree", headers=entetes)
+
+
+def test_partie_mode_table():
+    h, rid, sid, (c1, c2), (t1, _) = _soiree()
+    client.post(f"/t/{c1}/nommer", json={"nom": "Les Gloutons"})
+    assert _anime(h, rid, sid, "suivante", 0).status_code == 200
+    assert _rep(c1, 1, 0).status_code == 200
+    assert _rep(c1, 1, 1).status_code == 200            # la dernière compte
+    assert _rep(c2, 1, 3).status_code == 200
+    assert _anime(h, rid, sid, "reveler", 1).status_code == 200
+    # La table 1 clôture son addition en pleine soirée.
+    plat = client.post(f"/restaurants/{rid}/plats", headers=h, json={"nom": "Eau", "prix_cents": 0}).json()
+    client.post(f"/t/{c1}/commander", json={"convive": "Léa", "plats": [{"plat_id": plat["id"], "quantite": 1}]})
+    client.post(f"/restaurants/{rid}/tables/{t1['id']}/cloturer", headers=h, json={})
+    assert client.get(f"/t/{c1}").json()["nom_session"] == ""
+    assert _anime(h, rid, sid, "suivante", 1).status_code == 200
+    assert _rep(c1, 2, 2).status_code == 200
+    assert _anime(h, rid, sid, "reveler", 2).status_code == 200
+    assert _anime(h, rid, sid, "suivante", 2).status_code == 200      # après la dernière
+    e = _etat(c1).json()["soiree"]
+    assert e["statut"] == "terminee"
+    assert [(x["nom"], x["score"], x["moi"]) for x in e["classement"]] == \
+        [("Les Gloutons", 2, True), ("Table 2", 0, False)]
+
+
+def test_rien_ne_fuit_avant_revelation():
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    r = _etat(c1)
+    assert r.json()["soiree"]["question"]["choix"][0] == "Alpha"
+    for secret in ('"bonne"', "reference", "Bande-originale-secrete"):
+        assert secret not in r.text
+    _anime(h, rid, sid, "reveler", 1)
+    r = _etat(c1)
+    assert r.json()["soiree"]["bonne"] == 1
+    assert "Bande-originale-secrete" not in r.text and "reference" not in r.text
+
+
+def test_double_appui_suivante():
+    h, rid, sid, *_ = _soiree()
+    assert _anime(h, rid, sid, "suivante", 0).status_code == 200
+    assert _anime(h, rid, sid, "suivante", 0).status_code == 409
+    assert _anime(h, rid, sid, "suivante", 1).status_code == 409      # pas encore révélée
+    assert client.get(f"/restaurants/{rid}/soirees/{sid}", headers=h).json()["question_no"] == 1
+
+
+def test_reponse_apres_revelation_409():
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    assert _rep(c1, 2, 0).status_code == 409
+    _anime(h, rid, sid, "reveler", 1)
+    assert _rep(c1, 1, 1).status_code == 409
+
+
+def test_terminer_note_la_question_ouverte():
+    h, rid, sid, (c1, _), _t = _soiree()
+    _anime(h, rid, sid, "suivante", 0)
+    _rep(c1, 1, 1)
+    assert _anime(h, rid, sid, "terminer").status_code == 200
+    assert _etat(c1).json()["soiree"]["classement"][0]["score"] == 1
+
+
+def test_individuel_noms_et_jetons(monkeypatch):
+    h, rid, sid, (c1, c2), (t1, _) = _soiree("individuel")
+    a = client.post(f"/t/{c1}/soiree/rejoindre", json={"nom": "Sam"}).json()
+    b = client.post(f"/t/{c2}/soiree/rejoindre", json={"nom": "sam"}).json()
+    assert (a["nom"], b["nom"]) == ("Sam", "sam 2")
+    again = client.post(f"/t/{c1}/soiree/rejoindre", headers={"X-Joueur": a["joueur"]},
+                        json={"nom": "Autre"}).json()
+    assert again == a
+    _anime(h, rid, sid, "suivante", 0)
+    assert _rep(c1, 1, 1).status_code == 401
+    assert _rep(c1, 1, 1, **{"X-Joueur": a["joueur"][:-2] + "zz"}).status_code == 401
+    assert _rep(c1, 1, 1, **{"X-Joueur": a["joueur"]}).status_code == 200
+    assert _etat(c1, **{"X-Joueur": a["joueur"]}).json()["soiree"]["moi"]["choix"] == 1
+    assert _etat(c2, **{"X-Joueur": b["joueur"]}).json()["soiree"]["moi"]["choix"] is None
+    monkeypatch.setattr(stockage, "convives_badges", lambda _t: (1, {"zoé"}))
+    r = client.post(f"/t/{c1}/soiree/rejoindre", json={"nom": "Zoé"})
+    assert r.status_code == 409
+    cle = main._cle_convive(t1["id"], 1, "Zoé")
+    r = client.post(f"/t/{c1}/soiree/rejoindre", headers={"X-Badge-Convive": cle}, json={"nom": "Zoé"})
+    assert r.status_code == 200
+
+
+def test_pin_requis():
+    h, rid, sid, (c1, _), (t1, _b) = _soiree("table")
+    assert client.patch(f"/restaurants/{rid}", headers=h, json={"pin_requis": True}).status_code == 200
+    _anime(h, rid, sid, "suivante", 0)
+    assert _rep(c1, 1, 0).status_code == 403
+
+    h, rid, sid, (c1, _), (t1, _b) = _soiree("individuel")
+    client.patch(f"/restaurants/{rid}", headers=h, json={"pin_requis": True})
+    assert client.post(f"/t/{c1}/soiree/rejoindre", json={"nom": "Sam"}).status_code == 403
+    jeton = client.post(f"/t/{c1}/demarrer", json={}).json()["jeton"]
+    a = client.post(f"/t/{c1}/soiree/rejoindre", headers={"X-Table-Session": jeton}, json={"nom": "Sam"}).json()
+    client.post(f"/restaurants/{rid}/tables/{t1['id']}/cloturer", headers=h, json={})
+    _anime(h, rid, sid, "suivante", 0)
+    assert _rep(c1, 1, 1, **{"X-Joueur": a["joueur"]}).status_code == 200
+
+
+def _equipier(h, rid, role):
+    nom = f"{role}-{uuid.uuid4().hex[:4]}"
+    cree = client.post(f"/restaurants/{rid}/equipe", headers=h,
+                       json={"nom": nom, "role": role, "code": "482913"})
+    assert cree.status_code in (200, 201), cree.text
+    r = client.post("/auth/equipe", json={"restaurant_id": rid, "nom": nom, "code": "482913"}).json()
+    assert "session" in r, r
+    return _h(r["session"])
+
+
+def test_droits():
+    h, rid, sid, *_ = _soiree(lancer=False)
+    serveur, cuisto = _equipier(h, rid, "serveur"), _equipier(h, rid, "cuisinier")
+    base = f"/restaurants/{rid}/soirees"
+    assert client.get(base, headers=serveur).status_code == 200
+    assert _anime(serveur, rid, sid, "lancer").status_code == 200
+    assert _anime(serveur, rid, sid, "suivante", 0).status_code == 200
+    corps = {"titre": "X", "theme": "x", "mode": "table", "blindtest": False}
+    assert client.post(base, headers=serveur, json=corps).status_code == 403
+    assert client.get(base, headers=cuisto).status_code == 403
+    autre = _h(_resto()[0])
+    assert client.get(f"{base}/{sid}", headers=autre).status_code == 404
+    assert _anime(autre, rid, sid, "terminer").status_code == 404
+
+
+def test_une_seule_en_cours():
+    h, rid, sid, *_ = _soiree()
+    base = f"/restaurants/{rid}/soirees"
+    s2 = client.post(base, headers=h, json={"titre": "Deux", "theme": "x", "mode": "table",
+                                            "blindtest": False}).json()
+    assert client.post(f"{base}/{s2['id']}/lancer", headers=h).status_code == 409   # sans question
+    client.put(f"{base}/{s2['id']}/questions", headers=h, json={"questions": [_q("?", 0, "")]})
+    assert client.post(f"{base}/{s2['id']}/lancer", headers=h).status_code == 409   # une autre en cours
+    assert client.put(f"{base}/{sid}/questions", headers=h,
+                      json={"questions": [_q("?", 0)]}).status_code == 409

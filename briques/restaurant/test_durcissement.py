@@ -122,6 +122,9 @@ PUBLIQUES = {
     ("DELETE", "/t/{code}/badge"): "badge : le téléphone révoque son propre jeton",
     ("GET", "/t/{code}/badge/moi"): "badge : la personne voit ses données (jeton du téléphone)",
     ("DELETE", "/t/{code}/badge/moi"): "badge : la personne efface son profil (jeton du téléphone)",
+    ("GET", "/t/{code}/soiree"): "soirée : question en cours (jamais la réponse avant révélation)",
+    ("POST", "/t/{code}/soiree/rejoindre"): "soirée : s'inscrire (code de table, anti-abus)",
+    ("POST", "/t/{code}/soiree/repondre"): "soirée : répondre (adhésion de table ou jeton joueur)",
 }
 
 

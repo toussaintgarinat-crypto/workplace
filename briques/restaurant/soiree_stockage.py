@@ -122,3 +122,134 @@ def derniere_terminee(rid: str, minutes: int = d.VISIBLE_MIN) -> dict | None:
                       "IS NOT NULL AND terminee_le >= ? ORDER BY terminee_le DESC LIMIT 1",
                       (rid, _il_y_a(minutes=minutes))).fetchone()
         return _soiree(r) if r else None
+
+
+# ── Animation ────────────────────────────────────────────────────
+def lancer(rid: str, sid: str) -> str:
+    """"ok" | "statut" (pas un brouillon) | "vide" | "occupe" (une autre soirée est en cours)."""
+    with _conn() as c:
+        _menage(c, rid)
+        r = _une(c, rid, sid)
+        if not r or r["statut"] != "brouillon":
+            return "statut"
+        if not c.execute("SELECT 1 FROM soiree_questions WHERE soiree_id=?", (sid,)).fetchone():
+            return "vide"
+        try:
+            c.execute("UPDATE soirees SET statut='en_cours', lancee_le=? WHERE id=? AND statut='brouillon'",
+                      (stockage._maintenant(), sid))
+        except sqlite3.IntegrityError:
+            return "occupe"
+    return "ok"
+
+
+def _noter(c, sid: str, question_no: int) -> None:
+    c.execute("UPDATE soiree_reponses SET correcte = (choix = (SELECT bonne FROM soiree_questions "
+              "WHERE soiree_id=? AND numero=?)) WHERE question_no=? AND participant_id IN "
+              "(SELECT id FROM soiree_participants WHERE soiree_id=?)",
+              (sid, question_no, question_no, sid))
+
+
+def suivante(rid: str, sid: str, question_no: int) -> bool:
+    """Ouvre la question suivante (termine après la dernière). False si l'écran qui demande est
+    en retard (autre appui passé avant) ou si la question courante n'est pas révélée."""
+    with _conn() as c:
+        garde = ("id=? AND restaurant_id=? AND statut='en_cours' AND question_no=? AND phase!='ouverte'")
+        cle = (sid, rid, question_no)
+        total = c.execute("SELECT COUNT(*) FROM soiree_questions WHERE soiree_id=?", (sid,)).fetchone()[0]
+        if question_no >= total:
+            return c.execute(f"UPDATE soirees SET statut='terminee', terminee_le=? WHERE {garde}",
+                             (stockage._maintenant(), *cle)).rowcount > 0
+        return c.execute(f"UPDATE soirees SET question_no=question_no+1, phase='ouverte' WHERE {garde}",
+                         cle).rowcount > 0
+
+
+def reveler(rid: str, sid: str, question_no: int) -> bool:
+    with _conn() as c:
+        if not c.execute("UPDATE soirees SET phase='revelee' WHERE id=? AND restaurant_id=? AND "
+                         "statut='en_cours' AND phase='ouverte' AND question_no=?",
+                         (sid, rid, question_no)).rowcount:
+            return False
+        _noter(c, sid, question_no)
+    return True
+
+
+def terminer(rid: str, sid: str) -> bool:
+    with _conn() as c:
+        r = _une(c, rid, sid)
+        if not r or r["statut"] != "en_cours":
+            return False
+        if r["phase"] == "ouverte":
+            _noter(c, sid, r["question_no"])
+        c.execute("UPDATE soirees SET statut='terminee', phase='revelee', terminee_le=? WHERE id=?",
+                  (stockage._maintenant(), sid))
+    return True
+
+
+# ── Joueurs ──────────────────────────────────────────────────────
+def participant(sid: str, pid: str | None = None, cle: str | None = None) -> dict | None:
+    with _conn() as c:
+        r = c.execute("SELECT * FROM soiree_participants WHERE soiree_id=? AND (id=? OR cle=?)",
+                      (sid, pid, cle)).fetchone()
+        return dict(r) if r else None
+
+
+def inscrire(sid: str, cle: str, nom: str, table: dict, unique: bool) -> dict:
+    """Crée le participant. `unique` : un nom déjà pris dans la soirée est suffixé."""
+    with _conn() as c:
+        c.execute("BEGIN IMMEDIATE")
+        deja = c.execute("SELECT * FROM soiree_participants WHERE soiree_id=? AND cle=?",
+                         (sid, cle)).fetchone()
+        if deja:
+            return dict(deja)
+        final, n = nom, 1
+        if unique:
+            pris = {r[0].lower() for r in c.execute(
+                "SELECT nom FROM soiree_participants WHERE soiree_id=?", (sid,))}
+            while final.lower() in pris:
+                n += 1
+                final = f"{nom} {n}"
+        pid = stockage._id()
+        c.execute("INSERT INTO soiree_participants (id, soiree_id, cle, nom, table_id, table_numero) "
+                  "VALUES (?,?,?,?,?,?)", (pid, sid, cle, final, table["id"], str(table["numero"])))
+        return {"id": pid, "soiree_id": sid, "cle": cle, "nom": final, "table_id": table["id"],
+                "table_numero": str(table["numero"])}
+
+
+def renommer(pid: str, nom: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE soiree_participants SET nom=? WHERE id=?", (nom, pid))
+
+
+def repondre(sid: str, pid: str, question_no: int, choix: int) -> bool:
+    """Enregistre (ou remplace) la réponse tant que CETTE question est ouverte."""
+    with _conn() as c:
+        return c.execute(
+            "INSERT INTO soiree_reponses (participant_id, question_no, choix) "
+            "SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM soirees WHERE id=? AND statut='en_cours' "
+            "AND phase='ouverte' AND question_no=?) "
+            "ON CONFLICT (participant_id, question_no) DO UPDATE SET choix=excluded.choix",
+            (pid, question_no, choix, sid, question_no)).rowcount > 0
+
+
+def reponse(pid: str, question_no: int) -> int | None:
+    with _conn() as c:
+        r = c.execute("SELECT choix FROM soiree_reponses WHERE participant_id=? AND question_no=?",
+                      (pid, question_no)).fetchone()
+        return r["choix"] if r else None
+
+
+def nb_reponses(sid: str, question_no: int) -> int:
+    with _conn() as c:
+        return c.execute("SELECT COUNT(*) FROM soiree_reponses r JOIN soiree_participants p "
+                         "ON p.id=r.participant_id WHERE p.soiree_id=? AND r.question_no=?",
+                         (sid, question_no)).fetchone()[0]
+
+
+def classement(sid: str) -> list[dict]:
+    with _conn() as c:
+        participants = [dict(r) for r in c.execute(
+            "SELECT id, nom, table_numero FROM soiree_participants WHERE soiree_id=?", (sid,))]
+        reponses = [dict(r) for r in c.execute(
+            "SELECT participant_id, correcte FROM soiree_reponses WHERE participant_id IN "
+            "(SELECT id FROM soiree_participants WHERE soiree_id=?)", (sid,))]
+    return d.classement(participants, reponses)
