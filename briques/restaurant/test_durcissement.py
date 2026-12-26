@@ -115,6 +115,11 @@ PUBLIQUES = {
     ("GET", "/bar"): "page statique (données derrière auth)",
     ("GET", "/carte/{code}"): "page statique client",
     ("GET", "/hygiene"): "page statique (données derrière auth)",
+    ("GET", "/t/{code}/badge"): "badge : dit seulement s'il est disponible (S291)",
+    ("POST", "/t/{code}/badge/code"): "badge : envoi d'un code, consentement exigé, limité par IP et par e-mail",
+    ("POST", "/t/{code}/badge/verifier"): "badge : code à usage unique, 5 essais, limité par IP",
+    ("POST", "/t/{code}/badge/passage"): "badge : jeton du téléphone + adhésion à la table",
+    ("DELETE", "/t/{code}/badge"): "badge : le téléphone révoque son propre jeton",
 }
 
 

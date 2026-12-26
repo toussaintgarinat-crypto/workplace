@@ -184,6 +184,11 @@ def _conn() -> sqlite3.Connection:
             id TEXT PRIMARY KEY, restaurant_id TEXT NOT NULL, client_id TEXT,
             ref TEXT NOT NULL UNIQUE, type TEXT NOT NULL, points INTEGER NOT NULL, cree_le TEXT);
 
+        -- Convives reconnus par leur badge (S291), le temps d'une session de table.
+        CREATE TABLE IF NOT EXISTS badges_table (
+            table_id TEXT NOT NULL, session_id INTEGER NOT NULL, profil_id TEXT NOT NULL,
+            convive TEXT NOT NULL, PRIMARY KEY (table_id, session_id, profil_id));
+
         -- Paiements de TABLE en cours de règlement par carte (S275) : le convive a ouvert un
         -- paiement dans le rail mais l'argent n'a pas encore bougé. La ligne `paiements` (ce qui
         -- solde l'addition) n'est écrite qu'à la CONFIRMATION du rail, jamais avant.
@@ -2239,6 +2244,51 @@ def fid_preparer_code(restaurant_id: str, canal: str, identifiant: str, nom: str
         c.execute("UPDATE clients_fidelite SET code_hash=?, code_expire_le=?, code_essais=0 WHERE id=?",
                   (fd.hacher_code(code, secret, cid), expire, cid))
     return cid, code
+
+
+def fid_lier_badge(restaurant_id: str, email: str, nom: str, creer: bool) -> str | None:
+    """Compte fidélité d'un e-mail déjà vérifié par la badgeuse. `creer` = la personne vient
+    d'accepter pour CE restaurant ; sans accord ni compte existant : None."""
+    email = email.strip().lower()
+    with _conn() as c:
+        r = c.execute("SELECT id, verifie_le FROM clients_fidelite WHERE restaurant_id=? AND canal='email' "
+                      "AND identifiant=?", (restaurant_id, email)).fetchone()
+        if r and r["verifie_le"]:
+            return r["id"]
+        if not creer:
+            return None
+        cid = r["id"] if r else _id()
+        if not r:
+            c.execute("INSERT INTO clients_fidelite (id, restaurant_id, canal, identifiant, nom, cree_le) "
+                      "VALUES (?,?,'email',?,?,?)", (cid, restaurant_id, email, nom.strip()[:60], _maintenant()))
+        c.execute("UPDATE clients_fidelite SET consentement_le=?, verifie_le=? WHERE id=?",
+                  (_maintenant(), _maintenant(), cid))
+    return cid
+
+
+# ── Badge à la table (S291) ──────────────────────────────────────
+def badge_convive(table_id: str, profil_id: str, nom: str, miens: list[str]) -> str:
+    """Nom de convive d'un profil à cette table, stable pendant la visite. Un nom déjà pris par
+    un AUTRE (badge ou commande de la session, hors prénoms tapés sur ce téléphone) est suffixé."""
+    base = domaine.Convive.normaliser(nom)
+    with _conn() as c:
+        session = _session_table(c, table_id)
+        deja = c.execute("SELECT convive FROM badges_table WHERE table_id=? AND session_id=? AND profil_id=?",
+                         (table_id, session, profil_id)).fetchone()
+        if deja:
+            return deja["convive"]
+        badges = {r[0].lower() for r in c.execute(
+            "SELECT convive FROM badges_table WHERE table_id=? AND session_id=?", (table_id, session))}
+        tapes = {(r[0] or "").lower() for r in c.execute(
+            "SELECT convive FROM commandes WHERE table_id=? AND session_id=?", (table_id, session))}
+        pris = badges | (tapes - {domaine.Convive.normaliser(m).lower() for m in miens})
+        convive, n = base, 1
+        while convive.lower() in pris:
+            n += 1
+            convive = f"{base} {n}"
+        c.execute("INSERT INTO badges_table (table_id, session_id, profil_id, convive) VALUES (?,?,?,?)",
+                  (table_id, session, profil_id, convive))
+    return convive
 
 
 def fid_annuler_inscription(client_id: str) -> None:

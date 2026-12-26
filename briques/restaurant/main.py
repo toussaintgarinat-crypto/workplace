@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 import appro
 import appro_domaine
 import auth
+import badge
 import domaine
 import carte_ia
 import caisse as cs
@@ -1331,6 +1332,85 @@ def vue_client(code: str):
             "session": {"pin_requis": bool(resto.get("pin_requis")),
                         "demarree": bool(s and s.demarree),
                         "session_id": s.numero if s else 1}}
+
+
+# ── Badge à la table (S291) ──────────────────────────────────────
+class CorpsBadgeCode(BaseModel):
+    email: str = Field(max_length=200)
+    nom: str = Field(max_length=40)
+    accepte: bool = False
+
+
+class CorpsBadgeVerif(BaseModel):
+    email: str = Field(max_length=200)
+    code: str = Field(max_length=12)
+
+
+class CorpsBadgePassage(BaseModel):
+    miens: list[str] = Field(default_factory=list, max_length=20)   # prénoms tapés sur CE téléphone
+    accepte_fidelite: bool = False
+
+
+async def _badgeuse(fonction, *args):
+    try:
+        return await asyncio.to_thread(fonction, *args)
+    except badge.BadgeRefus as e:
+        raise HTTPException(e.statut, e.detail)
+    except badge.BadgeIndisponible:
+        raise HTTPException(503, "Le badge n'est pas disponible. Continuez avec votre prénom.")
+
+
+def _fidelite_active(restaurant_id: str) -> bool:
+    c = stockage.config_fidelite_publique(restaurant_id)
+    return bool(c and c["cfg"]["actif"])
+
+
+@app.get("/t/{code}/badge")
+def badge_disponible(code: str):
+    t = _table_par_code(code)
+    return {"disponible": badge.configure(), "fidelite": _fidelite_active(t["restaurant_id"])}
+
+
+@app.post("/t/{code}/badge/code", status_code=202)
+async def badge_code(code: str, corps: CorpsBadgeCode, request: Request):
+    _table_par_code(code)
+    _limiter_vente(request, "badge", 8)
+    await _badgeuse(badge.demander_code, corps.email, corps.nom, corps.accepte)
+    return {"envoye": True}
+
+
+@app.post("/t/{code}/badge/verifier")
+async def badge_verifier(code: str, corps: CorpsBadgeVerif, request: Request):
+    _table_par_code(code)
+    _limiter_vente(request, "badgev", 20)
+    res = await _badgeuse(badge.verifier, corps.email, corps.code)
+    return {"badge": res["badge"]}
+
+
+@app.post("/t/{code}/badge/passage")
+async def badge_passage(code: str, corps: CorpsBadgePassage, x_badge: Optional[str] = Header(None),
+                        x_table_session: Optional[str] = Header(None)):
+    """Un téléphone reconnu s'assoit : son surnom devient le convive, son passage est noté."""
+    t = _table_par_code(code)
+    _exige_adhesion(t, x_table_session)
+    if not x_badge:
+        raise HTTPException(401, "Badge inconnu.")
+    rid = t["restaurant_id"]
+    profil = await _badgeuse(badge.passage, x_badge, rid, str(t["numero"]))
+    convive = stockage.badge_convive(t["id"], profil["id"], profil["nom"], corps.miens)
+    jeton = None
+    if _fidelite_active(rid):
+        cid = stockage.fid_lier_badge(rid, profil["email"], profil["nom"], corps.accepte_fidelite)
+        jeton = auth.creer_jeton_fidelite(cid) if cid else None
+    return {"convive": convive, "fidelite_jeton": jeton}
+
+
+@app.delete("/t/{code}/badge")
+async def badge_oublier(code: str, x_badge: Optional[str] = Header(None)):
+    _table_par_code(code)
+    if x_badge:
+        await _badgeuse(badge.effacer_badge, x_badge)
+    return {"oublie": True}
 
 
 @app.post("/t/{code}/demarrer")
