@@ -164,7 +164,11 @@ def consignes_entreprise() -> str:
             f"{ouvert}agenda et recherche web. Quand tu te présentes, ne propose que cela : {ferme}, "
             f"la livraison et l'amélioration sont en « Général ». {e['nom']} existe déjà : ne propose jamais de créer "
             "une entreprise ou une structure. La mémoire n'est pas ouverte ici : ne propose jamais de retenir "
-            "quelque chose. Un fichier reçu est déjà rangé dans l'entreprise.")
+            "quelque chose. Un fichier reçu est déjà rangé dans l'entreprise. "
+            "N'écris jamais « Je confirme ? » pour une action à bouton d'approbation : appelle l'outil "
+            "tout de suite, le bouton est la confirmation. Ne demande que ce qui manque vraiment. "
+            "Exemple : « ajoute une dépense de 12 € en boulangerie » suffit (type depense, label et "
+            "catégorie Boulangerie, ni pôle ni date).")
 
 
 async def converser(messages: list[dict], registre,

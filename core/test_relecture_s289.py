@@ -162,3 +162,73 @@ def test_la_verification_passe_avant_l_approbation(monkeypatch):
                                       "type": "depense"}, registre)
 
     assert "Pôle inconnu" in asyncio.run(executer())
+
+
+DEPENSE = {"label": "Boulangerie", "categorie": "Boulangerie", "montant": 12, "type": "depense"}
+
+
+def _specs_en_entreprise():
+    import outils
+
+    entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+    try:
+        specs = entreprises.filtrer_specs(outils.outils_pour(registre), registre)
+        return ({s["function"]["name"]: s["function"] for s in specs},
+                outils.schema_arguments("forge_budget_ajouter", registre))
+    finally:
+        entreprises.ACTIVE.set(None)
+
+
+def test_une_depense_se_dit_en_une_phrase():
+    specs, schema = _specs_en_entreprise()
+    budget = specs["forge_budget_ajouter"]
+    assert "pole_id" not in budget["parameters"]["required"] and "pole_id" not in schema["required"]
+    assert "confirme" not in budget["parameters"]["properties"]
+    assert "bouton" in budget["description"]
+    assert "confirme" in specs["clients_projet_creer"]["parameters"]["properties"]  # sans bouton
+
+
+def test_hors_entreprise_le_pole_reste_obligatoire():
+    import outils
+
+    assert "pole_id" in outils.schema_arguments("forge_budget_ajouter", registre)["required"]
+
+
+def test_sans_pole_celui_des_finances_et_son_nom_sur_la_demande(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    import approbations
+    import outils
+
+    async def get(self, url, **kw):
+        return httpx.Response(200, request=httpx.Request("GET", str(url)), json={"poles": [
+            {"id": "o" * 36, "nom": "Opérations", "type": "ops"},
+            {"id": VRAI, "nom": "Finance", "type": "finance"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    demandes = []
+
+    def exiger(nom, args, niveau, resume, **k):
+        demandes.append((args, resume))
+        return None, "en attente", None
+
+    monkeypatch.setattr(approbations, "exiger", exiger)
+
+    async def executer():
+        entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+        return await outils.executer("forge_budget_ajouter", dict(DEPENSE), registre)
+
+    asyncio.run(executer())
+    args, resume = demandes[0]
+    assert args["pole_id"] == VRAI and "pôle=Finance" in resume and "***" not in resume
+
+
+def test_les_consignes_interdisent_de_redemander():
+    jeton = entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+    try:
+        texte = assistant.consignes_entreprise()
+    finally:
+        entreprises.ACTIVE.reset(jeton)
+    assert "Je confirme ?" in texte and "appelle l'outil tout de suite" in texte

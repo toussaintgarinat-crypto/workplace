@@ -92,9 +92,34 @@ def outils_autorises(registre) -> set:
     return forge | LIBRES | AGENDA | FICHIERS | mail
 
 
+# Le pôle peut être omis : « ajoute une dépense de 12 € en boulangerie » doit suffire.
+SANS_POLE = frozenset({"forge_budget_ajouter"})
+NOM_POLE: ContextVar[str | None] = ContextVar("nom_pole", default=None)  # pour la demande affichée
+
+
+def adapter_spec(spec: dict, registre) -> dict:
+    """Ce qui change dans une entreprise : le bouton d'approbation tient lieu de confirmation,
+    et une dépense n'exige pas de nommer un pôle."""
+    import outils
+
+    nom = spec["function"]["name"]
+    if not outils.est_sensible(nom, registre):
+        return spec
+    f = spec["function"]
+    props = {k: v for k, v in f["parameters"]["properties"].items() if k != "confirme"}
+    requis = list(f["parameters"].get("required", []))
+    description = (f.get("description", "") + " Appelle-le directement : un bouton "
+                   "d'approbation tient lieu de confirmation.")
+    if nom in SANS_POLE:
+        requis = [r for r in requis if r != "pole_id"]
+        description += " Sans pole_id, le pôle des finances est choisi : ne le demande pas."
+    return {**spec, "function": {**f, "description": description,
+            "parameters": {**f["parameters"], "properties": props, "required": requis}}}
+
+
 def filtrer_specs(specs: list, registre) -> list:
     permis = outils_autorises(registre)
-    return [s for s in specs if s["function"]["name"] in permis]
+    return [adapter_spec(s, registre) for s in specs if s["function"]["name"] in permis]
 
 
 _ID_EVENEMENT = re.compile(r"^[\w-]{1,64}$")
@@ -280,11 +305,14 @@ async def verifier_pole(args: dict, registre) -> dict:
             poles = r.json()["poles"]
     except httpx.HTTPError as e:
         raise Indisponible(f"Forge injoignable : {type(e).__name__}") from e
-    if any(p["id"] == donne for p in poles):
-        return args
-    par_nom = [p["id"] for p in poles if str(p["nom"]).casefold() == donne.casefold()]
-    if len(par_nom) == 1:
-        return {**args, "pole_id": par_nom[0]}
+    trouves = [p for p in poles if p["id"] == donne]
+    if not trouves and donne:
+        trouves = [p for p in poles if str(p["nom"]).casefold() == donne.casefold()]
+    if not donne:  # pôle non dit : les finances, à défaut les opérations, à défaut le premier
+        trouves = sorted(poles, key=lambda p: {"finance": 0, "ops": 1}.get(p.get("type"), 2))[:1]
+    if len(trouves) == 1:
+        NOM_POLE.set(trouves[0]["nom"])
+        return {**args, "pole_id": trouves[0]["id"]}
     liste = " ; ".join(f"{p['nom']} = {p['id']}" for p in poles)
     raise ValueError("pôle inconnu dans cette entreprise. Reprends un identifiant EXACT, sans "
                      f"l'abréger ni l'inventer : {liste}")

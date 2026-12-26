@@ -503,7 +503,12 @@ def schema_arguments(nom: str, registre) -> dict | None:
     if nom == META_CHARGER:
         return _spec_charger({})["function"]["parameters"]
     cap = _capacites_dynamiques(registre).get(nom)
-    return _spec_depuis_capacite(cap)["function"]["parameters"] if cap else None
+    if not cap:
+        return None
+    spec = _spec_depuis_capacite(cap)
+    if entreprises.ACTIVE.get():
+        spec = entreprises.adapter_spec(spec, registre)
+    return spec["function"]["parameters"]
 
 
 def est_action(nom: str, registre) -> bool:
@@ -770,7 +775,7 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
         if active:
             try:
                 args = entreprises.cadrer(nom, args, registre)
-                if args.get("pole_id"):
+                if args.get("pole_id") or nom in entreprises.SANS_POLE:
                     args = await entreprises.verifier_pole(args, registre)
                 if nom == "agenda_consulter":  # filtré ici : la brique ne connaît pas l'entreprise
                     return await entreprises.agenda_consulter(registre, args.get("debut"), args.get("fin"))
@@ -786,6 +791,10 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
         id_appr = None
         if niveau:
             resume = _resume_action(nom, args)
+            if active and args.get("pole_id") and entreprises.NOM_POLE.get():
+                # L'identifiant est masqué dans le résumé : on montre le nom du pôle.
+                resume = resume.replace(f"pole_id={_valeur_affichable('pole_id', args['pole_id'])}",
+                                        f"pôle={entreprises.NOM_POLE.get()}")
             id_appr, refus, nouvelle = approbations.exiger(
                 nom, {**args, "_entreprise": active} if active else args, niveau,
                 f"[{active['nom']}] {resume}" if active else resume,
