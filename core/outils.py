@@ -789,6 +789,9 @@ async def _executer_garde(nom: str, args: dict, registre) -> str:
             except (ValueError, entreprises.Indisponible) as e:
                 return f"Impossible : {e}"
         niveau = est_sensible(nom, registre)
+        if not niveau and active and est_action(nom, registre):
+            # S289 — un « oui » écrit, le modèle le prend pour un bouton : en entreprise, un vrai bouton.
+            niveau = "reversible"
         id_appr = None
         if niveau:
             resume = _resume_action(nom, args)

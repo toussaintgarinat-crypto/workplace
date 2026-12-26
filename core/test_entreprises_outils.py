@@ -149,3 +149,25 @@ def test_une_confirmation_nomme_l_entreprise(sorties, monkeypatch):
 def test_consignes_disent_ce_qui_est_ouvert():
     texte = dans(A, lambda: _aller(assistant.consignes_entreprise()))
     assert "rien d'autre" in texte and "ne propose jamais de créer" in texte
+
+
+def _registre_devis():
+    return _Registre({"forge": {"nom": "forge", "port": 5700, "capacites": [
+        {"nom": "forge_facture_creer", "description": "d", "methode": "POST", "chemin": "/facturation",
+         "params": {}, "action": True, "entreprise": "venture_id"}]}})
+
+
+def _creer_devis(entreprise, lignes):
+    return dans(entreprise, lambda: outils.executer(
+        "forge_facture_creer", {"type": "devis", "lignes": lignes}, _registre_devis()))
+
+
+def test_en_entreprise_une_action_passe_par_un_bouton(sorties):
+    reponse = _creer_devis(A, [{"description": "x", "prix": 100}])
+    assert "approbation" in reponse and sorties == []
+    assert approbations.en_attente()[0]["capacite"] == "forge_facture_creer"
+
+
+def test_un_devis_sans_ligne_est_refuse_avant_tout_bouton(sorties):
+    assert "ligne" in _creer_devis(A, [])
+    assert sorties == [] and approbations.en_attente() == []

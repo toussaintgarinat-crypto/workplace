@@ -336,6 +336,8 @@ def cadrer(nom: str, args: dict, registre) -> dict:
 
     if nom not in outils_autorises(registre):
         raise ValueError(refus())
+    if nom == "forge_facture_creer" and not args.get("lignes"):
+        raise ValueError("aucune ligne : rappelle l'outil avec au moins une ligne (libellé et prix).")
     cap = outils._capacites_dynamiques(registre).get(nom) or {}
     param = cap.get("entreprise")
     if not isinstance(param, str):
