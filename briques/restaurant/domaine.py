@@ -254,7 +254,9 @@ _PERMISSIONS: dict[str, list[tuple[str, str]]] = {
         ("GET", r"/cuisine"), ("GET", r"/salle"), ("POST", r"/tables/[^/]+/appel/acquitter"), ("GET", r"/tables"), ("GET", r"/tables/[^/]+/addition"),
         ("POST", r"/tables/[^/]+/paiement-especes"), ("POST", r"/tables/[^/]+/cloturer"),
         ("DELETE", r"/commandes/[^/]+"),
-        ("GET", r"/ventes"), ("POST", r"/ventes/[^/]+/statut")],
+        ("GET", r"/ventes"), ("POST", r"/ventes/[^/]+/statut"),
+        ("GET", r"/soirees"), ("GET", r"/soirees/[^/]+"),                    # S292 : animer
+        ("POST", r"/soirees/[^/]+/(lancer|suivante|reveler|terminer)")],
 }
 # Champs de plat qu'un membre d'équipe peut changer (portions du jour, rupture) — jamais prix/carte.
 CHAMPS_PLAT_EQUIPE = ("stock", "disponible")

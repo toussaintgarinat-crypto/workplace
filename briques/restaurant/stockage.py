@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -55,11 +56,32 @@ def _nouveau_pin() -> str:
     return f"{secrets.randbelow(10 ** domaine.LONGUEUR_PIN):0{domaine.LONGUEUR_PIN}d}"
 
 
+_PRETS: set = set()
+_VERROU_SCHEMA = threading.RLock()
+
+
+def _une_fois(c: sqlite3.Connection, quoi: str, preparer) -> None:
+    """Schéma et migrations UNE fois par fichier de base et par processus. Les rejouer à chaque
+    accès prenait un verrou d'écriture : 20 lectures simultanées duraient 25 s (S292)."""
+    cle = (DB_PATH, os.stat(DB_PATH).st_ino, quoi)
+    if cle not in _PRETS:
+        with _VERROU_SCHEMA:
+            if cle not in _PRETS:
+                preparer(c)
+                c.commit()
+                _PRETS.add(cle)
+
+
 def _conn() -> sqlite3.Connection:
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB_PATH)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
+    _une_fois(c, "brique", _preparer_schema)
+    return c
+
+
+def _preparer_schema(c: sqlite3.Connection) -> None:
     c.executescript(
         """
         -- Équipe d'un restaurant (S268) : connexion par nom + code, rôle limité.
@@ -375,7 +397,6 @@ def _conn() -> sqlite3.Connection:
         c.execute("ALTER TABLE paiements ADD COLUMN session_id INTEGER NOT NULL DEFAULT 1")
     if "pourboire_cents" not in pc:
         c.execute("ALTER TABLE paiements ADD COLUMN pourboire_cents INTEGER NOT NULL DEFAULT 0")
-    return c
 
 
 # ── Comptes (restaurateurs) ──────────────────────────────────────

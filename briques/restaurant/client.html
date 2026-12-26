@@ -941,6 +941,7 @@ function brancherWS(){
   ws.onmessage = (ev) => {
     let m = {}; try { m = JSON.parse(ev.data); } catch(e){}
     if(m.type==='rupture' || m.type==='carte_modifiee'){ rechargerCarte(); return; }
+    if(m.type==='soiree'){ window.soireeCharger?.(); return; }   // S292
     if(m.type==='session'){ charger(); return; }   // un autre appareil a démarré/clôturé la table
     if(m.type==='nom_session'){ if(data) data.nom_session = m.nom_session; if(vue==='addition') chargerAddition(); return; }
     if(vue==='addition') chargerAddition();   // commande/paiement/annulation → addition à jour
@@ -949,6 +950,8 @@ function brancherWS(){
 }
 
 charger().then(brancherWS);
+// S292 — soirée à thème : script à part, sous /t/{code}/ (ouvert par le tunnel).
+document.body.appendChild(Object.assign(document.createElement('script'), {src:'/t/'+code+'/soiree.js'}));
 </script>
 </body>
 </html>

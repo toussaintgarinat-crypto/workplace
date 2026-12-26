@@ -2,7 +2,7 @@
   "nom": "restaurant",
   "famille": "metier",
   "carte": "restaurant",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "description": "Commande & paiement à table par QR code, multi-tenant. Chaque restaurateur a un COMPTE (login) et gère un ou plusieurs restaurants, totalement cloisonnés (un resto ne voit jamais les données d'un autre). Le client scanne le QR de sa table, commande par convive (prénom/siège), la commande part en cuisine en temps réel (WebSocket), et règle l'addition par RÉPARTITION FLEXIBLE — chacun sa part, partage égal en N, ou montant libre — avec « reste à payer » live et anti-surpaiement serveur ; paiement en ligne (mock honnête en incrément 1) ou espèces validées au comptoir. Produit autonome vendable seul. Stripe Connect réel = incrément suivant.",
   "role": "restaurant",
   "couche": "backend",
@@ -12,6 +12,7 @@
   "url_sante": "http://host.docker.internal:6010/sante",
   "depends_on": [],
   "offre": [
+    "soirees_a_theme_entre_tables",
     "plan_salle_depuis_video",
     "stock_produits_recettes",
     "fournisseurs_suggestions_commande",
@@ -490,7 +491,14 @@
         }
       },
       "action": false
-    }
+    },
+    {"nom": "restaurant_soiree_lister", "description": "Liste les soirées à thème (blind test, quiz) d'un restaurant : titre, état, mode, nombre de questions. Lecture seule.", "methode": "GET", "chemin": "/service/restaurants/{restaurant_id}/soirees", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}}, "action": false},
+    {"nom": "restaurant_soiree_creer", "description": "Crée le brouillon d'une soirée à thème entre tables. ACTION : confirme=true requis. Ajouter ensuite des questions (restaurant_soiree_proposer). Si blind test, rappeler de déclarer la soirée à la SACEM.", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "titre": {"type": "string", "description": "Titre affiché aux clients."}, "theme": {"type": "string", "description": "Thème des questions (ex. tubes des années 80)."}, "mode": {"type": "string", "description": "« table » (une réponse par table) ou « individuel » (chacun joue)."}, "blindtest": {"type": "boolean", "description": "Vrai si le personnel lance des extraits musicaux ou de films."}}, "action": true},
+    {"nom": "restaurant_soiree_proposer", "description": "Fait écrire des questions par l'IA et les AJOUTE au brouillon de la soirée. ACTION : confirme=true requis. Toujours dire au restaurateur de les relire avant de lancer (l'IA peut se tromper).", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees/{sid}/proposer", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "sid": {"type": "string", "description": "Identifiant de la soirée (voir restaurant_soiree_lister)."}, "nombre": {"type": "integer", "description": "Nombre de questions (défaut 10, max 30)."}}, "action": true},
+    {"nom": "restaurant_soiree_lancer", "description": "Lance la soirée : les clients peuvent la rejoindre depuis le QR de leur table. ACTION visible en salle : confirme=true requis.", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees/{sid}/lancer", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "sid": {"type": "string", "description": "Identifiant de la soirée (voir restaurant_soiree_lister)."}}, "action": true},
+    {"nom": "restaurant_soiree_suivante", "description": "Ouvre la question suivante (après la dernière : classement final). La question courante doit être révélée. ACTION visible en salle : confirme=true requis.", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees/{sid}/suivante", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "sid": {"type": "string", "description": "Identifiant de la soirée (voir restaurant_soiree_lister)."}}, "action": true},
+    {"nom": "restaurant_soiree_reveler", "description": "Ferme les réponses et révèle la bonne. ACTION visible en salle : confirme=true requis.", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees/{sid}/reveler", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "sid": {"type": "string", "description": "Identifiant de la soirée (voir restaurant_soiree_lister)."}}, "action": true},
+    {"nom": "restaurant_soiree_terminer", "description": "Termine la soirée et fige le classement. ACTION irréversible : confirme=true requis.", "methode": "POST", "chemin": "/service/restaurants/{restaurant_id}/soirees/{sid}/terminer", "params": {"restaurant_id": {"type": "string", "description": "Identifiant du restaurant."}, "sid": {"type": "string", "description": "Identifiant de la soirée (voir restaurant_soiree_lister)."}}, "action": true}
   ],
   "taches": []
 }

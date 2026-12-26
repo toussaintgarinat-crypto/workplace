@@ -50,6 +50,7 @@ import rail
 import rappels
 import hygiene
 import hygiene_api
+import soiree_api
 import reservation_domaine as rd
 import souvenir
 import stockage
@@ -1816,6 +1817,19 @@ def _page(nom: str) -> str:
 app.include_router(hygiene_api.creer_routeur(compte_actuel, _exige_resto, _role_equipe))
 
 
+async def _diffuser_soiree(restaurant_id: str) -> None:
+    """La soirée a avancé : les téléphones des tables et les écrans du personnel relisent."""
+    for canal in (diffuseur.canal_carte(restaurant_id), diffuseur.canal_cuisine(restaurant_id)):
+        await diffuseur.diffuser(canal, {"type": "soiree"})
+
+
+app.include_router(soiree_api.creer_routeur(
+    compte_actuel=compte_actuel, exige_resto=_exige_resto, table_par_code=_table_par_code,
+    exige_adhesion=_exige_adhesion, cle_convive=_cle_convive,
+    limiter=lambda *a: _limiter_vente(*a), diffuser=_diffuser_soiree,
+    service_garde=service_garde, resoudre_compte_resto=resoudre_compte_resto))
+
+
 @app.get("/hygiene", response_class=HTMLResponse)
 def front_hygiene():
     """Page Hygiène (équipe : saisie ; patron : tout, aussi dans le back-office)."""
@@ -2715,6 +2729,24 @@ def front_cuisine():
 def front_salle():
     """Plan de salle plein écran (statuts en direct ; édition pour le patron)."""
     return _page("salle.html")
+
+
+@app.get("/soirees", response_class=HTMLResponse)
+def front_soirees():
+    """Préparation et animation des soirées à thème (patron ; serveur pour animer)."""
+    return _page("soiree.html")
+
+
+@app.get("/t/{code}/ecran", response_class=HTMLResponse)
+def front_soiree_ecran(code: str):
+    """Grand écran d'une soirée (télé) : le code de table fait capability, côté JS."""
+    return _page("soiree_ecran.html")
+
+
+@app.get("/t/{code}/soiree.js")
+def front_soiree_joueur(code: str):
+    """Écran de jeu chargé par client.html ; sous /t/ pour rester ouvert par le tunnel public."""
+    return Response(_page("soiree_joueur.js"), media_type="application/javascript")
 
 
 @app.get("/bar", response_class=HTMLResponse)

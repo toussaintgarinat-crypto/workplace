@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<!-- S292 — Soirées à thème : préparation (patron) et animation (patron ou serveur). -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soirées</title>
+<style>
+  :root { --bg:#0d1119; --carte:#161d2b; --bord:#2a3346; --texte:#e8edf6; --doux:#94a3b8; --accent:#7c83ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--texte); font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:720px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.25rem; } h2 { font-size:1.15rem; }
+  button, input, select { font:inherit; color:var(--texte); background:var(--carte); border:1px solid var(--bord); border-radius:10px; padding:9px 13px; }
+  button { cursor:pointer; font-weight:600; } button.or { background:var(--accent); color:#0d1119; border:none; }
+  button.gros { width:100%; padding:18px; font-size:1.15rem; margin-top:12px; }
+  input[type=text], input:not([type]), input[type=password] { width:100%; margin:4px 0; }
+  .carte { background:var(--carte); border:1px solid var(--bord); border-radius:14px; padding:12px 14px; margin:10px 0; }
+  .ligne { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+  .choix { display:flex; gap:8px; align-items:center; } .choix input[type=radio] { width:auto; flex:none; }
+  .doux { color:var(--doux); font-size:.9rem; } .err { color:#fbbf24; position:sticky; top:0; z-index:5; background:var(--bg); } .err:not(:empty) { padding:10px 0; }
+  .ref { font-size:1.5rem; font-weight:800; border:2px dashed #fbbf24; border-radius:12px; padding:12px; margin:10px 0; }
+  .bon { border-color:#34d399; }
+  li { padding:4px 0; }
+</style>
+</head>
+<body>
+<main><div class="ligne"><h1 id="titre"></h1><button id="retour" hidden></button></div><div class="err" id="err"></div><div id="vue"></div></main>
+<script>
+const T = { fr:{ titre:"Soirées à thème", retour:"← Liste", nouvelle:"Nouvelle soirée", nom:"Titre (ex. Soirée années 80)", theme:"Thème pour l'assistant (ex. tubes des années 80)",
+    m_table:"Une réponse par table", m_individuel:"Chacun joue", blind:"Blind test (vous lancez les extraits)", creer:"Créer",
+    sacem:"Une soirée à thème se déclare à la SACEM, à part de la musique d'ambiance.",
+    brouillon:"En préparation", en_cours:"En cours", terminee:"Terminée", questions:"questions", ouvrir:"Ouvrir", supprimer:"Supprimer", conf:"Supprimer cette soirée ?",
+    proposer:"✨ Proposer des questions", attente:"L'assistant écrit…", ajouter:"+ Ajouter une question", enreg:"Enregistrer", enregistre:"Enregistré.",
+    question:"Question", choix:"Choix", ref:"Morceau à lancer", lancer:"▶ Lancer la soirée", suivante:"Question suivante ▶", premiere:"Première question ▶",
+    reveler:"Fermer et révéler", terminer:"Terminer la soirée", conf_fin:"Terminer la soirée maintenant ?", reponses:"réponse(s)", salle:"Les joueurs rejoignent avec le QR de leur table.",
+    ecran:"🖥 Grand écran", derniere:"Afficher le classement final ▶", table:"Table", a_lancer:"Morceau à lancer", pas:"Connectez-vous.", reseau:"Réseau indisponible. Réessayez.", prenom:"Prénom", code:"Code", entrer:"Entrer", mauvais:"Nom ou code incorrect.", quitte:"Des modifications ne sont pas enregistrées. Quitter ?" },
+  en:{ titre:"Theme nights", retour:"← List", nouvelle:"New night", nom:"Title (e.g. 80s night)", theme:"Theme for the assistant (e.g. 80s hits)",
+    m_table:"One answer per table", m_individuel:"Everyone plays", blind:"Music quiz (you play the clips)", creer:"Create",
+    sacem:"A theme night must be declared to the music rights society, separately from background music.",
+    brouillon:"Draft", en_cours:"Live", terminee:"Finished", questions:"questions", ouvrir:"Open", supprimer:"Delete", conf:"Delete this night?",
+    proposer:"✨ Suggest questions", attente:"The assistant is writing…", ajouter:"+ Add a question", enreg:"Save", enregistre:"Saved.",
+    question:"Question", choix:"Choice", ref:"Track to play", lancer:"▶ Start the night", suivante:"Next question ▶", premiere:"First question ▶",
+    reveler:"Close and reveal", terminer:"End the night", conf_fin:"End the night now?", reponses:"answer(s)", salle:"Players join with their table's QR code.",
+    ecran:"🖥 Big screen", derniere:"Show the final ranking ▶", table:"Table", a_lancer:"Track to play", pas:"Please sign in.", reseau:"Network unavailable. Try again.", prenom:"First name", code:"Code", entrer:"Enter", mauvais:"Wrong name or code.", quitte:"Unsaved changes. Leave?" } };
+const lang = localStorage.getItem('resto_lang') === 'en' ? 'en' : 'fr'; const t = k => T[lang][k];
+const resto = new URLSearchParams(location.search).get('resto') || localStorage.getItem('resto_actif') || '';
+let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
+const patron = !!localStorage.getItem('resto_session');
+const session = localStorage.getItem('resto_session') || (equipe && equipe.restaurant_id===resto ? equipe.session : '');
+const $ = s => document.querySelector(s);
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const base = `/restaurants/${resto}/soirees`;
+let courante = null, brouillon = null, sale = false, tableCode = '';
+
+async function api(chemin, methode='GET', corps){
+  $('#err').textContent = '';
+  let r;
+  try{ r = await fetch(chemin, {method:methode, headers:{'Content-Type':'application/json', Authorization:'Bearer '+session},
+    body:corps ? JSON.stringify(corps) : undefined}); }
+  catch(e){ $('#err').textContent = t('reseau'); throw 0; }
+  const d = await r.json().catch(() => ({}));
+  if(r.status === 401){ localStorage.removeItem('resto_equipe'); formulaire(); throw 0; }
+  if(!r.ok){ $('#err').textContent = typeof d.detail === 'string' ? d.detail : r.status; throw 0; }
+  return d;
+}
+
+function formulaire(){
+  $('#vue').innerHTML = `<input id="e-nom" placeholder="${t('prenom')}"><input id="e-code" type="password" placeholder="${t('code')}"><button class="or gros" id="e-ok">${t('entrer')}</button>`;
+  $('#e-ok').onclick = async () => {
+    const r = await fetch('/auth/equipe', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({restaurant_id:resto, nom:$('#e-nom').value, code:$('#e-code').value})});
+    if(!r.ok){ $('#err').textContent = t('mauvais'); return; }
+    localStorage.setItem('resto_equipe', JSON.stringify(await r.json())); location.reload();
+  };
+}
+
+// ── Liste ──
+async function liste(){
+  courante = brouillon = null; sale = false; $('#retour').hidden = true;
+  const {soirees} = await api(base);
+  const creation = !patron ? '' : `<div class="carte"><h2>${t('nouvelle')}</h2>
+    <input id="n-titre" maxlength="80" placeholder="${t('nom')}"><input id="n-theme" maxlength="200" placeholder="${t('theme')}">
+    <div class="ligne"><select id="n-mode"><option value="table">${t('m_table')}</option><option value="individuel">${t('m_individuel')}</option></select>
+    <label><input type="checkbox" id="n-blind"> ${t('blind')}</label><button class="or" id="n-ok">${t('creer')}</button></div>
+    <p class="doux" id="n-sacem" hidden>${t('sacem')}</p></div>`;
+  $('#vue').innerHTML = creation + soirees.map(s => `<div class="carte ligne"><span><b>${esc(s.titre)}</b><br>
+    <span class="doux">${t(s.statut)} · ${t('m_'+s.mode)} · ${s.nb_questions} ${t('questions')}</span></span>
+    <span><button data-ouvrir="${s.id}">${t('ouvrir')}</button> ${patron ? `<button data-suppr="${s.id}">${t('supprimer')}</button>` : ''}</span></div>`).join('');
+  if(patron){
+    $('#n-blind').onchange = e => $('#n-sacem').hidden = !e.target.checked;
+    $('#n-ok').onclick = async () => { const s = await api(base, 'POST', {titre:$('#n-titre').value, theme:$('#n-theme').value, mode:$('#n-mode').value, blindtest:$('#n-blind').checked}); ouvrir(s.id); };
+  }
+  document.querySelectorAll('[data-ouvrir]').forEach(b => b.onclick = () => ouvrir(b.dataset.ouvrir));
+  document.querySelectorAll('[data-suppr]').forEach(b => b.onclick = async () => { if(confirm(t('conf'))){ await api(`${base}/${b.dataset.suppr}`, 'DELETE'); liste(); } });
+}
+
+async function ouvrir(sid){
+  courante = await api(`${base}/${sid}`); $('#retour').hidden = false;
+  brouillon = courante.statut === 'brouillon' && patron ? courante.questions.map(q => ({...q, choix:[...q.choix]})) : null;
+  sale = false; rendre();
+}
+
+function rendre(){ brouillon ? preparation() : animation(); }
+
+// ── Préparation (patron, brouillon) ──
+function preparation(){
+  const s = courante;
+  $('#vue').innerHTML = `<h2>${esc(s.titre)}</h2><div class="doux">${esc(s.theme)} · ${t('m_'+s.mode)}</div>
+    ${s.blindtest ? `<p class="doux">${t('sacem')}</p>` : ''}
+    <button id="p-ia">${t('proposer')}</button>
+    ${brouillon.map((q,i) => `<div class="carte" data-q="${i}"><div class="ligne"><b>${t('question')} ${i+1}</b><button data-oter="${i}">✕</button></div>
+      <input data-champ="texte" maxlength="300" value="${esc(q.texte)}">
+      ${q.choix.map((c,j) => `<div class="choix"><input type="radio" name="b${i}" data-bonne="${j}" ${q.bonne===j?'checked':''}><input data-choix="${j}" maxlength="120" placeholder="${t('choix')} ${j+1}" value="${esc(c)}"></div>`).join('')}
+      ${s.blindtest ? `<input data-champ="reference" maxlength="200" placeholder="${t('ref')}" value="${esc(q.reference)}">` : ''}</div>`).join('')}
+    <button id="p-plus">${t('ajouter')}</button>
+    <button class="gros" id="p-enreg">${t('enreg')}</button>
+    <button class="or gros" id="p-lancer">${t('lancer')}</button>`;
+  document.querySelectorAll('[data-q]').forEach(bloc => {
+    const q = brouillon[+bloc.dataset.q];
+    bloc.querySelectorAll('[data-champ]').forEach(e => e.oninput = () => { q[e.dataset.champ] = e.value; sale = true; });
+    bloc.querySelectorAll('[data-choix]').forEach(e => e.oninput = () => { q.choix[+e.dataset.choix] = e.value; sale = true; });
+    bloc.querySelectorAll('[data-bonne]').forEach(e => e.onchange = () => { q.bonne = +e.dataset.bonne; sale = true; });
+  });
+  document.querySelectorAll('[data-oter]').forEach(b => b.onclick = () => { brouillon.splice(+b.dataset.oter, 1); sale = true; preparation(); });
+  $('#p-plus').onclick = () => { brouillon.push({texte:'', choix:['','','',''], bonne:0, reference:''}); sale = true; preparation(); };
+  $('#p-ia').onclick = async () => {
+    const b = $('#p-ia'); b.disabled = true; b.textContent = t('attente');
+    try{ const r = await api(`${base}/${s.id}/proposer`, 'POST', {nombre:10});
+      brouillon.push(...r.questions); sale = sale || r.questions.length > 0; preparation(); $('#err').textContent = r.note; }
+    catch(e){ b.disabled = false; b.textContent = t('proposer'); }
+  };
+  const enregistrer = async () => { courante = await api(`${base}/${s.id}/questions`, 'PUT', {version:courante.version, questions:brouillon}); sale = false; };
+  $('#p-enreg').onclick = async () => { await enregistrer(); $('#err').textContent = t('enregistre'); };
+  $('#p-lancer').onclick = async () => { if(sale) await enregistrer();   // page non touchée : ne rien réécrire
+    courante = await api(`${base}/${s.id}/lancer`, 'POST'); brouillon = null; rendre(); };
+}
+
+// ── Animation ──
+function animation(){
+  const s = courante, n = s.question_no, total = s.questions.length, q = n ? s.questions[n-1] : null;
+  const rang = s.classement.map(x => `<li>${x.rang}. <b>${esc(x.nom)}</b>${s.mode==='individuel' ? ` · ${t('table')} ${esc(x.table_numero)}` : ''} — ${x.score}</li>`).join('');
+  let corps = '';
+  if(s.statut === 'brouillon') corps = `<button class="or gros" data-action="lancer">${t('lancer')}</button>`;
+  if(s.statut === 'en_cours'){
+    corps = (tableCode ? `<p><a style="color:var(--accent)" href="/t/${encodeURIComponent(tableCode)}/ecran" target="_blank">${t('ecran')}</a></p>` : '')
+      + (q ? `<div class="carte"><b>${n}/${total} · ${esc(q.texte)}</b>
+          ${q.reference && s.blindtest ? `<div class="doux">${t('a_lancer')}</div><div class="ref">${esc(q.reference)}</div>` : ''}
+          ${q.choix.map((c,i) => `<div class="carte ${i===q.bonne?'bon':''}">${esc(c)}${i===q.bonne?' ✓':''}</div>`).join('')}
+          <div class="doux">${s.nb_reponses} ${t('reponses')}</div></div>` : `<p>${t('salle')}</p>`)
+      + (s.phase === 'ouverte'
+          ? `<button class="or gros" data-action="reveler">${t('reveler')}</button>`
+          : `<button class="or gros" data-action="suivante">${t(!n ? 'premiere' : n >= total ? 'derniere' : 'suivante')}</button>`)
+      + `<button class="gros" data-action="terminer">${t('terminer')}</button>`;
+  }
+  $('#vue').innerHTML = `<h2>${esc(s.titre)}</h2><div class="doux">${t(s.statut)} · ${t('m_'+s.mode)}</div>${corps}<ul>${rang}</ul>`;
+  document.querySelectorAll('[data-action]').forEach(b => b.onclick = async () => {
+    const a = b.dataset.action;
+    if(a === 'terminer' && !confirm(t('conf_fin'))) return;
+    b.disabled = true;
+    try{ courante = await api(`${base}/${s.id}/${a}`, 'POST', ['suivante','reveler'].includes(a) ? {question_no:n} : undefined); rendre(); }
+    catch(e){ const m = $('#err').textContent; try{ await ouvrir(s.id); }catch(_){} $('#err').textContent = m; }
+    finally{ b.disabled = false; }
+  });
+}
+
+async function rafraichir(){          // compteur de réponses et appuis d'un collègue
+  if(!courante || brouillon || courante.statut !== 'en_cours') return;
+  const r = await fetch(`${base}/${courante.id}`, {headers:{Authorization:'Bearer '+session}});
+  if(!r.ok) return;
+  const d = await r.json();
+  if(JSON.stringify(d) !== JSON.stringify(courante)){ courante = d; animation(); }
+}
+
+async function demarrer(){
+  $('#titre').textContent = t('titre'); $('#retour').textContent = t('retour');
+  $('#retour').onclick = () => { if(!sale || confirm(t('quitte'))) liste(); };
+  if(!resto){ $('#err').textContent = t('pas'); return; }
+  if(!session) return formulaire();
+  const r = await fetch(`/restaurants/${resto}/tables`, {headers:{Authorization:'Bearer '+session}});
+  if(r.ok){ const d = await r.json(); tableCode = (d.tables || d)[0]?.code || ''; }
+  await liste();
+  setInterval(rafraichir, 2000);
+}
+window.onbeforeunload = () => sale ? true : undefined;
+demarrer();
+</script>
+</body>
+</html>

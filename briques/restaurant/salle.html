@@ -63,6 +63,7 @@
   <span class="pastille off" id="pastille"></span><h1 id="titre">Salle</h1>
   <button class="btn" id="b-edit" style="display:none"></button>
   <button class="btn" id="b-video" style="display:none"></button><input type="file" id="f-video" accept="video/*" capture="environment" style="display:none">
+  <a class="btn" id="b-soirees" style="text-decoration:none">🎉</a>
   <div class="legende" id="legende"></div>
 </header>
 <div class="zone"><div id="plan"></div><div id="ajout"></div><div id="propo"></div><div id="detail"></div></div>
@@ -88,6 +89,7 @@ const T = { fr:{ titre:"Salle — tables en direct", edit:"Modifier le plan", fi
 const lang = localStorage.getItem('resto_lang') || 'fr'; const t = k => T[lang][k] ?? k;
 const params = new URLSearchParams(location.search);
 const resto = params.get('resto') || localStorage.getItem('resto_actif') || '';
+document.getElementById('b-soirees').href = '/soirees?resto=' + encodeURIComponent(resto);
 let equipe = null; try{ equipe = JSON.parse(localStorage.getItem('resto_equipe')||'null'); }catch(e){}
 const patron = !!localStorage.getItem('resto_session');
 const session = localStorage.getItem('resto_session') || (equipe && equipe.restaurant_id===resto ? equipe.session : '');

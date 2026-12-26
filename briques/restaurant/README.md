@@ -403,3 +403,13 @@ Doc : `/api/caisse/v1/docs` ; spec : `/api/caisse/v1/openapi.json` ; exemple : `
 Facultatif : avec `BADGEUSE_URL` et `BADGEUSE_API_KEY`, la page de table propose un badge (brique
 `briques/badgeuse`). Le surnom devient le convive, la salle montre qui doit quoi, la fidélité suit avec
 l’accord de la personne. Sans ces réglages ou si la badgeuse est en panne, rien ne change.
+
+## Soirées à thème entre tables (S292)
+
+Blind test, culture générale ou thème libre, à 4 choix. Modes : une réponse par table, ou chacun joue.
+- **Préparer** (patron) : back-office → « Soirées » (`/soirees?resto=…`) ; l'IA propose, on relit.
+- **Animer** (patron ou serveur) : même écran ; lien « Grand écran » pour une télé.
+- **Jouer** : bandeau sur la page de la table (QR habituel). Sous `/t/{code}/…`, rien à ouvrir au tunnel.
+- La bonne réponse ne sort qu'après la révélation, la référence du morceau jamais. Aucune musique n'est
+  stockée ni diffusée. Déclarer la soirée à la SACEM. Soirée oubliée close après 12 h, effacée après 12 mois.
+- Assistant : capacités `restaurant_soiree_*`.
