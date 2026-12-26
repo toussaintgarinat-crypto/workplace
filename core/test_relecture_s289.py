@@ -75,3 +75,35 @@ def test_lien_de_telechargement_web():
     assert fichiers_temporaires.lien_web(url).startswith("/assistant/fichier-temporaire/")
     html = (Path(__file__).parent / "dashboard.html").read_text()
     assert "ajouterFichier(d.url" in html and "function ajouterFichier" in html
+
+
+def test_en_entreprise_aucun_tri_des_outils(monkeypatch):
+    """Essai réel : le tri par pertinence cachait « lister les pôles » — impossible de noter une
+    dépense. Dans une entreprise la liste est déjà bornée : elle est présentée entière."""
+    import asyncio
+
+    import routage_outils
+
+    trie = []
+
+    async def filtrer(requete, specs, **k):
+        trie.append(requete)
+        return specs[:1]
+
+    monkeypatch.setattr(routage_outils, "filtrer_outils", filtrer)
+
+    async def trier(entreprise):
+        entreprises.ACTIVE.set(entreprise)
+        return await assistant.trier_outils([{"role": "user", "content": "note"}], [1, 2, 3],
+                                            registre, client=None)
+
+    assert asyncio.run(trier({"id": "vA", "nom": "A"})) == [1, 2, 3] and not trie
+    assert asyncio.run(trier(None)) == [1]
+
+
+def test_la_memoire_n_est_pas_proposee():
+    jeton = entreprises.ACTIVE.set({"id": "vA", "nom": "A"})
+    try:
+        assert "ne propose jamais de retenir" in assistant.consignes_entreprise()
+    finally:
+        entreprises.ACTIVE.reset(jeton)

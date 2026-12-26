@@ -136,6 +136,16 @@ PROMPT_SYSTEME = (
 )
 
 
+async def trier_outils(messages: list, specs: list, registre, *, client) -> list:
+    """Le routage par pertinence, sauf dans une entreprise : sa liste est déjà bornée, et un
+    outil écarté (lister les pôles avant de noter une dépense) rend la demande impossible."""
+    if entreprises.ACTIVE.get():
+        return specs
+    return await routage_outils.filtrer_outils(
+        routage_outils.requete_depuis_messages(messages), specs, client=client,
+        toujours=outils.noms_socle(registre) | routage_outils.outils_recents(messages))
+
+
 def consignes_entreprise() -> str:
     """Le rappel placé devant la conversation quand on travaille dans une entreprise (S287)."""
     e = entreprises.ACTIVE.get()
@@ -153,7 +163,8 @@ def consignes_entreprise() -> str:
             "ses photos et fichiers (reçus par son bot Telegram : les lister, les lire, les renvoyer), PDF des devis et factures, "
             f"{ouvert}agenda et recherche web. Quand tu te présentes, ne propose que cela : {ferme}, "
             f"la livraison et l'amélioration sont en « Général ». {e['nom']} existe déjà : ne propose jamais de créer "
-            "une entreprise ou une structure.")
+            "une entreprise ou une structure. La mémoire n'est pas ouverte ici : ne propose jamais de retenir "
+            "quelque chose. Un fichier reçu est déjà rangé dans l'entreprise.")
 
 
 async def converser(messages: list[dict], registre,
@@ -305,10 +316,7 @@ async def converser(messages: list[dict], registre,
         # ⚠ La requête de routage inclut le message assistant PRÉCÉDENT (pas seulement `question`) :
         # sinon une confirmation de gate (« oui ») perd ses mots-clés et l'outil EN ATTENTE tombe
         # hors du top_k → l'assistant improviserait un mauvais outil (cf. requete_depuis_messages).
-        outils_actifs = await routage_outils.filtrer_outils(
-            routage_outils.requete_depuis_messages(messages), outils_actifs,
-            client=client,
-            toujours=outils.noms_socle(registre) | routage_outils.outils_recents(messages))
+        outils_actifs = await trier_outils(messages, outils_actifs, registre, client=client)
 
         # S143 : guardrail instancié par conversation (jamais en global).
         # S221 : il porte le validateur d'arguments — le registre est capturé ici, le
